@@ -8,6 +8,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <functional>
 #include <memory>
 #include <string>
@@ -118,6 +119,7 @@ struct WmApi {
     std::vector<Frame*>* mru = nullptr;
     AsyncRunner async;
     PopupBase* active_popup = nullptr;
+    bool popup_pointer_grabbed = false;
 
     std::function<void(Frame*)> focus_frame;
     std::function<void(Frame*)> iconify_frame;
@@ -150,15 +152,33 @@ struct WmApi {
     std::function<void(bool recording)> set_shortcut_recording;
 
     void open_popup(PopupBase* p, bool take_kbd_focus) {
-        if (active_popup && active_popup != p) active_popup->close();
+        if (!p || !p->win() || !p->is_open() || !dpy) return;
+        if (active_popup == p) {
+            XRaiseWindow(dpy, p->win());
+            if (take_kbd_focus)
+                XSetInputFocus(dpy, p->win(), RevertToPointerRoot, CurrentTime);
+            return;
+        }
+        if (active_popup) close_popup();
+
+        // owner_events=False routes every pointer event, including outside
+        // clicks on Explorer, to the popup so it can reliably release the grab.
+        int rc = XGrabPointer(dpy, p->win(), False,
+                              ButtonPressMask | ButtonReleaseMask | PointerMotionMask,
+                              GrabModeAsync, GrabModeAsync, None, None, CurrentTime);
+        if (rc != GrabSuccess) {
+            std::fprintf(stderr, "xlight: popup pointer grab failed (status=%d)\n", rc);
+            p->close();
+            if (restore_wm_focus) restore_wm_focus();
+            return;
+        }
+
         active_popup = p;
-        if (!p || !p->win()) return;
+        popup_pointer_grabbed = true;
         XRaiseWindow(dpy, p->win());
-        XGrabPointer(dpy, p->win(), True,
-                     ButtonPressMask | ButtonReleaseMask | PointerMotionMask,
-                     GrabModeAsync, GrabModeAsync, None, None, CurrentTime);
         if (take_kbd_focus)
             XSetInputFocus(dpy, p->win(), RevertToPointerRoot, CurrentTime);
+        XFlush(dpy);
     }
 
     void close_popup(PopupBase* p = nullptr) {
@@ -166,9 +186,22 @@ struct WmApi {
         if (p && active_popup != p) return;
         PopupBase* cur = active_popup;
         active_popup = nullptr;
-        XUngrabPointer(dpy, CurrentTime);
+        if (popup_pointer_grabbed) {
+            XUngrabPointer(dpy, CurrentTime);
+            popup_pointer_grabbed = false;
+        }
         if (cur->is_open()) cur->close();
         if (restore_wm_focus) restore_wm_focus();
+    }
+
+    void release_input_grabs() {
+        if (!dpy) return;
+        if (active_popup) close_popup();
+        XUngrabPointer(dpy, CurrentTime);
+        XUngrabKeyboard(dpy, CurrentTime);
+        XUngrabServer(dpy);
+        popup_pointer_grabbed = false;
+        XSync(dpy, False);
     }
 };
 

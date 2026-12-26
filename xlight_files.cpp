@@ -1010,6 +1010,7 @@ int main(int argc, char** argv) {
     dbus_fm.shutdown();
 #endif
     xfiles::explorer_mgr().close_all();
+    wm().release_input_grabs();
     if (ipc_fd >= 0) {
         close(ipc_fd);
         unlink(ipc_socket_path().c_str());

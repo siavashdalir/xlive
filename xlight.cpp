@@ -1148,6 +1148,11 @@ static void handle_event(XEvent& ev) {
             return;
         }
     }
+    // The active popup owns the pointer grab. Dispatch it before Explorer
+    // windows so an outside click cannot be consumed by the underlying picker.
+    if (wm().active_popup && wm().active_popup->is_open() &&
+        wm().active_popup->handle_xevent(ev)) return;
+
     // File Explorer and every file-picker surface share ExplorerWindow. Route
     // owned-window events here so picker and normal Files windows use one path.
     if (xfiles::explorer_mgr().handle_xevent(ev)) return;
@@ -1343,6 +1348,20 @@ static void setup_wm_bridge() {
     api.set_shortcut_recording = [](bool rec) { shortcuts::manager().set_recording(rec, dpy, root); };
 }
 
+struct ScopedXServerGrab {
+    Display* display = nullptr;
+    explicit ScopedXServerGrab(Display* d) : display(d) {
+        if (display) XGrabServer(display);
+    }
+    ~ScopedXServerGrab() { release(); }
+    void release() {
+        if (!display) return;
+        XUngrabServer(display);
+        XSync(display, False);
+        display = nullptr;
+    }
+};
+
 static void scan_existing() {
     load_reload_state();
 
@@ -1350,7 +1369,7 @@ static void scan_existing() {
     Window* kids = nullptr;
     unsigned n = 0;
 
-    XGrabServer(dpy);
+    ScopedXServerGrab server_grab(dpy);
 
     if (XQueryTree(dpy, root, &r, &p, &kids, &n)) {
         for (unsigned i = 0; i < n; i++) {
@@ -1391,8 +1410,7 @@ static void scan_existing() {
         if (kids) XFree(kids);
     }
 
-    XUngrabServer(dpy);
-    XSync(dpy, False);
+    server_grab.release();
 
     if (!reload_mru.empty()) {
         std::vector<Frame*> ordered;
@@ -1444,6 +1462,8 @@ int main(int argc, char** argv) {
 
     bool is_reloading = (getenv("XLIGHT_RELOADING") != nullptr);
     unsetenv("XLIGHT_RELOADING");
+    const char* debug_env = std::getenv("XLIGHT_DEBUG");
+    if (debug_env && *debug_env && std::strcmp(debug_env, "0") != 0) debug_on = true;
 
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--debug")) debug_on = true;
@@ -1516,6 +1536,7 @@ int main(int argc, char** argv) {
         }
     }
 
+    alt_tab.cancel();
     wm().close_popup();
     xsettings::manager().stop();
     save_placements();
@@ -1526,6 +1547,7 @@ int main(int argc, char** argv) {
     while (!frames.empty()) unmanage(frames.back(), false, reload_flag != 0);
     taskbar.close_settings();
     xfiles::explorer_mgr().close_all();
+    wm().release_input_grabs();
     XSync(dpy, False);
     XCloseDisplay(dpy);
 

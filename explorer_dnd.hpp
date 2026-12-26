@@ -174,6 +174,25 @@ class ExplorerDnd {
 
 public:
     bool is_dragging() const { return dragging_; }
+
+    void cancel_drag(Display* dpy, Window win) {
+        if (!dragging_) return;
+        dragging_ = false;
+        if (ext_target_) send_client_msg(dpy, ext_target_, a_.leave, (long)win, 0, 0, 0, 0);
+        if (dpy) {
+            XUngrabPointer(dpy, CurrentTime);
+            XFlush(dpy);
+        }
+        ext_target_ = 0;
+        ext_raw_target_ = 0;
+        ext_accepted_ = false;
+        ext_status_seen_ = false;
+        waiting_status_ = false;
+        has_pending_pos_ = false;
+        src_paths_.clear();
+        self_win_ = 0;
+    }
+
     bool drop_pending() const { return drop_pending_; }
     const std::vector<std::string>& source_paths() const { return src_paths_; }
 
