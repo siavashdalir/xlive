@@ -2,7 +2,7 @@
 
 ## Goal
 
-Xlight provides one picker UI through the standard XDG Desktop Portal FileChooser interface, with GTK 3 compatibility for older applications that still construct an in-process `GtkFileChooserDialog` instead of using the portal-capable shared Explorer picker API.
+Xlight provides one picker UI through the standard XDG Desktop Portal FileChooser interface, with GTK 3 compatibility for older applications that still construct an in-process `GtkFileChooserDialog` instead of using the portal-capable native chooser API.
 
 This is a desktop-level integration. No Geany, Chrome, Firefox, or other application binary is patched.
 
@@ -44,7 +44,7 @@ Original GTK dialog receives selected local path and GTK_RESPONSE_ACCEPT/CANCEL
 
 ## GTK behavior
 
-### GTK 3 shared Explorer picker
+### GTK 3 native chooser
 
 The Xlight session exports `GTK_USE_PORTAL=1`. GTK 3 applications using `GtkFileChooserNative` can therefore request the standard XDG FileChooser portal. The portal router chooses Xlight for `org.freedesktop.impl.portal.FileChooser`.
 
