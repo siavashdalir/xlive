@@ -140,7 +140,6 @@ public:
         taskbar_side_=side; taskbar_height_=full;
         view_.current_side=side; view_.full_height=full; view_.mini_height=mini;
     }
-    int connection_fd() const { return view_.modal_file_dialog_scan_fd(); }
     void open(int page=2) {
         if(open_) { XRaiseWindow(client_dpy_,win_); XSetInputFocus(client_dpy_,win_,RevertToParent,CurrentTime); open_page(page); return; }
         // Settings is a normal client on the WM's connection. Canvas and Xlib
@@ -176,8 +175,8 @@ public:
     }
     bool handle_xevent(XEvent& ev) {
         if(!open_) return false;
-        // The native wallpaper picker is a separate override-redirect window.
-        // Route its events before filtering for the Settings window itself.
+        // The wallpaper picker is a shared ExplorerWindow. The WM event
+        // dispatcher routes its events through ExplorerManager before Settings.
         if (view_.handle_modal_file_dialog_event(ev)) return true;
 
         if(ev.type==Expose && ev.xexpose.window==win_) { canvas_->expose({ev.xexpose.x,ev.xexpose.y,ev.xexpose.width,ev.xexpose.height}); return true; }
@@ -220,7 +219,4 @@ public:
         if(ev.type==KeyPress && (ev.xkey.state&ControlMask) && XLookupKeysym(&ev.xkey,0)==XK_f){ search_.set_focused(true); invalidate(); return true; }
         return false;
     }
-    // Events arrive on the WM connection and are dispatched by Taskbar during
-    // the normal WM event loop. There is no second display queue to pump.
-    void pump() { view_.pump_modal_file_dialog(); }
 };
