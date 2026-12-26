@@ -1144,6 +1144,9 @@ static void handle_event(XEvent& ev) {
             return;
         }
     }
+    // File Explorer and every file-picker surface share ExplorerWindow. Route
+    // owned-window events here so picker and normal Files windows use one path.
+    if (xfiles::explorer_mgr().handle_xevent(ev)) return;
     if (taskbar.handle_xevent(ev)) return;
 
     switch (ev.type) {
@@ -1485,7 +1488,6 @@ int main(int argc, char** argv) {
     while (!quit_flag) {
         XEvent ev;
         while (XPending(dpy)) { XNextEvent(dpy, &ev); handle_event(ev); }
-        taskbar.pump_settings();
 
         ui::ctx().sched.run(anim::now_ms());
         ui::ctx().flush_dirty();
@@ -1495,23 +1497,13 @@ int main(int argc, char** argv) {
         std::vector<pollfd> pfds;
         pfds.push_back({xfd, POLLIN, 0});
         wm().async.append_pollfds(pfds);
-        int settings_fd = taskbar.settings_fd();
-        if (settings_fd >= 0) pfds.push_back({settings_fd, POLLIN, 0});
 
         int ret = poll(pfds.data(), (nfds_t)pfds.size(), ui::ctx().sched.timeout_ms(anim::now_ms()));
         if (ret > 0) {
-            // The async subsystem owns the descriptors appended after the X fd
-            // and before the optional Settings/file-dialog scanner descriptor.
-            const size_t async_end = pfds.size() - (settings_fd >= 0 ? 1u : 0u);
             bool async_ready = false;
-            for (size_t i = 1; i < async_end; ++i)
+            for (size_t i = 1; i < pfds.size(); ++i)
                 async_ready = async_ready || pfds[i].revents != 0;
             if (async_ready) wm().async.handle_poll();
-
-            // The native file picker scans directories in a child process.
-            // Drain its nonblocking pipe when poll() reports readiness.
-            if (settings_fd >= 0 && !pfds.empty() && pfds.back().revents != 0)
-                taskbar.pump_settings();
         }
     }
 
@@ -1524,6 +1516,7 @@ int main(int argc, char** argv) {
     XSync(dpy, False);
     while (!frames.empty()) unmanage(frames.back(), false, reload_flag != 0);
     taskbar.close_settings();
+    xfiles::explorer_mgr().close_all();
     XSync(dpy, False);
     XCloseDisplay(dpy);
 
