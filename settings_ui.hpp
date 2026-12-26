@@ -104,6 +104,7 @@ public:
     bool can_handle_escape() const { return page != Page::Main; }
 
     void go_back() {
+        close_wallpaper_picker();
         ntp_input.set_focused(false);
         region_search.set_focused(false);
         appearance_accent_input.set_focused(false);
