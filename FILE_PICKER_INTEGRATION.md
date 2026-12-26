@@ -127,8 +127,9 @@ The portal is the standard system integration point, not a universal hook into e
 
 ## Shared Explorer picker implementation
 
-Portal OpenFile, SaveFile, SaveFiles, and SelectFolder requests are displayed by
-the same `ExplorerWindow` implementation used by the standalone Files app.
+Portal OpenFile, SaveFile, SaveFiles, and SelectFolder requests, as well as
+the Settings wallpaper chooser, are displayed by the same `ExplorerWindow`
+implementation used by the standalone Files app.
 The portal does not create a second chooser window or maintain a parallel
 sidebar, toolbar, breadcrumb renderer, file list, or navigation model.
 
