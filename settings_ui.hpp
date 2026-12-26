@@ -86,13 +86,8 @@ public:
         redraw();
     }
 
-    bool has_modal_file_dialog() const {
+    bool has_wallpaper_picker() const {
         return wallpaper_picker_ && wallpaper_picker_->is_open();
-    }
-
-    bool handle_modal_file_dialog_event(XEvent& ev) {
-        if (!has_modal_file_dialog()) return false;
-        return xfiles::explorer_mgr().handle_xevent(ev);
     }
 
     void close_wallpaper_picker() {
