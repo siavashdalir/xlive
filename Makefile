@@ -32,11 +32,11 @@ HEADERS := anim.hpp ui.hpp widgets.hpp wm_types.hpp sys_utils.hpp \
            popup_lang.hpp popup_network.hpp popup_bluetooth.hpp popup_task_item.hpp \
            taskbar.hpp theme.hpp explorer_types.hpp explorer_ops.hpp popup_explorer_ctx.hpp \
            explorer_dnd.hpp file_explorer.hpp service_process.hpp display_manager.hpp \
-           file_dialog.hpp network_manager.hpp polkit_agent.hpp phase_b_runtime.hpp
+           network_manager.hpp polkit_agent.hpp phase_b_runtime.hpp
 
 EXPLORER_HEADERS := anim.hpp ui.hpp widgets.hpp wm_types.hpp sys_utils.hpp \
                     language.hpp framework.hpp theme.hpp explorer_types.hpp explorer_ops.hpp \
-                    popup_explorer_ctx.hpp popup_explorer_props.hpp explorer_dnd.hpp file_explorer.hpp file_dialog.hpp
+                    popup_explorer_ctx.hpp popup_explorer_props.hpp explorer_dnd.hpp file_explorer.hpp
 
 PICOM_TEMPLATE  := picom.conf
 PICOM_GENERATED := picom.conf.gen
