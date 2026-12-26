@@ -159,3 +159,9 @@ Run these checks in an Xlight session after rebuilding:
 4. Verify OpenFile, OpenMultiple, SelectFolder, SaveFile (including overwrite
    confirmation), SaveFiles, filter selection, Escape, window close, and
    portal Request.Close return the expected response exactly once.
+5. Issue two portal requests while the first picker is open. The second must
+   wait without closing or navigating the first; closing the first must open
+   the second exactly once. Also cancel a queued request before it becomes active.
+6. Open Settings > Appearance > Choose Wallpaper. Switch to Terminal and back;
+   the picker must remain open. Cancel it and verify focus returns to Settings.
+   Close Settings while the picker is open and verify the picker is cancelled.
