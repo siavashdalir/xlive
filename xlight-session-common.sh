@@ -11,8 +11,8 @@ xlight_session_run() {
     export DESKTOP_SESSION=xlight
     export XDG_SESSION_TYPE=x11
 
-    : "${XDG_CONFIG_HOME:=$HOME/.config}"
-    : "${XDG_DATA_HOME:=$HOME/.local/share}"
+    : "${XDG_CONFIG_HOME:=${HOME:-/tmp}/.config}"
+    : "${XDG_DATA_HOME:=${HOME:-/tmp}/.local/share}"
     : "${XDG_CONFIG_DIRS:=/etc/xdg}"
     : "${XDG_DATA_DIRS:=/usr/local/share:/usr/share}"
     export XDG_CONFIG_HOME XDG_DATA_HOME XDG_CONFIG_DIRS XDG_DATA_DIRS
@@ -59,9 +59,9 @@ xlight_session_run() {
             DBUS_SESSION_BUS_ADDRESS="unix:path=$_xlight_runtime_dir/bus"
             export DBUS_SESSION_BUS_ADDRESS
         elif command -v dbus-run-session >/dev/null 2>&1; then
-            # Run only the window manager under the private bus. Re-executing
-            # "$0" here re-enters the launcher and loses the distinction
-            # between launcher arguments and the WM's arguments.
+            # Run only the window manager under the private bus. Re-entering the
+            # launcher would repeat all setup and hide the actual WM command
+            # behind a second shell-script execution.
             _xlight_private_bus=1
             printf '%s\n' "xlight-session: no shared session bus; using a private D-Bus session for Xlight." >&2
         else
