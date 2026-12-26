@@ -997,7 +997,7 @@ private:
     }
 
     void open_wallpaper_picker(Window transient_for) {
-        if (has_modal_file_dialog()) return;
+        if (has_wallpaper_picker()) return;
 
         xfiles::PickerRequest request;
         request.mode = xfiles::PickerMode::OpenFile;
