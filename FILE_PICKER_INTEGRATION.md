@@ -77,6 +77,28 @@ The installer makes the Debian/Ubuntu Qt portal platform-theme packages availabl
 
 The platform-theme plugin is not enabled by default because it can change more than file-dialog behavior and the repeat-open path has not yet been validated against the real Xlight backend. To test it for an Xlight session, set `XLIGHT_QT_PORTAL_THEME=1` before launching Xlight. The session exports `QT_QPA_PLATFORMTHEME=xdgdesktopportal` only when requested and the plugin is installed.
 
+## Firefox portal default (native installations)
+
+Firefox has its own file-picker portal preference; the desktop portal backend alone does not force Firefox to call it. For a native Debian Firefox/Firefox ESR installation, `make install` detects the executable and merges this preference into the system-wide Firefox policy file at `/etc/firefox/policies/policies.json`:
+
+```json
+{
+  "policies": {
+    "Preferences": {
+      "widget.use-xdg-desktop-portal.file-picker": {
+        "Value": 1,
+        "Status": "default",
+        "Type": "number"
+      }
+    }
+  }
+}
+```
+
+The value `1` means always use the XDG FileChooser portal. The `default` status does not lock the preference, so users can still override it. The installer preserves unrelated enterprise policies, creates a backup before changing an existing file, and leaves an already-explicit value for this preference untouched rather than silently overriding administrator policy. If the script reports a conflict, inspect the existing preference before changing it.
+
+This host policy applies to native Firefox packages. Flatpak Firefox has its own sandbox and application configuration and is not covered by the host policy file. Restart Firefox after installation. Verify the setting in `about:config` (`widget.use-xdg-desktop-portal.file-picker` should be `1`) and observe the request with `dbus-monitor --session "interface='org.freedesktop.portal.FileChooser'"`.
+
 ## Portal installation
 
 The installed integration consists of:
