@@ -800,12 +800,6 @@ struct DbusPortal {
         return true;
     }
 
-    bool handle_xevent(XEvent& ev) {
-        // Portal pickers are regular ExplorerWindow instances. Route events
-        // through the same manager used by the standalone Files application.
-        return xfiles::explorer_mgr().handle_xevent(ev);
-    }
-
     void dispatch() {
         if (!conn) return;
         dbus_connection_read_write(conn, 0);
@@ -955,9 +949,8 @@ int main(int argc, char** argv) {
         XEvent ev;
         while (XPending(dpy)) {
             XNextEvent(dpy, &ev);
-#ifdef HAVE_DBUS
-            if (portal_mode && dbus_portal.handle_xevent(ev)) continue;
-#endif
+            // Context popups own their own windows; all Files and picker
+            // windows are then routed once through the shared ExplorerManager.
             if (wm().active_popup && wm().active_popup->is_open()) {
                 if (wm().active_popup->handle_xevent(ev)) continue;
             }
