@@ -1,0 +1,11 @@
+#!/bin/sh
+# Installed Xlight session launcher.
+set -eu
+
+_COMMON=/usr/local/lib/xlight/xlight-session-common.sh
+if [ ! -r "$_COMMON" ]; then
+    echo "xlight-session: missing $_COMMON; reinstall Xlight with: sudo make install" >&2
+    exit 1
+fi
+. "$_COMMON"
+xlight_session_run /usr/local/bin/xlight "$@"

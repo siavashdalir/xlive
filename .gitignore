@@ -1,0 +1,31 @@
+# Build outputs
+/xlight
+/xlight-files
+/xlight-gtk-picker.so
+/languages.sqlite3
+/picom.conf.gen
+/*.o
+/*.a
+/*.so
+/build/
+/dist/
+
+# Runtime and local diagnostics
+*.log
+*.tmp
+*.state
+core
+core.*
+
+# User/session-generated state
+*.sqlite3-wal
+*.sqlite3-shm
+*.pid
+
+# Editor / OS noise
+*~
+*.swp
+*.swo
+.DS_Store
+.idea/
+.vscode/

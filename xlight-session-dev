@@ -1,0 +1,19 @@
+#!/bin/sh
+# Source-tree Xlight session launcher for xinit development runs.
+set -eu
+
+_SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+_COMMON="$_SCRIPT_DIR/xlight-session-common.sh"
+if [ ! -r "$_COMMON" ]; then
+    echo "xlight-session-dev: missing $_COMMON" >&2
+    exit 1
+fi
+. "$_COMMON"
+
+# Prefer the module built from this checkout; fall back to the installed one.
+if [ -r "$_SCRIPT_DIR/xlight-gtk-picker.so" ]; then
+    XLIGHT_GTK3_MODULE="$_SCRIPT_DIR/xlight-gtk-picker.so"
+    export XLIGHT_GTK3_MODULE
+fi
+
+xlight_session_run "$_SCRIPT_DIR/xlight" "$@"

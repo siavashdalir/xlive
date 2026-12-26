@@ -1,0 +1,69 @@
+# Xlight (xlive)
+
+Xlight is a lightweight, single-threaded X11 reparenting window manager and desktop environment written in C++17.
+
+The current source snapshot includes the window manager, retained Cairo UI framework, centered taskbar, Alt+Tab switcher, settings and theme system, native file explorer, native file chooser, XDG Desktop Portal integration, GTK 3 compatibility bridge, device/network interfaces, and SQLite-backed UI localization.
+
+> **Project status:** This repository is an active development snapshot. The project handout is the authoritative implementation and maintenance guide. Features and platform integration should be treated as under active development until validated on a clean system.
+
+## Repository contents
+
+- `xlight.cpp` — main window manager entry point
+- `xlight_files.cpp` — standalone file explorer and portal backend entry point
+- `xlight_gtk_picker.c` — GTK 3 compatibility module for legacy file chooser dialogs
+- `*.hpp` — window manager, UI framework, taskbar, settings, explorer, device and portal components
+- `Makefile` — build and installation targets
+- `language_seed.sql` — source localization database
+- `handout.md` — detailed architecture, behavior, constraints, development rules, and changelog
+- `FILE_PICKER_INTEGRATION.md` — file chooser and portal integration notes
+- `LANGUAGES.md` — localization architecture and database schema
+- `tests/` — currently included smoke test sources
+
+## Build environment
+
+The project targets Linux with an X11 session. The primary build uses C++17, Xlib, Cairo, and SQLite. D-Bus, GTK 3, XRandR, and librsvg are used by relevant optional or integration components.
+
+On Debian 13 / Debian-family systems, install the development dependencies:
+
+```bash
+sudo apt update
+sudo apt install -y \
+  build-essential pkg-config \
+  libx11-dev libcairo2-dev \
+  sqlite3 libsqlite3-dev \
+  libdbus-1-dev libxrandr-dev librsvg2-dev \
+  libgtk-3-dev
+```
+
+Build the main binaries and GTK 3 compatibility module:
+
+```bash
+make -j"$(nproc)" xlight xlight-files xlight-gtk-picker.so
+```
+
+The Makefile also contains broader `all`, install, and cleanup targets. Review those targets before running them: some install system/session files or adjust the current user's desktop configuration.
+
+## Development notes
+
+1. Read `handout.md` before changing architecture or shared interfaces.
+2. Keep changes scoped and build/test the affected targets.
+3. Update `handout.md` whenever architecture, public interfaces, widgets, configuration, or documented behavior changes; append a changelog entry.
+4. Add or update tests when changing behavior.
+5. Do not commit generated binaries, local installation logs, or generated databases. The Makefile regenerates the excluded build outputs from tracked source files.
+
+## Current generated files (not tracked)
+
+The `.gitignore` excludes:
+- `xlight` and `xlight-files`
+- `xlight-gtk-picker.so`
+- `languages.sqlite3` (generated from `language_seed.sql`)
+- `picom.conf.gen`
+- local install/build logs and common editor/build artifacts
+
+## Project handout
+
+See [`handout.md`](handout.md) for the detailed component map, architectural constraints, build behavior, runtime notes, development gotchas, and handout changelog.
+
+## License
+
+No license file was present in the supplied project snapshot. Until the project owner chooses and adds a license, assume that the source is **not licensed for redistribution or reuse**. Do not add a license automatically.

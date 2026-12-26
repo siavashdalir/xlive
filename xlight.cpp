@@ -1,0 +1,1546 @@
+// xlight.cpp - a very small reparenting window manager with an animation engine & taskbar.
+//
+//   single thread - one poll() on the X socket + async command fds + animation timeout
+//   idle   : blocks in poll(), 0% CPU
+//   active : ~60fps only while something is animating
+//
+// Layers: anim.hpp -> ui.hpp -> widgets.hpp -> wm_types.hpp -> sys_utils/shortcuts/alt_tab/taskbar -> xlight.cpp
+
+#include <X11/Xatom.h>
+#include <X11/Xlib.h>
+#include <X11/Xutil.h>
+#include <X11/cursorfont.h>
+#include <X11/keysym.h>
+#include <poll.h>
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <climits>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <limits.h>
+#include <memory>
+#include <sstream>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "alt_tab.hpp"
+#include "file_explorer.hpp"
+#include "shortcuts.hpp"
+#include "taskbar.hpp"
+#include "widgets.hpp"
+#include "wm_types.hpp"
+#include "xsettings_mgr.hpp"
+#include "settings_appearance.hpp"
+
+using ui::Color;
+using ui::Glyph;
+using ui::Rect;
+
+// ------------------------------------------------------------------ tunables
+static constexpr int TH = 30;          // titlebar height
+static constexpr int BW = 4;           // resize border inside the frame
+static constexpr int BORDER_PX = 1;    // native X border (no blue outline)
+static constexpr int BTN = 22;         // titlebar button size
+static constexpr int SNAP = 10;        // edge snapping distance while dragging
+static constexpr int GRIP = 14;        // corner grip length
+static constexpr unsigned E_L = 1, E_R = 2, E_T = 4, E_B = 8;
+
+// ------------------------------------------------------------------ state
+static Display* dpy;
+static Window root;
+static Window wm_check_win = None;
+static int scr_w, scr_h;
+static bool debug_on = false;
+static volatile sig_atomic_t quit_flag = 0;
+static volatile sig_atomic_t reload_flag = 0;
+
+static std::vector<char*> g_argv;
+static std::string g_exe_path;
+
+static std::vector<Frame*> frames;                       // creation order
+static std::vector<Frame*> mru;                          // focus history
+static std::unordered_map<Window, Frame*> by_client, by_frame;
+static Frame* focused = nullptr;
+static std::vector<Window> desktop_hidden;
+
+static Cursor cur_arrow, cur_edge[16];
+static cairo_surface_t* g_svg[4] = {nullptr, nullptr, nullptr, nullptr};
+
+static struct {
+    Atom wm_protocols, wm_delete, wm_take_focus, wm_state, wm_change_state, utf8, net_wm_name, net_wm_icon;
+    Atom net_supported, net_check, net_client_list, net_active, net_close, net_wm_state, net_fullscreen,
+        net_max_v, net_max_h, net_wtype, net_wt_dock, net_wt_desktop, net_wt_splash, net_wt_notif,
+        net_ndesk, net_cdesk, net_geom, net_workarea;
+} A;
+
+static AltTabSwitcher alt_tab;
+static Taskbar taskbar;
+
+// ------------------------------------------------------------------ placement & reload state
+struct SavedPlacement {
+    int x = 0, y = 0, w = 0, h = 0;
+    bool has_size = false;
+};
+static std::unordered_map<std::string, std::vector<SavedPlacement>> placements;
+
+struct ReloadEntry {
+    int instance_idx = 0;
+    bool iconic = false, maximized = false, fullscreen = false;
+    Rect saved{};
+};
+static std::unordered_map<Window, ReloadEntry> reload_entries;
+static std::vector<Window> reload_mru;
+static Window reload_focused_client = 0;
+
+static std::string placement_key(const std::string& wm_class, const std::string& title) {
+    std::string k = sysutil::lower_str(sysutil::trim(wm_class));
+    if (k.empty()) k = sysutil::lower_str(sysutil::trim(title));
+    return k.empty() ? std::string("_default") : k;
+}
+
+static std::string placements_path() { return sysutil::config_dir() + "/placements.json"; }
+static std::string reload_state_path() {
+    return "/tmp/xlight-reload-" + std::to_string((unsigned long)getuid()) + ".state";
+}
+
+static void save_placements() {
+    std::ofstream f(placements_path());
+    if (!f) return;
+    f << "{\n";
+    bool first_k = true;
+    for (const auto& kv : placements) {
+        if (kv.second.empty()) continue;
+        if (!first_k) f << ",\n";
+        first_k = false;
+        f << "  " << sysutil::json_escape(kv.first) << ": [\n";
+        for (size_t i = 0; i < kv.second.size(); i++) {
+            const auto& sp = kv.second[i];
+            f << "    {\"x\": " << sp.x << ", \"y\": " << sp.y
+              << ", \"w\": " << sp.w << ", \"h\": " << sp.h
+              << ", \"s\": " << (sp.has_size ? 1 : 0) << "}"
+              << (i + 1 < kv.second.size() ? "," : "") << "\n";
+        }
+        f << "  ]";
+    }
+    f << "\n}\n";
+}
+
+static void load_placements() {
+    placements.clear();
+    std::ifstream f(placements_path());
+    if (!f) return;
+    std::string s((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    size_t i = 0;
+    auto ws = [&]() { while (i < s.size() && (unsigned char)s[i] <= ' ') i++; };
+    auto parse_str = [&](std::string& out) -> bool {
+        ws();
+        if (i >= s.size() || s[i] != '"') return false;
+        i++; out.clear();
+        while (i < s.size()) {
+            char c = s[i++];
+            if (c == '"') return true;
+            if (c == '\\' && i < s.size()) out += s[i++];
+            else out += c;
+        }
+        return false;
+    };
+    auto parse_int = [&](int& out) -> bool {
+        ws();
+        char* endp = nullptr;
+        long v = std::strtol(s.c_str() + i, &endp, 10);
+        if (endp == s.c_str() + i) return false;
+        out = (int)v;
+        i = (size_t)(endp - s.c_str());
+        return true;
+    };
+
+    ws();
+    if (i >= s.size() || s[i] != '{') return;
+    i++;
+    while (i < s.size()) {
+        ws();
+        if (i < s.size() && s[i] == '}') break;
+        std::string key;
+        if (!parse_str(key)) break;
+        ws();
+        if (i < s.size() && s[i] == ':') i++;
+        ws();
+        if (i >= s.size() || s[i] != '[') break;
+        i++;
+        std::vector<SavedPlacement> list;
+        while (i < s.size()) {
+            ws();
+            if (i < s.size() && s[i] == ']') { i++; break; }
+            if (i < s.size() && s[i] == '{') {
+                i++;
+                SavedPlacement sp;
+                while (i < s.size()) {
+                    ws();
+                    if (i < s.size() && s[i] == '}') { i++; break; }
+                    std::string fk;
+                    if (!parse_str(fk)) break;
+                    ws();
+                    if (i < s.size() && s[i] == ':') i++;
+                    int val = 0;
+                    if (parse_int(val)) {
+                        if (fk == "x") sp.x = val;
+                        else if (fk == "y") sp.y = val;
+                        else if (fk == "w") sp.w = val;
+                        else if (fk == "h") sp.h = val;
+                        else if (fk == "s") sp.has_size = (val != 0);
+                    }
+                    ws();
+                    if (i < s.size() && s[i] == ',') i++;
+                }
+                list.push_back(sp);
+            }
+            ws();
+            if (i < s.size() && s[i] == ',') i++;
+        }
+        if (!list.empty()) placements[key] = std::move(list);
+        ws();
+        if (i < s.size() && s[i] == ',') i++;
+    }
+}
+
+static void assign_instance_idx(Frame* f) {
+    std::string key = placement_key(f->wm_class, f->title);
+    int idx = 0;
+    while (true) {
+        bool used = false;
+        for (auto* o : frames) {
+            if (o != f && placement_key(o->wm_class, o->title) == key && o->instance_idx == idx) {
+                used = true;
+                break;
+            }
+        }
+        if (!used) break;
+        idx++;
+    }
+    f->instance_idx = idx;
+}
+
+static void record_placement(Frame* f, bool with_size) {
+    if (!f) return;
+    int rx = (f->maximized || f->fullscreen) ? f->saved.x : f->x;
+    int ry = (f->maximized || f->fullscreen) ? f->saved.y : f->y;
+    int rw = (f->maximized || f->fullscreen) ? f->saved.w : f->w;
+    int rh = (f->maximized || f->fullscreen) ? f->saved.h : f->h;
+    if (rw <= 0 || rh <= 0) return;
+
+    std::string key = placement_key(f->wm_class, f->title);
+    auto& vec = placements[key];
+    if ((int)vec.size() <= f->instance_idx) vec.resize((size_t)f->instance_idx + 1);
+    auto& sp = vec[(size_t)f->instance_idx];
+    sp.x = rx; sp.y = ry;
+    if (with_size) {
+        sp.w = rw; sp.h = rh;
+        sp.has_size = true;
+    } else if (!sp.has_size) {
+        sp.w = rw; sp.h = rh;
+    }
+    save_placements();
+}
+
+static void save_reload_state() {
+    std::ofstream f(reload_state_path());
+    if (!f) return;
+    f << "F " << (focused ? (unsigned long)focused->client : 0UL) << "\n";
+    for (auto* fr : mru) f << "M " << (unsigned long)fr->client << "\n";
+    for (auto* fr : frames) {
+        f << "W " << (unsigned long)fr->client << " " << fr->instance_idx << " "
+          << (fr->iconic ? 1 : 0) << " " << (fr->maximized ? 1 : 0) << " "
+          << (fr->fullscreen ? 1 : 0) << " "
+          << fr->saved.x << " " << fr->saved.y << " " << fr->saved.w << " " << fr->saved.h << "\n";
+    }
+}
+
+static void load_reload_state() {
+    reload_entries.clear();
+    reload_mru.clear();
+    reload_focused_client = 0;
+    std::string path = reload_state_path();
+    std::ifstream f(path);
+    if (!f) return;
+    std::string line;
+    while (std::getline(f, line)) {
+        std::istringstream ss(line);
+        char tag = 0;
+        if (!(ss >> tag)) continue;
+        if (tag == 'F') {
+            unsigned long cid = 0;
+            if (ss >> cid) reload_focused_client = (Window)cid;
+        } else if (tag == 'M') {
+            unsigned long cid = 0;
+            if (ss >> cid) reload_mru.push_back((Window)cid);
+        } else if (tag == 'W') {
+            unsigned long cid = 0;
+            ReloadEntry re;
+            int ic = 0, mx = 0, fs = 0;
+            if (ss >> cid >> re.instance_idx >> ic >> mx >> fs
+                   >> re.saved.x >> re.saved.y >> re.saved.w >> re.saved.h) {
+                re.iconic = (ic != 0);
+                re.maximized = (mx != 0);
+                re.fullscreen = (fs != 0);
+                reload_entries[(Window)cid] = re;
+            }
+        }
+    }
+    unlink(path.c_str());
+}
+
+static std::string resolve_self_exe(const char* argv0) {
+    char buf[PATH_MAX];
+    ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+    if (n > 0) {
+        buf[n] = '\0';
+        std::string p(buf, (size_t)n);
+        const std::string del = " (deleted)";
+        if (p.size() > del.size() && p.compare(p.size() - del.size(), del.size(), del) == 0)
+            p.erase(p.size() - del.size());
+        if (!p.empty() && access(p.c_str(), X_OK) == 0) return p;
+    }
+
+    if (argv0 && *argv0) {
+        if (strchr(argv0, '/')) {
+            char rp[PATH_MAX];
+            if (realpath(argv0, rp) && access(rp, X_OK) == 0) return std::string(rp);
+            if (access(argv0, X_OK) == 0) return std::string(argv0);
+        }
+
+        const char* path_env = getenv("PATH");
+        if (path_env) {
+            std::stringstream ss(path_env);
+            std::string dir;
+            while (std::getline(ss, dir, ':')) {
+                if (dir.empty()) dir = ".";
+                std::string cand = dir + "/" + argv0;
+                if (access(cand.c_str(), X_OK) == 0) return cand;
+            }
+        }
+    }
+
+    return "";
+}
+
+// ------------------------------------------------------------------ X helpers
+static int xerror_start(Display*, XErrorEvent*) {
+    fprintf(stderr, "xlight: another window manager is already running\n");
+    exit(1);
+}
+static int xerror(Display* d, XErrorEvent* e) {
+    if (debug_on && e->error_code != BadWindow) {
+        char buf[128]; XGetErrorText(d, e->error_code, buf, sizeof buf);
+        fprintf(stderr, "xlight: X error '%s' (request %d)\n", buf, e->request_code);
+    }
+    return 0;
+}
+
+static std::string get_title(Window w) {
+    Atom type; int fmt; unsigned long n, after; unsigned char* data = nullptr;
+    if (XGetWindowProperty(dpy, w, A.net_wm_name, 0, 1024, False, A.utf8, &type, &fmt, &n, &after, &data) == Success &&
+        data && n > 0) {
+        std::string s((char*)data, n); XFree(data); return s;
+    }
+    if (data) XFree(data);
+    char* name = nullptr;
+    if (XFetchName(dpy, w, &name) && name) { std::string s(name); XFree(name); return s; }
+    return "";
+}
+
+static bool has_protocol(Window w, Atom proto) {
+    Atom* list = nullptr; int n = 0; bool found = false;
+    if (XGetWMProtocols(dpy, w, &list, &n)) {
+        for (int i = 0; i < n; i++) if (list[i] == proto) found = true;
+        XFree(list);
+    }
+    return found;
+}
+
+static void send_protocol(Window w, Atom proto) {
+    XEvent ev; memset(&ev, 0, sizeof ev);
+    ev.xclient.type = ClientMessage; ev.xclient.window = w;
+    ev.xclient.message_type = A.wm_protocols; ev.xclient.format = 32;
+    ev.xclient.data.l[0] = proto; ev.xclient.data.l[1] = CurrentTime;
+    XSendEvent(dpy, w, False, NoEventMask, &ev);
+}
+
+static void set_wm_state(Window w, long state) {
+    long data[2] = {state, None};
+    XChangeProperty(dpy, w, A.wm_state, A.wm_state, 32, PropModeReplace, (unsigned char*)data, 2);
+}
+
+static bool get_wm_state_value(Window w, long& state_out) {
+    Atom type = None;
+    int fmt = 0;
+    unsigned long n = 0, after = 0;
+    unsigned char* data = nullptr;
+    bool ok = false;
+
+    state_out = WithdrawnState;
+
+    if (XGetWindowProperty(dpy, w, A.wm_state, 0, 2, False, A.wm_state,
+                           &type, &fmt, &n, &after, &data) == Success && data) {
+        if (n >= 1 && fmt == 32) {
+            state_out = ((long*)data)[0];
+            ok = true;
+        }
+        XFree(data);
+    }
+
+    return ok;
+}
+
+/*static bool is_iconic_window(Window w) {
+    long st = WithdrawnState;
+    return get_wm_state_value(w, st) && st == IconicState;
+}
+
+static bool is_normal_window(Window w) {
+    long st = WithdrawnState;
+    return get_wm_state_value(w, st) && st == NormalState;
+}
+
+static bool is_withdrawn_window(Window w) {
+    long st = WithdrawnState;
+    return get_wm_state_value(w, st) && st == WithdrawnState;
+}*/
+
+static bool is_xlight_internal_window(Window w) {
+    if (!w || w == root) return true;
+    if (w == wm_check_win) return true;
+    if (w == taskbar.window()) return true;
+    
+    // Check WM_CLASS for xlight/picom
+    // char* res_class = nullptr;
+    XClassHint ch;
+    if (XGetClassHint(dpy, w, &ch)) {
+        if (ch.res_class) {
+            std::string cls = sysutil::lower_str(std::string(ch.res_class));
+            XFree(ch.res_class);
+            if (cls.find("xlight") != std::string::npos || 
+                cls.find("xlive") != std::string::npos ||
+                cls.find("picom") != std::string::npos ||
+                cls.find("compton") != std::string::npos) {
+                if (ch.res_name) XFree(ch.res_name);
+                return true;
+            }
+        }
+        if (ch.res_name) XFree(ch.res_name);
+    }
+    
+    return false;
+}
+
+static void update_client_list() {
+    std::vector<Window> l;
+    for (auto* f : frames) l.push_back(f->client);
+    XChangeProperty(dpy, root, A.net_client_list, XA_WINDOW, 32, PropModeReplace,
+                    (unsigned char*)l.data(), (int)l.size());
+}
+
+static void update_wm_state_prop(Frame* f) {
+    Atom l[3]; int n = 0;
+    if (f->fullscreen) l[n++] = A.net_fullscreen;
+    if (f->maximized) { l[n++] = A.net_max_v; l[n++] = A.net_max_h; }
+    XChangeProperty(dpy, f->client, A.net_wm_state, XA_ATOM, 32, PropModeReplace, (unsigned char*)l, n);
+}
+
+static bool has_atom_in(Window w, Atom prop, Atom want) {
+    Atom type; int fmt; unsigned long n, after; unsigned char* data = nullptr; bool hit = false;
+    if (XGetWindowProperty(dpy, w, prop, 0, 32, False, XA_ATOM, &type, &fmt, &n, &after, &data) == Success && data) {
+        for (unsigned long i = 0; i < n; i++) if (((Atom*)data)[i] == want) hit = true;
+        XFree(data);
+    }
+    return hit;
+}
+
+static void spawn(const char* cmd) {
+    if (fork() == 0) {
+        setsid();
+        if (dpy) close(ConnectionNumber(dpy));
+        execlp("sh", "sh", "-c", cmd, (char*)nullptr);
+        _exit(1);
+    }
+}
+
+// ------------------------------------------------------------------ geometry & workarea
+static ui::Rect compute_workarea(bool for_fullscreen) {
+    int bar_h = for_fullscreen ? taskbar.mini_height() : taskbar.height();
+    if (taskbar.get_side() == TaskbarSide::Top)
+        return {0, bar_h, scr_w, std::max(60, scr_h - bar_h)};
+    return {0, 0, scr_w, std::max(60, scr_h - bar_h)};
+}
+
+static void send_configure(Frame* f) {
+    XConfigureEvent ce; memset(&ce, 0, sizeof ce);
+    ce.type = ConfigureNotify; ce.display = dpy; ce.event = f->client; ce.window = f->client;
+    ce.x = f->x + (f->maximized || f->fullscreen ? 0 : BORDER_PX) + f->bw;
+    ce.y = f->y + (f->maximized || f->fullscreen ? 0 : BORDER_PX) + f->th;
+    ce.width = std::max(1, f->cw()); ce.height = std::max(1, f->ch());
+    ce.border_width = 0; ce.above = None; ce.override_redirect = False;
+    XSendEvent(dpy, f->client, False, StructureNotifyMask, (XEvent*)&ce);
+}
+
+static void layout(Frame* f) {
+    f->cv->resize(std::max(1, f->w), std::max(1, f->th));
+    if (f->th == 0) {
+        for (auto* wd : {(ui::Widget*)f->bmin, (ui::Widget*)f->bmax, (ui::Widget*)f->bclose, (ui::Widget*)f->label})
+            wd->r = {};
+        return;
+    }
+    int y = (TH - BTN) / 2, x = f->w - 8 - BTN;
+    f->bclose->r = {x, y, BTN, BTN}; x -= BTN + 4;
+    f->bmax->r   = {x, y, BTN, BTN}; x -= BTN + 4;
+    f->bmin->r   = {x, y, BTN, BTN};
+    f->label->r  = {12, 0, std::max(0, f->bmin->r.x - 12 - 10), TH};
+    f->cv->invalidate_all();
+}
+
+static void apply_geometry(Frame* f) {
+    bool bare = f->maximized || f->fullscreen;
+    f->bw = bare ? 0 : BW;
+    f->th = f->fullscreen ? 0 : TH;
+    XSetWindowBorderWidth(dpy, f->frame, bare ? 0 : BORDER_PX);
+    XMoveResizeWindow(dpy, f->frame, f->x, f->y, (unsigned)f->w, (unsigned)f->h);
+    XMoveResizeWindow(dpy, f->client, f->bw, f->th, (unsigned)std::max(1, f->cw()), (unsigned)std::max(1, f->ch()));
+    layout(f);
+    send_configure(f);
+}
+
+static void update_workarea_all() {
+    ui::Rect wa = compute_workarea(false);
+    long data[4] = {wa.x, wa.y, wa.w, wa.h};
+    XChangeProperty(dpy, root, A.net_workarea, XA_CARDINAL, 32, PropModeReplace, (unsigned char*)data, 4);
+
+    ui::Rect fswa = compute_workarea(true);
+    for (auto* f : frames) {
+        if (f->fullscreen) {
+            f->x = fswa.x; f->y = fswa.y; f->w = fswa.w; f->h = fswa.h;
+            apply_geometry(f);
+        } else if (f->maximized) {
+            f->x = wa.x; f->y = wa.y; f->w = wa.w; f->h = wa.h;
+            apply_geometry(f);
+        }
+    }
+}
+
+static void constrain_client(Frame* f, int& cw, int& ch) {
+    XSizeHints h; long supplied;
+    if (!XGetWMNormalHints(dpy, f->client, &h, &supplied)) h.flags = 0;
+    int minw = 60, minh = 30, maxw = INT_MAX, maxh = INT_MAX, basew = 0, baseh = 0, iw = 1, ih = 1;
+    if (h.flags & PMinSize) { minw = std::max(minw, h.min_width); minh = std::max(minh, h.min_height); }
+    if (h.flags & PMaxSize) { maxw = h.max_width; maxh = h.max_height; }
+    if (h.flags & PBaseSize) { basew = h.base_width; baseh = h.base_height; }
+    else if (h.flags & PMinSize) { basew = h.min_width; baseh = h.min_height; }
+    if (h.flags & PResizeInc) { iw = std::max(1, h.width_inc); ih = std::max(1, h.height_inc); }
+    cw = std::clamp(cw, minw, std::max(minw, maxw));
+    ch = std::clamp(ch, minh, std::max(minh, maxh));
+    if (iw > 1) { cw = basew + ((cw - basew) / iw) * iw; if (cw < minw) cw += ((minw - cw + iw - 1) / iw) * iw; }
+    if (ih > 1) { ch = baseh + ((ch - baseh) / ih) * ih; if (ch < minh) ch += ((minh - ch + ih - 1) / ih) * ih; }
+}
+
+// ------------------------------------------------------------------ focus / stacking
+static void grab_buttons(Frame* f) {
+    static const unsigned lock[4] = {0, LockMask, Mod2Mask, LockMask | Mod2Mask};
+    XUngrabButton(dpy, AnyButton, AnyModifier, f->client);
+
+    // Keep a passive synchronous click grab on every managed client, including
+    // the focused one. This lets the WM observe outside clicks while Settings
+    // is open. on_button_press() replays ordinary clicks to the application,
+    // so the client still receives its original click after Settings closes.
+    XGrabButton(dpy, AnyButton, AnyModifier, f->client, False,
+                ButtonPressMask, GrabModeSync, GrabModeSync, None, None);
+
+    for (unsigned m : lock)
+        for (unsigned b : {Button1, Button3})
+            XGrabButton(dpy, b, Mod1Mask | m, f->client, False,
+                        ButtonPressMask | ButtonReleaseMask | PointerMotionMask, GrabModeAsync, GrabModeAsync, None, None);
+}
+
+static void set_focused(Frame* f, bool on) {
+    f->focused = on;
+    f->cv->focus.go(on ? 1 : 0, 180, anim::Ease::OutCubic);
+    f->cv->wake();
+    XSetWindowBorder(dpy, f->frame, theme::border_inactive.pixel());
+    grab_buttons(f);
+    taskbar.invalidate();
+}
+
+static void raise_frame(Frame* f) {
+    XRaiseWindow(dpy, f->frame);
+    if (!f->fullscreen || !taskbar.is_collapsed()) taskbar.raise();
+}
+
+static void restore_frame(Frame* f) {
+    if (!f->iconic) return;
+    f->iconic = false;
+    XMapWindow(dpy, f->frame);
+    set_wm_state(f->client, NormalState);
+}
+
+static void focus_frame(Frame* f) {
+    if (!f) {
+        if (focused) set_focused(focused, false);
+        focused = nullptr;
+        XSetInputFocus(dpy, root, RevertToPointerRoot, CurrentTime);
+        XDeleteProperty(dpy, root, A.net_active);
+        taskbar.invalidate();
+        return;
+    }
+    if (f->iconic) restore_frame(f);
+    if (focused && focused != f) set_focused(focused, false);
+    if (!f->focused) set_focused(f, true);
+    focused = f;
+    mru.erase(std::remove(mru.begin(), mru.end(), f), mru.end());
+    mru.insert(mru.begin(), f);
+    raise_frame(f);
+    if (f->input) XSetInputFocus(dpy, f->client, RevertToPointerRoot, CurrentTime);
+    if (f->take_focus) send_protocol(f->client, A.wm_take_focus);
+    XChangeProperty(dpy, root, A.net_active, XA_WINDOW, 32, PropModeReplace, (unsigned char*)&f->client, 1);
+}
+
+static Frame* first_visible() {
+    for (auto* f : mru) if (!f->iconic) return f;
+    return nullptr;
+}
+
+// ------------------------------------------------------------------ window actions
+static void apply_glyph(ui::IconButton* b, Glyph g) {
+    b->glyph = g; b->svg = g_svg[(int)g]; b->invalidate();
+}
+
+static void toggle_maximize(Frame* f) {
+    if (f->fullscreen) return;
+    if (!f->maximized) {
+        f->saved = {f->x, f->y, f->w, f->h};
+        f->maximized = true;
+        ui::Rect wa = compute_workarea(false);
+        f->x = wa.x; f->y = wa.y; f->w = wa.w; f->h = wa.h;
+    } else {
+        f->maximized = false;
+        f->x = f->saved.x; f->y = f->saved.y; f->w = f->saved.w; f->h = f->saved.h;
+    }
+    apply_glyph(f->bmax, f->maximized ? Glyph::Restore : Glyph::Maximize);
+    apply_geometry(f); update_wm_state_prop(f); raise_frame(f);
+}
+
+static void snap_frame(Frame* f, bool right) {
+    if (!f || f->fullscreen) return;
+    if (f->maximized) {
+        f->maximized = false;
+        apply_glyph(f->bmax, Glyph::Maximize);
+    } else {
+        f->saved = {f->x, f->y, f->w, f->h};
+    }
+    ui::Rect wa = compute_workarea(false);
+    int half = wa.w / 2;
+    f->x = right ? (wa.x + half) : wa.x;
+    f->y = wa.y;
+    f->w = right ? (wa.w - half) : half;
+    f->h = wa.h;
+    apply_geometry(f); update_wm_state_prop(f); raise_frame(f);
+    record_placement(f, true);
+}
+
+static void set_fullscreen(Frame* f, bool on) {
+    if (on == f->fullscreen) return;
+    if (on) {
+        if (!f->maximized) f->saved = {f->x, f->y, f->w, f->h};
+        f->fullscreen = true;
+        taskbar.set_collapsed(true);
+        ui::Rect wa = compute_workarea(true);
+        f->x = wa.x; f->y = wa.y; f->w = wa.w; f->h = wa.h;
+        raise_frame(f);
+    } else {
+        f->fullscreen = false;
+        if (f->maximized) {
+            ui::Rect wa = compute_workarea(false);
+            f->x = wa.x; f->y = wa.y; f->w = wa.w; f->h = wa.h;
+        } else {
+            f->x = f->saved.x; f->y = f->saved.y; f->w = f->saved.w; f->h = f->saved.h;
+        }
+    }
+    apply_geometry(f); update_wm_state_prop(f);
+}
+
+static void iconify(Frame* f) {
+    if (f->iconic) return;
+    f->iconic = true;
+    XUnmapWindow(dpy, f->frame);
+    set_wm_state(f->client, IconicState);
+    if (focused == f) { set_focused(f, false); focused = nullptr; focus_frame(first_visible()); }
+    taskbar.invalidate();
+}
+
+static void show_desktop() {
+    std::vector<Frame*> vis;
+    for (auto* f : mru) if (!f->iconic) vis.push_back(f);
+    if (!vis.empty()) {
+        desktop_hidden.clear();
+        for (auto* f : vis) desktop_hidden.push_back(f->client);
+        for (auto* f : vis) iconify(f);
+    } else if (!desktop_hidden.empty()) {
+        Frame* top = nullptr;
+        for (auto it = desktop_hidden.rbegin(); it != desktop_hidden.rend(); ++it) {
+            auto ci = by_client.find(*it);
+            if (ci != by_client.end()) {
+                restore_frame(ci->second);
+                top = ci->second;
+            }
+        }
+        desktop_hidden.clear();
+        if (top) focus_frame(top);
+        taskbar.invalidate();
+    }
+}
+
+static void close_frame(Frame* f) {
+    if (has_protocol(f->client, A.wm_delete)) send_protocol(f->client, A.wm_delete);
+    else XKillClient(dpy, f->client);
+}
+
+// ------------------------------------------------------------------ manage / unmanage
+static void read_hints(Frame* f) {
+    XWMHints* h = XGetWMHints(dpy, f->client);
+    f->input = !(h && (h->flags & InputHint) && !h->input);
+    if (h) XFree(h);
+    f->take_focus = has_protocol(f->client, A.wm_take_focus);
+}
+
+static void manage(Window w, bool existing, const ReloadEntry* re = nullptr, bool iconic_hint = false) {
+    if (by_client.count(w) || by_frame.count(w) || is_xlight_internal_window(w)) return;
+
+    XWindowAttributes wa;
+    if (!XGetWindowAttributes(dpy, w, &wa) || wa.override_redirect) return;
+    if (wa.c_class == InputOnly) return;
+
+    if (is_xlight_internal_window(w)) return;
+
+    if (has_atom_in(w, A.net_wtype, A.net_wt_dock) ||
+        has_atom_in(w, A.net_wtype, A.net_wt_desktop) ||
+        has_atom_in(w, A.net_wtype, A.net_wt_splash) ||
+        has_atom_in(w, A.net_wtype, A.net_wt_notif)) {
+        XMapWindow(dpy, w);
+        if (has_atom_in(w, A.net_wtype, A.net_wt_desktop)) XLowerWindow(dpy, w);
+        return;
+    }
+
+    auto* f = new Frame;
+    f->client = w;
+    f->title = get_title(w);
+    f->wm_class = sysutil::get_wm_class(dpy, w);
+
+    // Ensure decoration geometry is always initialized.
+    f->bw = BW;
+    f->th = TH;
+
+    if (re && re->instance_idx >= 0) f->instance_idx = re->instance_idx;
+    else assign_instance_idx(f);
+
+    ui::Rect area = compute_workarea(false);
+
+    int cw = std::min(wa.width, std::max(1, area.w - 2 * BW - 2 * BORDER_PX));
+    int ch = std::min(wa.height, std::max(1, area.h - TH - BW - 2 * BORDER_PX));
+    f->w = cw + 2 * BW;
+    f->h = ch + TH + BW;
+
+    XSizeHints sh;
+    long sup = 0;
+    bool user_pos = XGetWMNormalHints(dpy, w, &sh, &sup) && (sh.flags & (USPosition | PPosition));
+
+    if (existing) {
+        f->x = wa.x - BORDER_PX - BW;
+        f->y = wa.y - BORDER_PX - TH;
+    } else {
+        std::string key = placement_key(f->wm_class, f->title);
+        auto pit = placements.find(key);
+
+        if (pit != placements.end() && f->instance_idx >= 0 && f->instance_idx < (int)pit->second.size()) {
+            const auto& sp = pit->second[(size_t)f->instance_idx];
+
+            if (sp.has_size && sp.w > 2 * BW && sp.h > TH + BW) {
+                int ncw = sp.w - 2 * BW;
+                int nch = sp.h - TH - BW;
+                constrain_client(f, ncw, nch);
+
+                cw = std::min(ncw, std::max(1, area.w - 2 * BW - 2 * BORDER_PX));
+                ch = std::min(nch, std::max(1, area.h - TH - BW - 2 * BORDER_PX));
+                f->w = cw + 2 * BW;
+                f->h = ch + TH + BW;
+            }
+
+            f->x = sp.x;
+            f->y = sp.y;
+        } else if (user_pos) {
+            f->x = wa.x - BORDER_PX - BW;
+            f->y = wa.y - BORDER_PX - TH;
+        } else {
+            static int cascade = 0;
+            int fw = f->w + 2 * BORDER_PX;
+            int fh = f->h + 2 * BORDER_PX;
+            f->x = area.x + (area.w - fw) / 2 + cascade;
+            f->y = area.y + (area.h - fh) / 2 + cascade;
+            cascade = (cascade + 28) % 140;
+        }
+    }
+
+    int fw = f->w + 2 * BORDER_PX;
+    int fh = f->h + 2 * BORDER_PX;
+    f->x = std::clamp(f->x, area.x, std::max(area.x, area.x + area.w - fw));
+    f->y = std::clamp(f->y, area.y, std::max(area.y, area.y + area.h - fh));
+
+    XSetWindowAttributes a;
+    a.background_pixel = theme::frame_bg.pixel();
+    a.border_pixel = theme::border_inactive.pixel();
+    a.event_mask = SubstructureRedirectMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask |
+                   EnterWindowMask | LeaveWindowMask | ExposureMask;
+
+    f->frame = XCreateWindow(dpy, root, f->x, f->y, (unsigned)f->w, (unsigned)f->h, BORDER_PX,
+                             ui::ctx().depth, InputOutput, ui::ctx().vis,
+                             CWBackPixel | CWBorderPixel | CWEventMask, &a);
+
+    XDefineCursor(dpy, f->frame, cur_arrow);
+
+    f->cv = std::make_unique<ui::Canvas>(f->frame, f->w, TH);
+    f->cv->background = [](cairo_t* cr, const Rect&, ui::Canvas& c) {
+        ui::set_source(cr, ui::mix(theme::title_inactive, theme::title_active, c.focus.v));
+        cairo_paint(cr);
+
+        ui::set_source(cr, Color{1, 1, 1, 0.05});
+        cairo_rectangle(cr, 0, 0, c.w, 1);
+        cairo_fill(cr);
+
+        ui::set_source(cr, Color{0, 0, 0, 0.35});
+        cairo_rectangle(cr, 0, c.h - 1, c.w, 1);
+        cairo_fill(cr);
+    };
+
+    f->label  = f->cv->add<ui::Label>();
+    f->bmin   = f->cv->add<ui::IconButton>(Glyph::Minimize, theme::btn_min);
+    f->bmax   = f->cv->add<ui::IconButton>(Glyph::Maximize, theme::btn_max);
+    f->bclose = f->cv->add<ui::IconButton>(Glyph::Close,    theme::btn_close);
+
+    for (auto* b : {f->bmin, f->bmax, f->bclose}) apply_glyph(b, b->glyph);
+
+    f->icon = sysutil::get_window_icon(dpy, w, 20);
+    f->label->set_text(f->title);
+
+    XSelectInput(dpy, w, PropertyChangeMask | StructureNotifyMask);
+    XSetWindowBorderWidth(dpy, w, 0);
+
+    // When adopting an existing window, reparenting/mapping can generate
+    // one or more immediate UnmapNotify events. Ignore them briefly.
+    if (existing) {
+        f->ignore_unmap = (wa.map_state == IsViewable || wa.map_state == IsUnviewable) ? 2 : 1;
+    }
+
+    XReparentWindow(dpy, w, f->frame, BW, TH);
+    XMoveResizeWindow(dpy, w, BW, TH, (unsigned)std::max(1, cw), (unsigned)std::max(1, ch));
+    read_hints(f);
+
+    by_client[w] = f;
+    by_frame[f->frame] = f;
+
+    frames.push_back(f);
+    mru.push_back(f);
+    update_client_list();
+
+    // Force frame/titlebar geometry immediately.
+    apply_geometry(f);
+
+    bool start_iconic = (re && re->iconic) || iconic_hint;
+
+    if (start_iconic) {
+        f->iconic = true;
+        XUnmapWindow(dpy, w);
+        set_wm_state(w, IconicState);
+    } else {
+        XMapWindow(dpy, w);
+        XMapWindow(dpy, f->frame);
+        set_wm_state(w, NormalState);
+    }
+
+    send_configure(f);
+    grab_buttons(f);
+
+    if (re) {
+        f->saved = re->saved;
+
+        if (re->fullscreen) {
+            set_fullscreen(f, true);
+        } else if (re->maximized) {
+            f->maximized = true;
+            apply_glyph(f->bmax, Glyph::Restore);
+
+            ui::Rect mwa = compute_workarea(false);
+            f->x = mwa.x;
+            f->y = mwa.y;
+            f->w = mwa.w;
+            f->h = mwa.h;
+
+            apply_geometry(f);
+            update_wm_state_prop(f);
+        }
+    } else if (has_atom_in(w, A.net_wm_state, A.net_fullscreen)) {
+        set_fullscreen(f, true);
+    }
+
+    // Make sure stale state does not linger after reload/adoption.
+    update_wm_state_prop(f);
+
+    taskbar.on_frame_added(f);
+
+    if (!re) focus_frame(f);
+}
+
+static struct Drag {
+    bool active = false; Frame* f = nullptr; bool resize = false; unsigned edges = 0;
+    int rx = 0, ry = 0; Rect o{}; unsigned button = 0;
+} drag;
+static Frame* last_click_f = nullptr;
+static Time last_click_t = 0;
+
+static void unmanage(Frame* f, bool destroyed, bool for_reload = false) {
+    bool was_focused = (focused == f);
+
+    if (drag.f == f) drag.active = false;
+    if (last_click_f == f) last_click_f = nullptr;
+    if (was_focused) focused = nullptr;
+
+    alt_tab.on_frame_removed(f);
+    taskbar.on_frame_removed(f);
+
+    frames.erase(std::remove(frames.begin(), frames.end(), f), frames.end());
+    mru.erase(std::remove(mru.begin(), mru.end(), f), mru.end());
+
+    by_client.erase(f->client);
+    by_frame.erase(f->frame);
+
+    if (!destroyed) {
+        bool bare = f->maximized || f->fullscreen;
+
+        XSelectInput(dpy, f->client, NoEventMask);
+        XUngrabButton(dpy, AnyButton, AnyModifier, f->client);
+
+        int rx = bare ? (f->x + f->bw) : (f->x + BORDER_PX + f->bw);
+        int ry = bare ? (f->y + f->th) : (f->y + BORDER_PX + f->th);
+
+        // The reload state file already contains maximized/fullscreen state.
+        // Remove stale EWMH hints so a fallback scan does not misinterpret them.
+        if (for_reload) {
+            XDeleteProperty(dpy, f->client, A.net_wm_state);
+        }
+
+        if (for_reload && f->iconic) {
+            XUnmapWindow(dpy, f->client);
+            XReparentWindow(dpy, f->client, root, rx, ry);
+            set_wm_state(f->client, IconicState);
+        } else {
+            XReparentWindow(dpy, f->client, root, rx, ry);
+
+            if (for_reload) {
+                if (!f->iconic) XMapWindow(dpy, f->client);
+            } else if (f->iconic) {
+                XMapWindow(dpy, f->client);
+            }
+
+            set_wm_state(f->client, for_reload ? NormalState : WithdrawnState);
+        }
+
+        XRemoveFromSaveSet(dpy, f->client);
+    }
+
+    XDestroyWindow(dpy, f->frame);
+    delete f;
+
+    update_client_list();
+
+    if (was_focused && !for_reload && !quit_flag) {
+        focus_frame(first_visible());
+    }
+}
+
+// ------------------------------------------------------------------ interactive move / resize
+static unsigned hit_edges(Frame* f, int x, int y) {
+    if (f->maximized || f->fullscreen) return 0;
+    bool l = x < BW || (x < GRIP && (y < BW || y >= f->h - BW));
+    bool r = x >= f->w - BW || (x >= f->w - GRIP && (y < BW || y >= f->h - BW));
+    bool t = y < BW || (y < GRIP && (x < BW || x >= f->w - BW));
+    bool b = y >= f->h - BW || (y >= f->h - GRIP && (x < BW || x >= f->w - BW));
+    return (l ? E_L : 0) | (r ? E_R : 0) | (t ? E_T : 0) | (b ? E_B : 0);
+}
+
+static void set_edge_cursor(Frame* f, unsigned edges) {
+    if (edges == f->cur_edges) return;
+    f->cur_edges = edges;
+    XDefineCursor(dpy, f->frame, edges ? cur_edge[edges] : cur_arrow);
+}
+
+static void begin_drag(Frame* f, bool resize, unsigned edges, int rx, int ry, unsigned button) {
+    if (f->maximized || f->fullscreen) return;
+    drag = {true, f, resize, edges, rx, ry, {f->x, f->y, f->w, f->h}, button};
+}
+
+static void do_drag(int rx, int ry) {
+    Frame* f = drag.f;
+    int dx = rx - drag.rx, dy = ry - drag.ry;
+    if (!drag.resize) {
+        int nx = drag.o.x + dx, ny = drag.o.y + dy, fw = f->w + 2 * BORDER_PX, fh = f->h + 2 * BORDER_PX;
+        ui::Rect wa = compute_workarea(false);
+        if (std::abs(nx) < SNAP) nx = 0; else if (std::abs(nx + fw - scr_w) < SNAP) nx = scr_w - fw;
+        if (std::abs(ny - wa.y) < SNAP) ny = wa.y; else if (std::abs(ny + fh - (wa.y + wa.h)) < SNAP) ny = wa.y + wa.h - fh;
+        ny = std::clamp(ny, wa.y, std::max(wa.y, wa.y + wa.h - TH));
+        f->x = nx; f->y = ny;
+        XMoveWindow(dpy, f->frame, nx, ny);
+        return;
+    }
+    int nx = drag.o.x, ny = drag.o.y, nw = drag.o.w, nh = drag.o.h;
+    if (drag.edges & E_L) { nx += dx; nw -= dx; }
+    if (drag.edges & E_R) nw += dx;
+    if (drag.edges & E_T) { ny += dy; nh -= dy; }
+    if (drag.edges & E_B) nh += dy;
+    int cw = nw - 2 * BW, ch = nh - TH - BW;
+    constrain_client(f, cw, ch);
+    nw = cw + 2 * BW; nh = ch + TH + BW;
+    if (drag.edges & E_L) nx = drag.o.x + drag.o.w - nw;
+    if (drag.edges & E_T) ny = drag.o.y + drag.o.h - nh;
+    if (nx == f->x && ny == f->y && nw == f->w && nh == f->h) return;
+    f->x = nx; f->y = ny; f->w = nw; f->h = nh;
+    apply_geometry(f);
+}
+
+static void end_drag() {
+    if (drag.active && drag.f) {
+        send_configure(drag.f);
+        record_placement(drag.f, drag.resize);
+    }
+    drag.active = false;
+}
+
+// ------------------------------------------------------------------ event handlers
+static void on_button_press(XButtonEvent& e) {
+    if (wm().active_popup) wm().close_popup();
+
+    auto ci = by_client.find(e.window);
+    if (ci != by_client.end()) {
+        Frame* f = ci->second;
+        if ((e.state & Mod1Mask) && (e.button == Button1 || e.button == Button3)) {
+            focus_frame(f);
+            if (e.button == Button1) begin_drag(f, false, 0, e.x_root, e.y_root, e.button);
+            else {
+                unsigned edges = ((e.x_root - f->x) < f->w / 2 ? E_L : E_R) | ((e.y_root - f->y) < f->h / 2 ? E_T : E_B);
+                begin_drag(f, true, edges, e.x_root, e.y_root, e.button);
+            }
+         } else {
+            focus_frame(f);
+            XAllowEvents(dpy, ReplayPointer, e.time);
+         }
+        return;
+    }
+    auto fi = by_frame.find(e.window);
+    if (fi == by_frame.end() || e.button != Button1) return;
+    Frame* f = fi->second;
+
+    unsigned edges = hit_edges(f, e.x, e.y);
+    if (edges) { focus_frame(f); begin_drag(f, true, edges, e.x_root, e.y_root, e.button); return; }
+    if (e.y >= f->th) return;
+
+    if (f->cv->pointer_down(e.x, e.y)) { focus_frame(f); return; }
+
+    focus_frame(f);
+    if (f == last_click_f && e.time - last_click_t < 350) { toggle_maximize(f); last_click_f = nullptr; return; }
+    last_click_f = f; last_click_t = e.time;
+    begin_drag(f, false, 0, e.x_root, e.y_root, e.button);
+}
+
+static void on_button_release(XButtonEvent& e) {
+    if (drag.active) { if (e.button == drag.button) end_drag(); return; }
+    auto fi = by_frame.find(e.window);
+    if (fi == by_frame.end()) return;
+    Frame* f = fi->second;
+    ui::Widget* w = f->cv->pointer_up(e.x, e.y);
+    if (!w) return;
+    if (w == f->bclose) close_frame(f);
+    else if (w == f->bmax) toggle_maximize(f);
+    else if (w == f->bmin) iconify(f);
+}
+
+static void on_motion(XEvent& ev) {
+    while (XCheckTypedEvent(dpy, MotionNotify, &ev)) {}
+    XMotionEvent& e = ev.xmotion;
+    if (drag.active) { do_drag(e.x_root, e.y_root); return; }
+    auto fi = by_frame.find(e.window);
+    if (fi == by_frame.end()) return;
+    Frame* f = fi->second;
+    f->cv->pointer_move(e.x, e.y);
+    set_edge_cursor(f, hit_edges(f, e.x, e.y));
+}
+
+static void on_configure_request(XConfigureRequestEvent& e) {
+    auto it = by_client.find(e.window);
+    if (it == by_client.end()) {
+        XWindowChanges wc;
+        wc.x = e.x; wc.y = e.y; wc.width = e.width; wc.height = e.height;
+        wc.border_width = e.border_width; wc.sibling = e.above; wc.stack_mode = e.detail;
+        XConfigureWindow(dpy, e.window, e.value_mask, &wc);
+        return;
+    }
+
+    Frame* f = it->second;
+    if (!f->maximized && !f->fullscreen) {
+        ui::Rect area = compute_workarea(false);
+        int cw = f->cw(), ch = f->ch();
+        if (e.value_mask & CWWidth)  cw = std::min(e.width, std::max(1, area.w - 2 * f->bw - 2 * BORDER_PX));
+        if (e.value_mask & CWHeight) ch = std::min(e.height, std::max(1, area.h - f->th - f->bw - 2 * BORDER_PX));
+        f->w = cw + 2 * f->bw; f->h = ch + f->th + f->bw;
+        if (e.value_mask & CWX) f->x = e.x - f->bw - BORDER_PX;
+        if (e.value_mask & CWY) f->y = e.y - f->th - BORDER_PX;
+        int fw = f->w + 2 * BORDER_PX, fh = f->h + 2 * BORDER_PX;
+        f->x = std::clamp(f->x, area.x, std::max(area.x, area.x + area.w - fw));
+        f->y = std::clamp(f->y, area.y, std::max(area.y, area.y + area.h - fh));
+    }
+    apply_geometry(f);
+}
+
+static void on_client_message(XClientMessageEvent& e) {
+    auto it = by_client.find(e.window);
+    if (it == by_client.end()) return;
+    Frame* f = it->second;
+    if (e.message_type == A.net_active) focus_frame(f);
+    else if (e.message_type == A.net_close) close_frame(f);
+    else if (e.message_type == A.wm_change_state && e.data.l[0] == IconicState) iconify(f);
+    else if (e.message_type == A.net_wm_state) {
+        long action = e.data.l[0];
+        for (int i = 1; i <= 2; i++) {
+            Atom a = (Atom)e.data.l[i];
+            if (a == A.net_fullscreen) set_fullscreen(f, action == 1 || (action == 2 && !f->fullscreen));
+            else if (a == A.net_max_v || a == A.net_max_h) {
+                bool want = action == 1 || (action == 2 && !f->maximized);
+                if (want != f->maximized) toggle_maximize(f);
+            }
+        }
+    }
+}
+
+static void handle_event(XEvent& ev) {
+    // Close only the Settings popup before any handler can consume an
+    // outside click. Do not grab or replay the pointer; continue dispatching
+    // this same event to its original target.
+    taskbar.dismiss_settings_on_outside_click(ev);
+    if (alt_tab.is_active() && alt_tab.handle_xevent(ev)) return;
+    if (!shortcuts::manager().is_recording()) {
+        if (ev.type == KeyPress && shortcuts::manager().handle_key_press(dpy, ev.xkey)) return;
+        if (ev.type == KeyRelease && shortcuts::manager().handle_key_release(ev.xkey)) return;
+        if (ev.type == ButtonPress &&
+            (!wm().active_popup || ev.xbutton.window == root) &&
+            shortcuts::manager().handle_button_press(ev.xbutton)) {
+            if (wm().active_popup) wm().close_popup();
+            return;
+        }
+    }
+    if (taskbar.handle_xevent(ev)) return;
+
+    switch (ev.type) {
+	case MapRequest: {
+		Window w = ev.xmaprequest.window;
+
+		if (is_xlight_internal_window(w) || by_frame.count(w)) break;
+
+		auto it = by_client.find(w);
+		if (it != by_client.end()) {
+			focus_frame(it->second);
+		} else {
+			manage(w, false);
+		}
+		break;}
+    case ConfigureRequest: on_configure_request(ev.xconfigurerequest); break;
+    case UnmapNotify: {
+        auto it = by_client.find(ev.xunmap.window);
+        if (it == by_client.end()) break;
+        Frame* f = it->second;
+        if (!ev.xunmap.send_event && f->ignore_unmap > 0) { f->ignore_unmap--; break; }
+        unmanage(f, false);
+        break; }
+    case DestroyNotify: {
+        auto it = by_client.find(ev.xdestroywindow.window);
+        if (it != by_client.end()) unmanage(it->second, true);
+        break; }
+    case ClientMessage: on_client_message(ev.xclient); break;
+    case PropertyNotify: {
+        auto it = by_client.find(ev.xproperty.window);
+        if (it == by_client.end()) break;
+        Frame* f = it->second;
+        Atom a = ev.xproperty.atom;
+        if (a == A.net_wm_name || a == XA_WM_NAME) {
+            f->title = get_title(ev.xproperty.window);
+            f->label->set_text(f->title);
+            taskbar.on_frame_updated(f);
+        } else if (a == A.net_wm_icon) {
+            if (f->icon) cairo_surface_destroy(f->icon);
+            f->icon = sysutil::get_window_icon(dpy, f->client, 20);
+            taskbar.on_frame_updated(f);
+        } else if (a == XA_WM_CLASS) {
+            f->wm_class = sysutil::get_wm_class(dpy, f->client);
+            taskbar.on_frame_updated(f);
+        } else if (a == XA_WM_HINTS || a == A.wm_protocols) {
+            read_hints(f);
+        }
+        break; }
+    case ButtonPress:   on_button_press(ev.xbutton); break;
+    case ButtonRelease: on_button_release(ev.xbutton); break;
+    case MotionNotify:  on_motion(ev); break;
+    case EnterNotify: {
+        auto it = by_frame.find(ev.xcrossing.window);
+        if (it != by_frame.end()) {
+            it->second->cv->pointer_move(ev.xcrossing.x, ev.xcrossing.y);
+            set_edge_cursor(it->second, hit_edges(it->second, ev.xcrossing.x, ev.xcrossing.y));
+        }
+        break; }
+    case LeaveNotify: {
+        auto it = by_frame.find(ev.xcrossing.window);
+        if (it != by_frame.end() && !it->second->cv->pressing()) {
+            it->second->cv->pointer_leave();
+            set_edge_cursor(it->second, 0);
+        }
+        break; }
+    case Expose: {
+        XExposeEvent& e = ev.xexpose;
+        Rect r{e.x, e.y, e.width, e.height};
+        auto it = by_frame.find(e.window);
+        if (it != by_frame.end()) it->second->cv->expose(r);
+        break; }
+    }
+}
+
+// ------------------------------------------------------------------ setup
+static void on_signal(int sig) {
+    if (sig == SIGUSR1) reload_flag = 1;
+    quit_flag = 1;
+}
+static void on_child(int) { while (waitpid(-1, nullptr, WNOHANG) > 0) {} }
+
+static void setup_signals() {
+    struct sigaction sa; memset(&sa, 0, sizeof sa);
+    sa.sa_handler = on_signal;
+    sigaction(SIGINT, &sa, nullptr); sigaction(SIGTERM, &sa, nullptr);
+    sigaction(SIGHUP, &sa, nullptr); sigaction(SIGUSR1, &sa, nullptr);
+    sa.sa_handler = on_child; sa.sa_flags = SA_RESTART | SA_NOCLDSTOP;
+    sigaction(SIGCHLD, &sa, nullptr);
+}
+
+static void setup_atoms() {
+    auto I = [](const char* n) { return XInternAtom(dpy, n, False); };
+    A.wm_protocols = I("WM_PROTOCOLS"); A.wm_delete = I("WM_DELETE_WINDOW"); A.wm_take_focus = I("WM_TAKE_FOCUS");
+    A.wm_state = I("WM_STATE"); A.wm_change_state = I("WM_CHANGE_STATE"); A.utf8 = I("UTF8_STRING");
+    A.net_wm_name = I("_NET_WM_NAME"); A.net_wm_icon = I("_NET_WM_ICON"); A.net_supported = I("_NET_SUPPORTED");
+    A.net_check = I("_NET_SUPPORTING_WM_CHECK"); A.net_client_list = I("_NET_CLIENT_LIST");
+    A.net_active = I("_NET_ACTIVE_WINDOW"); A.net_close = I("_NET_CLOSE_WINDOW");
+    A.net_wm_state = I("_NET_WM_STATE"); A.net_fullscreen = I("_NET_WM_STATE_FULLSCREEN");
+    A.net_max_v = I("_NET_WM_STATE_MAXIMIZED_VERT"); A.net_max_h = I("_NET_WM_STATE_MAXIMIZED_HORZ");
+    A.net_wtype = I("_NET_WM_WINDOW_TYPE"); A.net_wt_dock = I("_NET_WM_WINDOW_TYPE_DOCK");
+    A.net_wt_desktop = I("_NET_WM_WINDOW_TYPE_DESKTOP"); A.net_wt_splash = I("_NET_WM_WINDOW_TYPE_SPLASH");
+    A.net_wt_notif = I("_NET_WM_WINDOW_TYPE_NOTIFICATION");
+    A.net_ndesk = I("_NET_NUMBER_OF_DESKTOPS"); A.net_cdesk = I("_NET_CURRENT_DESKTOP");
+    A.net_geom = I("_NET_DESKTOP_GEOMETRY"); A.net_workarea = I("_NET_WORKAREA");
+}
+
+static void setup_ewmh() {
+    XSetWindowAttributes a;
+    a.override_redirect = True;
+    wm_check_win = XCreateWindow(dpy, root, -1, -1, 1, 1, 0, CopyFromParent, InputOnly,
+                                 CopyFromParent, CWOverrideRedirect, &a);
+    XChangeProperty(dpy, root, A.net_check, XA_WINDOW, 32, PropModeReplace, (unsigned char*)&wm_check_win, 1);
+    XChangeProperty(dpy, wm_check_win, A.net_check, XA_WINDOW, 32, PropModeReplace, (unsigned char*)&wm_check_win, 1);
+    XChangeProperty(dpy, wm_check_win, A.net_wm_name, A.utf8, 8, PropModeReplace, (const unsigned char*)"Xlight", 6);
+    Atom sup[] = {A.net_supported, A.net_check, A.net_client_list, A.net_active, A.net_close, A.net_wm_state,
+                  A.net_fullscreen, A.net_max_v, A.net_max_h, A.net_wtype, A.net_ndesk, A.net_cdesk,
+                  A.net_geom, A.net_workarea};
+    XChangeProperty(dpy, root, A.net_supported, XA_ATOM, 32, PropModeReplace, (unsigned char*)sup, sizeof sup / sizeof *sup);
+    long one = 1, zero = 0, geom[2] = {scr_w, scr_h};
+    XChangeProperty(dpy, root, A.net_ndesk, XA_CARDINAL, 32, PropModeReplace, (unsigned char*)&one, 1);
+    XChangeProperty(dpy, root, A.net_cdesk, XA_CARDINAL, 32, PropModeReplace, (unsigned char*)&zero, 1);
+    XChangeProperty(dpy, root, A.net_geom, XA_CARDINAL, 32, PropModeReplace, (unsigned char*)geom, 2);
+    update_client_list();
+}
+
+static void setup_cursors() {
+    cur_arrow = XCreateFontCursor(dpy, XC_left_ptr);
+    XDefineCursor(dpy, root, cur_arrow);
+    cur_edge[E_L] = XCreateFontCursor(dpy, XC_left_side);         cur_edge[E_R] = XCreateFontCursor(dpy, XC_right_side);
+    cur_edge[E_T] = XCreateFontCursor(dpy, XC_top_side);          cur_edge[E_B] = XCreateFontCursor(dpy, XC_bottom_side);
+    cur_edge[E_T | E_L] = XCreateFontCursor(dpy, XC_top_left_corner);
+    cur_edge[E_T | E_R] = XCreateFontCursor(dpy, XC_top_right_corner);
+    cur_edge[E_B | E_L] = XCreateFontCursor(dpy, XC_bottom_left_corner);
+    cur_edge[E_B | E_R] = XCreateFontCursor(dpy, XC_bottom_right_corner);
+}
+
+static void setup_keys() {
+    shortcuts::manager().load();
+    shortcuts::manager().grab_all(dpy, root);
+}
+
+static void setup_svg_icons() {
+    const char* xdg = getenv("XDG_CONFIG_HOME"); const char* home = getenv("HOME");
+    std::string dir = xdg ? std::string(xdg) : std::string(home ? home : "") + "/.config";
+    dir += "/xlight/icons/";
+    const char* names[4] = {"close.svg", "minimize.svg", "maximize.svg", "restore.svg"};
+    for (int i = 0; i < 4; i++) {
+        std::string p = dir + names[i];
+        if (access(p.c_str(), R_OK) == 0) g_svg[i] = ui::load_svg_icon(p, 16);
+    }
+}
+
+static void setup_wm_bridge() {
+    auto& api = wm();
+    api.dpy = dpy;
+    api.root = root;
+    api.scr_w = scr_w;
+    api.scr_h = scr_h;
+    api.frames = &frames;
+    api.mru = &mru;
+    api.focus_frame = [](Frame* f) { focus_frame(f); };
+    api.iconify_frame = [](Frame* f) { iconify(f); };
+    api.restore_frame = [](Frame* f) { restore_frame(f); };
+    api.spawn = [](const char* c) { spawn(c); };
+    api.update_workarea = []() { update_workarea_all(); };
+    api.restore_wm_focus = []() {
+        if (focused && focused->input) XSetInputFocus(dpy, focused->client, RevertToPointerRoot, CurrentTime);
+        else XSetInputFocus(dpy, root, RevertToPointerRoot, CurrentTime);
+    };
+    api.reload_wm = []() { reload_flag = 1; quit_flag = 1; };
+    api.get_workarea = [](bool fs) { return compute_workarea(fs); };
+
+    api.show_desktop = []() { show_desktop(); };
+    api.snap_focused = [](bool right) { if (focused) snap_frame(focused, right); };
+    api.close_focused = []() { if (focused) close_frame(focused); };
+    api.maximize_focused = []() { if (focused) toggle_maximize(focused); };
+    api.minimize_focused = []() { if (focused) iconify(focused); };
+    api.fullscreen_focused = []() { if (focused) set_fullscreen(focused, !focused->fullscreen); };
+    api.start_alt_tab = [](bool reverse) {
+        if (wm().active_popup) wm().close_popup();
+        alt_tab.begin(reverse);
+    };
+    api.quit_wm = []() { quit_flag = 1; };
+    api.reload_shortcuts = []() { shortcuts::manager().grab_all(dpy, root); };
+    api.set_shortcut_recording = [](bool rec) { shortcuts::manager().set_recording(rec, dpy, root); };
+}
+
+static void scan_existing() {
+    load_reload_state();
+
+    Window r = None, p = None;
+    Window* kids = nullptr;
+    unsigned n = 0;
+
+    XGrabServer(dpy);
+
+    if (XQueryTree(dpy, root, &r, &p, &kids, &n)) {
+        for (unsigned i = 0; i < n; i++) {
+            Window w = kids[i];
+
+            if (is_xlight_internal_window(w)) continue;
+
+            XWindowAttributes wa;
+            if (!XGetWindowAttributes(dpy, w, &wa) || wa.override_redirect) continue;
+            if (wa.c_class == InputOnly) continue;
+
+            auto rit = reload_entries.find(w);
+
+            long st = WithdrawnState;
+            bool has_state = get_wm_state_value(w, st);
+
+            bool iconic = has_state && (st == IconicState);
+            bool normal = has_state && (st == NormalState);
+
+            if (rit != reload_entries.end()) {
+                manage(w, true, &rit->second, iconic || rit->second.iconic);
+                continue;
+            }
+
+            // Adopt viewable or ICCCM-active (NormalState/IconicState) windows.
+            // Do not adopt unmapped helper windows that lack WM_STATE or are WithdrawnState.
+            bool should_manage =
+                (wa.map_state == IsViewable) ||
+                (wa.map_state == IsUnviewable) ||
+                iconic ||
+                normal;
+
+            if (should_manage) {
+                manage(w, true, nullptr, iconic);
+            }
+        }
+
+        if (kids) XFree(kids);
+    }
+
+    XUngrabServer(dpy);
+    XSync(dpy, False);
+
+    if (!reload_mru.empty()) {
+        std::vector<Frame*> ordered;
+
+        for (Window cid : reload_mru) {
+            auto it = by_client.find(cid);
+            if (it != by_client.end()) ordered.push_back(it->second);
+        }
+
+        for (auto* f : mru) {
+            if (std::find(ordered.begin(), ordered.end(), f) == ordered.end()) {
+                ordered.push_back(f);
+            }
+        }
+
+        mru.swap(ordered);
+    }
+
+    if (reload_focused_client) {
+        auto it = by_client.find(reload_focused_client);
+        if (it != by_client.end() && !it->second->iconic) {
+            focus_frame(it->second);
+        } else {
+            focus_frame(first_visible());
+        }
+    } else if (!frames.empty()) {
+        focus_frame(first_visible());
+    }
+
+    reload_entries.clear();
+    reload_mru.clear();
+    reload_focused_client = 0;
+}
+
+static void run_autostart() {
+    const char* xdg = getenv("XDG_CONFIG_HOME"); const char* home = getenv("HOME");
+    std::string p = (xdg ? std::string(xdg) : std::string(home ? home : "") + "/.config") + "/xlight/autostart";
+    if (access(p.c_str(), X_OK) == 0) spawn(p.c_str());
+}
+
+int main(int argc, char** argv) {
+    for (int i = 0; i < argc; i++) g_argv.push_back(argv[i]);
+    g_argv.push_back(nullptr);
+    g_exe_path = resolve_self_exe(argv[0]);
+    if (!lang::initialize(g_exe_path)) {
+        std::fprintf(stderr, "xlight: language database unavailable (%s); using source-language labels\n",
+                     lang::last_error().c_str());
+    }
+
+    bool is_reloading = (getenv("XLIGHT_RELOADING") != nullptr);
+    unsetenv("XLIGHT_RELOADING");
+
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--debug")) debug_on = true;
+        else {
+            printf("usage: xlight [--debug]\n"
+                   "  Shortcuts are configurable in Settings -> Shortcuts (~/.config/xlight/shortcuts.json)\n");
+            return 0;
+        }
+    }
+    dpy = XOpenDisplay(nullptr);
+    if (!dpy) { fprintf(stderr, "xlight: cannot open display\n"); return 1; }
+    root = DefaultRootWindow(dpy);
+    scr_w = DisplayWidth(dpy, DefaultScreen(dpy)); scr_h = DisplayHeight(dpy, DefaultScreen(dpy));
+
+    XSetErrorHandler(xerror_start);
+    XSelectInput(dpy, root, SubstructureRedirectMask | SubstructureNotifyMask | ButtonPressMask);
+    XSync(dpy, False);
+    XSetErrorHandler(xerror);
+
+    ui::ctx().init(dpy);
+    load_placements();
+    setup_signals(); setup_atoms(); setup_cursors(); setup_ewmh(); setup_keys(); setup_svg_icons();
+    setup_wm_bridge();
+    taskbar.init();
+    xsettings::manager().start(dpy);
+    if (!theme::preferences().wallpaper_path.empty()) {
+        std::string wallpaper_error;
+        if (!appearance::apply_wallpaper(dpy,root,theme::preferences().wallpaper_path,
+                                         theme::preferences().wallpaper_fit,&wallpaper_error))
+            std::fprintf(stderr,"xlight: wallpaper not restored: %s\n",wallpaper_error.c_str());
+    }
+    // Keep the desktop identity and supported toolkit portal opt-in available
+    // to applications launched by Xlight. GTK_USE_PORTAL=1 enables the GTK 3
+    // GtkFileChooserNative route into the standard XDG FileChooser portal.
+    // The session launcher also imports it into D-Bus/systemd activation.
+    // Do not force GIO_USE_PORTALS: that is an opt-in/debug override, not the
+    // Xlight desktop policy. The GTK3 legacy-dialog bridge is loaded separately
+    // through GTK3_MODULES by the session launcher (never GTK_MODULES/GTK2).
+    setenv("XDG_CURRENT_DESKTOP", "xlight", 1);
+    setenv("XDG_SESSION_DESKTOP", "xlight", 1);
+    setenv("DESKTOP_SESSION", "xlight", 1);
+    setenv("XDG_SESSION_TYPE", "x11", 1);
+    setenv("GTK_USE_PORTAL", "1", 1);
+    update_workarea_all();
+    scan_existing();
+    if (!is_reloading) {
+        run_autostart();
+    }
+
+    const int xfd = ConnectionNumber(dpy);
+    while (!quit_flag) {
+        XEvent ev;
+        while (XPending(dpy)) { XNextEvent(dpy, &ev); handle_event(ev); }
+        taskbar.pump_settings();
+
+        ui::ctx().sched.run(anim::now_ms());
+        ui::ctx().flush_dirty();
+        XFlush(dpy);
+
+        if (XPending(dpy)) continue;
+        std::vector<pollfd> pfds;
+        pfds.push_back({xfd, POLLIN, 0});
+        wm().async.append_pollfds(pfds);
+        int settings_fd = taskbar.settings_fd();
+        if (settings_fd >= 0) pfds.push_back({settings_fd, POLLIN, 0});
+
+        int ret = poll(pfds.data(), (nfds_t)pfds.size(), ui::ctx().sched.timeout_ms(anim::now_ms()));
+        if (ret > 0) {
+            // The async subsystem owns the descriptors appended after the X fd
+            // and before the optional Settings/file-dialog scanner descriptor.
+            const size_t async_end = pfds.size() - (settings_fd >= 0 ? 1u : 0u);
+            bool async_ready = false;
+            for (size_t i = 1; i < async_end; ++i)
+                async_ready = async_ready || pfds[i].revents != 0;
+            if (async_ready) wm().async.handle_poll();
+
+            // The native file picker scans directories in a child process.
+            // Drain its nonblocking pipe when poll() reports readiness.
+            if (settings_fd >= 0 && !pfds.empty() && pfds.back().revents != 0)
+                taskbar.pump_settings();
+        }
+    }
+
+    wm().close_popup();
+    xsettings::manager().stop();
+    save_placements();
+    if (reload_flag) save_reload_state();
+
+    XSelectInput(dpy, root, NoEventMask);
+    XSync(dpy, False);
+    while (!frames.empty()) unmanage(frames.back(), false, reload_flag != 0);
+    taskbar.close_settings();
+    XSync(dpy, False);
+    XCloseDisplay(dpy);
+
+    if (reload_flag) {
+        setenv("XLIGHT_RELOADING", "1", 1);
+
+        std::string exe = resolve_self_exe(g_argv[0]);
+        if (exe.empty()) exe = g_exe_path;
+
+        if (!exe.empty() && access(exe.c_str(), X_OK) == 0) {
+            execv(exe.c_str(), g_argv.data());
+        }
+
+        execvp(g_argv[0], g_argv.data());
+
+        perror("xlight: reload exec failed");
+        return 1;
+    }
+    return 0;
+}

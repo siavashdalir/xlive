@@ -1,0 +1,125 @@
+# Xlight file-picker integration
+
+## Goal
+
+Xlight provides one picker UI through the standard XDG Desktop Portal FileChooser interface, with GTK 3 compatibility for older applications that still construct an in-process `GtkFileChooserDialog` instead of using the portal-capable native chooser API.
+
+This is a desktop-level integration. No Geany, Chrome, Firefox, or other application binary is patched.
+
+## Request routes
+
+```text
+GTK 3 GtkFileChooserNative ---------------------+
+GTK 4 portal-capable chooser -------------------+
+Qt app with xdgdesktopportal platform theme ----+----> org.freedesktop.portal.FileChooser
+Chromium / Electron / Firefox portal clients ---+                 |
+                                                                    v
+                                             xlight-portals.conf selects Xlight
+                                                                    |
+                                                                    v
+                                      org.freedesktop.impl.portal.desktop.xlight
+                                                                    |
+                                                                    v
+                                                xlight-files --portal
+                                                                    |
+                                                                    v
+                                                    NativeFileDialog UI
+```
+
+Legacy GTK 3 dialogs use a compatibility bridge:
+
+```text
+GTK 3 GtkFileChooserDialog
+           |
+           v
+GTK3_MODULES: libxlight-gtk-picker.so
+           |
+           | OpenFile / SaveFile through XDG portal
+           v
+XDG Desktop Portal -> Xlight backend -> NativeFileDialog
+           |
+           v
+Original GTK dialog receives selected local path and GTK_RESPONSE_ACCEPT/CANCEL
+```
+
+## GTK behavior
+
+### GTK 3 native chooser
+
+The Xlight session exports `GTK_USE_PORTAL=1`. GTK 3 applications using `GtkFileChooserNative` can therefore request the standard XDG FileChooser portal. The portal router chooses Xlight for `org.freedesktop.impl.portal.FileChooser`.
+
+### GTK 3 legacy chooser bridge
+
+`xlight_gtk_picker.c` is a GTK 3 module loaded through `GTK3_MODULES`. It watches `GtkWidget::show` emissions and redirects `GtkFileChooserDialog` Open, Save, and Select Folder requests to the public portal API. It then applies returned local paths to the original chooser object and emits its normal GTK response signal. This preserves application callbacks without modifying the application executable.
+
+The session intentionally uses `GTK3_MODULES`, not `GTK_MODULES`: GTK 2 applications also read `GTK_MODULES` and may try to load incompatible GTK 3 modules. The session exports the module path to both directly launched applications and D-Bus/systemd-activated applications. The module checks its process identity and skips XDG portal daemons (including the GTK portal backend), so the backend's own chooser is not recursively redirected.
+
+The module has deliberate limitations:
+
+- It does not intercept `GTK_FILE_CHOOSER_ACTION_CREATE_FOLDER`; that dialog remains the application's GTK dialog.
+- GTK 3's public `GtkFileFilter` API does not expose a complete serializable list of patterns/MIME rules. The bridge currently does not transfer app filters to the portal.
+- App-specific extra widgets and controls (for example encoding selectors, previews, or custom buttons) are not shown in the Xlight portal. The original application receives the selected filename and normal accept/cancel response, but those extra controls cannot be used in the redirected dialog.
+- Only local `file://` results are returned by the portal. Remote virtual filesystem locations are not guaranteed.
+- If the portal request fails, the module shows the application's original GTK chooser as a fallback.
+
+The bridge is GTK 3-only. It does not affect GTK 2 or GTK 4 applications. Set `XLIGHT_GTK3_PICKER_REDIRECT=0` before starting Xlight to disable it for the session, or prefix an individual command with `XLIGHT_GTK3_PICKER_BYPASS=1` to bypass the bridge for that application. The same `GTK3_MODULES` environment is imported for D-Bus/systemd activation so applications launched through those mechanisms receive the compatibility layer too.
+
+### GTK 4
+
+GTK 4's portal-capable file chooser APIs use the portal according to the GTK version and the API selected by the application. The GTK 3 module does not load into GTK 4.
+
+## Qt 5 / Qt 6
+
+The installer makes the Debian/Ubuntu Qt portal platform-theme packages available when present:
+
+- `qt5-xdgdesktopportal-platformtheme`
+- `qt6-xdgdesktopportal-platformtheme`
+
+The platform-theme plugin is not enabled by default because it can change more than file-dialog behavior and the repeat-open path has not yet been validated against the real Xlight backend. To test it for an Xlight session, set `XLIGHT_QT_PORTAL_THEME=1` before launching Xlight. The session exports `QT_QPA_PLATFORMTHEME=xdgdesktopportal` only when requested and the plugin is installed.
+
+## Portal installation
+
+The installed integration consists of:
+
+- `/usr/share/xdg-desktop-portal/portals/xlight.portal`
+- `/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.xlight.service`
+- `/usr/share/xdg-desktop-portal/xlight-portals.conf`
+- `/usr/local/bin/xlight-session`
+- `/usr/local/lib/xlight/xlight-session-common.sh`
+- `/usr/local/bin/xlight-files --portal`
+- `/usr/local/lib/gtk-3.0/modules/libxlight-gtk-picker.so`
+
+The portal configuration selects `xlight` for FileChooser and retains `gtk` as fallback. Other portal interfaces continue to use GTK. `org.freedesktop.FileManager1` and the `inode/directory` MIME association are separate APIs for opening folders; neither replaces Open/Save dialogs.
+
+## xinit development workflow
+
+For development, use the source-tree launcher in `.xinitrc`:
+
+```sh
+exec /lab/xlive/xlight-session-dev
+```
+
+After editing C/C++ sources, run `make` and use the Xlight reload/restart workflow. The development launcher prefers `/lab/xlive/xlight-gtk-picker.so` and `/lab/xlive/xlight`, so the installed `/usr/local` binaries do not need to be recopied for every code change.
+
+Use `sudo make install` when portal metadata, the installed GTK module, the production launcher, or production binaries need updating. The production launcher is `/usr/local/bin/xlight-session`.
+
+## Runtime verification
+
+Run these commands from a terminal inside the Xlight X session as the desktop user (not from a separate root TTY):
+
+```sh
+printf 'desktop=%s session=%s type=%s\n' \
+  "$XDG_CURRENT_DESKTOP" "$XDG_SESSION_DESKTOP" "$XDG_SESSION_TYPE"
+printf 'GTK_USE_PORTAL=%s\n' "${GTK_USE_PORTAL:-unset}"
+printf 'GTK3_MODULES=%s\n' "${GTK3_MODULES:-unset}"
+busctl --user status org.freedesktop.portal.Desktop
+gdbus introspect --session \
+  --dest org.freedesktop.impl.portal.desktop.xlight \
+  --object-path /org/freedesktop/portal/desktop
+```
+
+To observe the GTK bridge, start a GTK 3 application from the Xlight session and invoke its file chooser. If the bridge cannot reach the portal, the application's original dialog is shown instead.
+
+## Support boundary
+
+The portal is the standard system integration point, not a universal hook into every GUI library. Apps that use their own file dialogs, or toolkits without a portal adapter, cannot be transparently redirected by `portals.conf`. Xlight does not patch third-party application binaries. The GTK 3 compatibility module is explicitly a bridge for GTK 3's legacy chooser widget API, with the limitations listed above.

@@ -1,0 +1,172 @@
+// wm_types.hpp - Shared WM types, async command runner, and popup/taskbar interfaces.
+#pragma once
+#include <X11/Xlib.h>
+#include <cairo/cairo.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "widgets.hpp"
+
+// ------------------------------------------------------------------ window frame state
+struct Frame {
+    Window client = 0, frame = 0;
+    std::unique_ptr<ui::Canvas> cv;
+    ui::Label* label = nullptr;
+    ui::IconButton *bmin = nullptr, *bmax = nullptr, *bclose = nullptr;
+    int x = 0, y = 0, w = 0, h = 0;
+    int th = 30, bw = 4;
+    bool maximized = false, fullscreen = false, iconic = false, focused = false;
+    ui::Rect saved{};
+    int ignore_unmap = 0;
+    bool input = true, take_focus = false;
+    unsigned cur_edges = 0xFF;
+    int instance_idx = 0;
+
+    std::string title;
+    std::string wm_class;
+    cairo_surface_t* icon = nullptr;
+
+    ~Frame() {
+        if (icon) { cairo_surface_destroy(icon); icon = nullptr; }
+    }
+    int cw() const { return w - 2 * bw; }
+    int ch() const { return h - th - bw; }
+};
+
+// ------------------------------------------------------------------ popup interface
+struct PopupBase {
+    virtual ~PopupBase() {}
+    virtual Window win() const = 0;
+    virtual bool is_open() const = 0;
+    virtual void close() = 0;
+    virtual bool handle_xevent(XEvent& ev) = 0;
+};
+
+// ------------------------------------------------------------------ non-blocking command runner
+struct AsyncTask {
+    int fd = -1;
+    pid_t pid = -1;
+    std::string out;
+    std::function<void(const std::string&)> on_done;
+};
+
+class AsyncRunner {
+    std::vector<AsyncTask> tasks;
+public:
+    void run(const std::string& cmd, std::function<void(const std::string&)> cb) {
+        int pfd[2];
+        if (pipe(pfd) != 0) { if (cb) cb(""); return; }
+        pid_t pid = fork();
+        if (pid == 0) {
+            close(pfd[0]);
+            dup2(pfd[1], STDOUT_FILENO);
+            dup2(pfd[1], STDERR_FILENO);
+            close(pfd[1]);
+            int devnull = open("/dev/null", O_RDONLY);
+            if (devnull >= 0) { dup2(devnull, STDIN_FILENO); close(devnull); }
+            execlp("sh", "sh", "-c", cmd.c_str(), (char*)nullptr);
+            _exit(127);
+        }
+        close(pfd[1]);
+        if (pid < 0) { close(pfd[0]); if (cb) cb(""); return; }
+        fcntl(pfd[0], F_SETFL, fcntl(pfd[0], F_GETFL, 0) | O_NONBLOCK);
+        tasks.push_back({pfd[0], pid, "", std::move(cb)});
+    }
+
+    void append_pollfds(std::vector<pollfd>& pfds) const {
+        for (const auto& t : tasks) pfds.push_back({t.fd, POLLIN, 0});
+    }
+
+    void handle_poll() {
+        for (size_t i = 0; i < tasks.size();) {
+            char buf[2048];
+            bool eof = false;
+            while (true) {
+                ssize_t n = read(tasks[i].fd, buf, sizeof buf);
+                if (n > 0) tasks[i].out.append(buf, (size_t)n);
+                else if (n == 0) { eof = true; break; }
+                else { if (errno != EAGAIN && errno != EWOULDBLOCK) eof = true; break; }
+            }
+            if (eof) {
+                close(tasks[i].fd);
+                waitpid(tasks[i].pid, nullptr, WNOHANG);
+                auto cb = std::move(tasks[i].on_done);
+                std::string res = std::move(tasks[i].out);
+                tasks.erase(tasks.begin() + (long)i);
+                if (cb) cb(res);
+            } else {
+                ++i;
+            }
+        }
+    }
+};
+
+// ------------------------------------------------------------------ WM <-> UI bridge
+struct WmApi {
+    Display* dpy = nullptr;
+    Window root = 0;
+    int scr_w = 0, scr_h = 0;
+    std::vector<Frame*>* frames = nullptr;
+    std::vector<Frame*>* mru = nullptr;
+    AsyncRunner async;
+    PopupBase* active_popup = nullptr;
+
+    std::function<void(Frame*)> focus_frame;
+    std::function<void(Frame*)> iconify_frame;
+    std::function<void(Frame*)> restore_frame;
+    std::function<void(const char*)> spawn;
+    std::function<void()> update_workarea;
+    std::function<void()> restore_wm_focus;
+    std::function<void()> reload_wm;
+    std::function<ui::Rect(bool for_fullscreen)> get_workarea;
+
+    // Shortcut & desktop control hooks
+    std::function<void()> toggle_start_menu;
+    std::function<void()> open_settings;
+    std::function<void()> focus_launcher;
+    std::function<void()> cycle_language;
+    std::function<void(int delta)> step_volume;
+    std::function<void()> toggle_mute;
+    std::function<void()> show_desktop;
+    std::function<void(bool right)> snap_focused;
+    std::function<void()> close_focused;
+    std::function<void()> maximize_focused;
+    std::function<void()> minimize_focused;
+    std::function<void()> fullscreen_focused;
+    std::function<void(bool reverse)> start_alt_tab;
+    std::function<void()> quit_wm;
+    std::function<void()> reload_shortcuts;
+    std::function<void(bool recording)> set_shortcut_recording;
+
+    void open_popup(PopupBase* p, bool take_kbd_focus) {
+        if (active_popup && active_popup != p) active_popup->close();
+        active_popup = p;
+        if (!p || !p->win()) return;
+        XRaiseWindow(dpy, p->win());
+        XGrabPointer(dpy, p->win(), True,
+                     ButtonPressMask | ButtonReleaseMask | PointerMotionMask,
+                     GrabModeAsync, GrabModeAsync, None, None, CurrentTime);
+        if (take_kbd_focus)
+            XSetInputFocus(dpy, p->win(), RevertToPointerRoot, CurrentTime);
+    }
+
+    void close_popup(PopupBase* p = nullptr) {
+        if (!active_popup) return;
+        if (p && active_popup != p) return;
+        PopupBase* cur = active_popup;
+        active_popup = nullptr;
+        XUngrabPointer(dpy, CurrentTime);
+        if (cur->is_open()) cur->close();
+        if (restore_wm_focus) restore_wm_focus();
+    }
+};
+
+inline WmApi& wm() { static WmApi api; return api; }

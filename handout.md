@@ -1,0 +1,623 @@
+# Xlight (xlive) | Project Handout
+
+## Purpose & Maintenance Rules
+
+This handout gives AI assistants sufficient project context to modify Xlight without reading the entire codebase.
+
+**Mandatory:** Any change to architecture, public interfaces, widgets, configuration, or documented behavior must update this handout and append a changelog entry.
+
+### Output Rules
+- Return only changed files.
+- Never use conventional `+`/`-` unified diffs because `+` and `-` are valid C/C++ operators/tokens and cannot be safely stripped via Find & Replace All.
+- Prefer unprefixed `<<<SEARCH / ===REPLACE / >>>END` blocks or complete files when concise.
+- For explicitly requested inline comparisons, use `§+ ` for additions and `§- ` for deletions (non-ASCII `§` U+00A7 never appears in valid C/C++ syntax and can be removed in one Find & Replace All).
+- Use language-specific fenced blocks for source files.
+- In `.md` files, avoid nested triple-backtick fences; use 4-space indentation or quadruple fences.
+- Never invent cross-chat resume tokens; reconstruct state from saved files.
+
+### Chunking Limits (only for gemini llm)
+- Target ≤750 lines or ≤30,000 characters per response.
+- Absolute maximum: 1,100 lines or 50,000 characters.
+- Stop at file boundaries first; if a single file exceeds the budget, stop only after a complete top-level unit (function, method, class, CSS block, SQL statement, closing section tag).
+- Never split functions, statements, strings, or classes.
+- On reaching the limit, close the code fence and emit:
+
+    STOP_AT_BOUNDARY | file=<path> | last_completed=<function/class/block_name> | status=<COMPLETE|PARTIAL> | remaining=<files_or_sections>
+
+- When instructed to "continue", resume strictly from the line immediately after `last_completed` without duplication or preamble.
+
+---
+
+## 1. Project Overview & Architecture
+
+**Xlight (xlive)** is a lightweight, single-threaded X11 reparenting window manager written in C++17.
+
+### Primary Components
+- X11 window manager with EWMH support, snapping, tiling, fullscreen handling, and per-instance placement persistence
+- Retained-mode Cairo UI with dirty-rectangle rendering
+- Interruptible animation scheduler with a global reduced-motion preference
+- Runtime semantic theme registry with Dark, Light, Automatic, High-Contrast, Neutral/Cool/Warm palettes, and custom accent support
+- Shared retained control library for settings rows, toggles, sliders, segmented selectors, pickers, checkboxes/radios, device rows, and capability/error states
+- Centered Windows-style taskbar with configurable expanded/collapsed heights, application indicators, system controls, and popups
+- MRU Alt+Tab window switcher
+- Configurable global keyboard, media, modifier-tap, and mouse shortcut engine
+- Native standalone, single-instance, multi-tab File Explorer (`xlight-files`) with 7-Zip integration and XDND v5 drag-and-drop
+- SQLite-backed multilingual UI system
+- Settings interface for Appearance, taskbar, time/region/language, shortcuts, devices/drivers, and WM reload
+- Phase B service modules for a standalone native file chooser, RandR display discovery/preview rollback, NetworkManager Wi-Fi with a D-Bus SecretAgent, and conservative polkit-agent handoff
+
+### Architectural Constraints
+- C++17 + Xlib + Cairo; optional `librsvg-2.0`, `dbus-1`, and `xrandr`; SQLite required
+- No GTK, Qt, Electron, or external daemon dependency
+- Single-threaded event loops using `poll()`
+- Idle CPU target: 0%; `poll(-1)` when no work is scheduled
+- Animation cadence: approximately 60 FPS (16.6 ms) only while active
+- Clock/battery updates: 5-second intervals
+- Rendering uses X11 backing Pixmaps; only dirty rectangles are repainted and transferred via `XCopyArea`
+- Expose events re-blit existing Pixmap contents without Cairo re-rendering
+- Slow external commands and file operations must execute asynchronously (`AsyncRunner` is defined in `wm_types.hpp`; Phase B providers use `service_process.hpp`, with shell-free `fork()`/`execv()`, non-blocking pipes and deadlines)
+- Each popup or major feature should remain in its own header
+- All editable single-line UI controls use `fw::InputBox`; legacy `sysutil::SearchBox` has been removed
+- All Cairo text, arc, circle, and rounded-rectangle drawing uses `fw::Cairo`
+- Normal Cairo UI text must pass through the active SQLite localization dictionary
+- Theme changes invalidate every registered `ui::Canvas` and refresh its X11 background/border immediately
+- Reduced motion is centralized in `anim::reduced_motion()` and is honored by `anim::Animated::go()`
+
+---
+
+## 2. Build, Dependencies & Configuration
+
+### Compiler
+C++17: `-O2 -std=c++17 -Wall -Wextra`
+
+### Dependencies
+| Library | Requirement | Purpose |
+|---|---|---|
+| X11 / `libx11-dev` | Required | Window management |
+| Cairo / `libcairo2-dev` | Required | UI rendering |
+| SQLite3 / `libsqlite3-dev` | Required; Makefile ensures availability (`ensure-sqlite`) | Localization database |
+| `librsvg-2.0` / `librsvg2-dev` | Optional; auto-detected | SVG icons (`HAVE_RSVG`) |
+| `dbus-1` / `libdbus-1-dev` | Optional; Makefile checks/ensures availability (`ensure-dbus`) | Explorer FileManager1 and NetworkManager SecretAgent (`HAVE_DBUS`) |
+| XRandR / `libxrandr-dev` | Optional; detected with `pkg-config` | Monitor discovery, modes, layout preview/rollback and software gamma (`HAVE_XRANDR`) |
+| `picom` | Makefile-managed | Compositor/animations |
+
+Without `librsvg`, PNG loading and Cairo vector icon fallbacks remain available.
+
+### Build Commands
+- `make`: builds `./xlight` and `./xlight-files`; ensures SQLite, D-Bus, and picom; detects optional XRandR; generates `languages.sqlite3`; installs user configuration, desktop/MIME defaults, and FileManager1 service registration
+- Install `libxrandr-dev` (or the distribution equivalent) to enable display controls; without it the display provider returns `Unsupported` rather than presenting working controls
+- `sudo make install`: installs binaries under `/usr/local/bin`, desktop entry under `/usr/local/share/applications`, D-Bus service, and picom configuration under `/etc/xdg/picom.conf`
+- `make clean`: cleans build outputs
+
+### Picom
+Makefile detects GPU/driver support (`egl`, `glx`, `xrender`) and picom version.
+
+- Version ≥12: retain minimize/restore/hide/show scale and fade animation rules
+- Version <12: strip the `#@ANIM_BEGIN` to `#@ANIM_END` configuration block
+
+### Persistent Configuration
+
+Base directory: `$XDG_CONFIG_HOME/xlight/` or `~/.config/xlight/`.
+
+| File | Contents |
+|---|---|
+| `taskbar.json` | Taskbar side, heights, keyboard layouts, pinned left/right applications |
+| `placements.json` | Per-app/per-instance window geometry |
+| `shortcuts.json` | Keyboard/media/mouse bindings and custom commands |
+| `explorer_views.json` | Per-directory display preferences, sidebar state/pins |
+| `languages.sqlite3` | Locales, translations, selected language |
+| `appearance.json` | Versioned theme mode, palette, optional accent/token overrides, reduced motion, translucency, and text scale |
+| `appearance.json.bak` | Last-known-good appearance configuration backup |
+| `display-layout.json` | Last user-confirmed RandR display layout (written only after Keep) |
+| `file-dialog-bookmarks.txt` | Native file chooser bookmarks |
+| `file-dialog-recent.txt` | Recent folders; written only when the caller opts in |
+| `file-dialog-recent-files.txt` | Recent file paths; written only when the caller opts in |
+| `autostart` | Executable startup script; skipped during hot reload |
+| `icons/*.svg` | Custom close/minimize/maximize/restore icons |
+
+### Taskbar Configuration
+- Side: `top` or `bottom`.
+- `full_height`: 26–80; default 44.
+- `mini_height`: 6–36; default 18.
+- Pinned applications store title, `wm_class`, and executable command.
+- Settings provides -/+/mouse-wheel height controls and Reset Defaults.
+
+### Window Placement
+`placements.json` keys entries by lowercased `wm_class`, falling back to window title.
+
+Stored geometry: `x`, `y`, `w`, `h`, and `s` (has-size flag), including per-instance positions.
+
+---
+
+## 3. Runtime, Events & Window Management
+
+### Startup
+`xlight.cpp`:
+1. Initializes X11 root with `SubstructureRedirectMask | SubstructureNotifyMask`.
+2. Initializes `ui::ctx()` and EWMH atoms. `ui::Context::init()` initializes the semantic theme engine and loads `appearance.json` (or a valid `.bak` fallback).
+3. Loads placements and shortcuts; grabs configured bindings.
+4. Initializes `WmApi` and Taskbar.
+5. Loads active language database/locale before creating localized UI (copy `languages.sqlite3` to the user config directory on first launch).
+6. Scans existing windows and restores hot-reload state if present.
+
+### Main Event Loop
+1. Drain `XPending(dpy)` and dispatch events:
+   - Active Alt+Tab takes keyboard/mouse priority.
+   - Global shortcuts intercept input unless shortcut recording is active.
+   - Taskbar handles owned X11 selections, active popups, and tooltips.
+   - Remaining events reach WM handlers.
+2. Run `ui::ctx().sched.run(now_ms)`.
+3. Flush dirty Canvas regions.
+4. `poll()` on X11 socket and asynchronous pipe FDs using scheduler timeout.
+5. Dispatch completed asynchronous operations and callbacks via `wm().async.handle_poll()` in WM contexts.
+
+WM handles mapping, configuration, unmapping, destruction, properties, keyboard/mouse, focus, and exposure.
+
+### Stage 2 — Phase B: Critical Infrastructure
+
+Phase B adds provider modules, but its settings-screen wiring is a separate integration task. The modules do not depend on `xlight-files` or `org.freedesktop.FileManager1` for file picking.
+
+#### `service_process.hpp`
+- `services::AsyncProcessRunner` executes fixed executable paths with an argument vector (`execv`, never a shell command string).
+- Captures combined stdout/stderr through non-blocking pipes, applies a deadline, caps retained output, and supports cancellation/reaping.
+- It is intended for the owning event loop; callers append its `pollfd`s, dispatch readiness, and call `tick()` on normal loop wakeups.
+
+#### `file_dialog.hpp`
+- `files::NativeFileDialog` is the shared native Xlib/Cairo chooser used by Settings and the XDG FileChooser portal, with `OpenFile`, `OpenFiles`, `SaveFile`, and `SelectFolder` modes.
+- Its UI follows the Explorer visual language: semantic title/surface hierarchy, navigation controls, editable path and search fields, Places sidebar, list/grid file view, filter selector, filename area, and a consistent footer action strip. It intentionally keeps picker-specific interactions rather than opening a full multi-tab Explorer window.
+- Supports hidden-file visibility, sorting, extension/MIME filters (including an All Files selection), multiple selection, bookmarks, recent locations/files (opt-in), folder creation, overwrite confirmation, and mounted-volume shortcuts.
+- Uses `fw::InputBox` and semantic theme tokens; directory enumeration runs in a child process and is drained through `scan_fd()` so a large or slow directory does not block the owning event loop.
+- Completion returns canonical local paths and percent-encoded `file://` URIs. Save As rejects symbolic-link targets and refuses silent overwrite; the caller remains responsible for opening/creating the returned path safely.
+- Public entry points include `show(options)`, `set_completion(callback)`, `handle_xevent(event)`, `scan_fd()`, `dispatch_scan()`, and `active_filter_index()`. The owner must route its events and poll readiness.
+
+#### `display_manager.hpp`
+- `display::DisplayManager` discovers connected outputs, EDID-derived identities, available modes/refresh rates, current primary/active state, and supported rotations when compiled with XRandR.
+- `begin_preview(layout, timeout_seconds)` applies output/CRTC changes, including primary selection and enabling/disabling by omission; it snapshots the prior layout and screen geometry first. `keep_preview()` writes `display-layout.json`; `revert_preview()` and the event-loop timeout restore the snapshot.
+- A layout must retain at least one active output and exactly one primary output. Unsupported XRandR builds/servers return an explicit capability result.
+- `detect_brightness_capabilities()` reports kernel backlight entries and whether a usable RandR gamma ramp is exposed. `ddcutil_installed` means only that the executable is installed; it does not prove a monitor supports DDC/CI. Software gamma is explicitly not panel backlight control and is restored on teardown/layout changes.
+
+#### `network_manager.hpp`
+- `network::NetworkManagerProvider` detects `nmcli`, asynchronously scans access points, connects/disconnects, and returns typed status messages. It passes SSIDs/BSSIDs as argv elements and never sends a Wi-Fi password through argv, shell text, temporary files, or normal Xlight preferences.
+- When built with `HAVE_DBUS`, `NetworkManagerSecretAgent` exports `org.freedesktop.NetworkManager.SecretAgent` on the system bus and registers with NetworkManager's AgentManager. It handles `GetSecrets`, `CancelGetSecrets`, `SaveSecrets`, and `DeleteSecrets`; current session secrets are keyed by connection path/setting, held only in memory, and cleared when stopped/deleted.
+- The UI supplies a `SecretPrompt` callback. Its completion must return accepted/cancelled status and a secret; implementations should use a masked InputBox and clear the prompt buffer on every exit. The provider distinguishes unavailable/no-agent/authorization/credential/IP-configuration failures when NetworkManager reports a recognizable cause; a generic supplicant failure cannot be proven to mean an incorrect password.
+- Without `libdbus-1`, scanning and operations that do not require interactive credentials may still be available, but Xlight's SecretAgent reports `Unsupported`; secured Wi-Fi requiring interaction must not be presented as ready.
+
+#### `polkit_agent.hpp`
+- `services::PolkitAgentSupervisor` inspects only the current user's processes for known desktop authentication agents and can start an installed supported external agent when none is found and a session D-Bus address exists.
+- Process detection and successful `exec` are deliberately marked **unverified**: neither proves registration with the polkit authority. The supervisor does not implement the polkit authentication protocol, grant privileges, run `sudo`, or replace the system authorization service. It only stops a process it launched itself.
+
+#### `phase_b_runtime.hpp`
+- `xlight::phase_b::Runtime` is an adapter for the existing single-threaded X11/`poll()` loop. It contributes provider poll descriptors and timeout, routes chooser/RandR X events, dispatches scans/D-Bus/process readiness, and ticks preview/child lifetimes.
+- The full settings/popup headers and main-loop source are not present in the supplied Stage 2 archive. Consequently this adapter is delivered as the integration boundary; the current ZIP snapshot does **not** yet call it from `xlight.cpp` or expose finished Settings pages. The missing shell integration must initialize it, supply the masked secret-prompt UI, add its poll descriptors, route events, call `tick()`, and invoke `shutdown()` before closing the X display.
+
+The XDG FileChooser backend is provided by `xlight-files --portal` and opens the same `files::NativeFileDialog` used by Settings. `FileManager1` remains a separate file-manager activation API and is not used as a chooser substitute.
+
+### Global Shortcuts
+`shortcuts::manager()` supports:
+- Standard modifier/key combinations.
+- Modifier-only taps resolved on release when no intervening key was pressed.
+- `Super_L`/`Super_R` Start Menu.
+- `Alt+Shift` keyboard-layout switching.
+- `XF86*` media/hardware keys.
+- Extra mouse buttons.
+- User-editable launcher, screenshot, lock, and custom commands.
+- `Super+E` File Explorer launch, resolving the binary beside `/proc/self/exe`, then `$PATH` / local fallback.
+
+Shortcut recording must call `wm().set_shortcut_recording(true)` to release conflicting root grabs.
+
+### Popups
+All WM popups extend `PopupBase` with `override_redirect=True`.
+
+`wm().open_popup(popup, take_kbd_focus)`:
+- Closes existing popup
+- Raises replacement
+- Grabs pointer using `OwnerEvents=True` so owned windows route normally and external clicks report out-of-bounds coordinates to trigger dismissal
+- Optionally assigns keyboard focus
+- Routes recording and selection events as required
+
+### Taskbar
+`taskbar.hpp`:
+- Balanced left/right application groups and centered Start/system controls
+- Full-height app/control hit regions (`y=0`, `h=full_h`)
+- Dynamic icon sizing and pinned-item width
+- No permanent background boxes on app items; subtle hover overlay and bottom active indicator
+- Icon surfaces reload when taskbar height changes
+- Expanded and collapsed modes
+- In collapsed mode, individual app indicator blocks remain hoverable/clickable, with tooltips and minimize/restore/focus/launch behavior
+- WM work area calculations use configured collapsed height (`mini_height`) as appropriate
+- Fullscreen handling supports automatic taskbar collapse
+
+### Window Management
+- Reparenting frames and EWMH state
+- Per-instance placement restoration
+- Snap/tile and Show Desktop
+- Minimize/restore/maximize/fullscreen handling
+- MRU focus ordering
+- `Alt+Tab` / `Alt+Shift+Tab` navigation
+
+### In-Place Hot Reload
+Triggered by `SIGUSR1`, `Super+Shift+R`, or Settings Reload.
+
+1. Save geometry to `placements.json`
+2. Save focused client, MRU, instance indices, iconic/maximized/fullscreen states, and saved rectangles to `/tmp/xlight-reload-<uid>.state`
+3. Disable root event interception:
+
+    XSelectInput(dpy, root, NoEventMask);
+    XSync(dpy, False);
+
+4. Unmanage/reparent frames, preserving mapped non-iconic clients
+5. Close X display
+6. Set `XLIGHT_RELOADING=1` to suppress autostart
+7. Resolve current executable via `/proc/self/exe`, removing the `" (deleted)"` suffix if necessary; fall back to `argv`/`PATH`
+8. Execute replacement process using `execv()` and restore state
+
+---
+
+## 4. Shared Framework & Rendering
+
+### `anim.hpp`
+Zero-dependency animation primitives:
+- `anim::Ease`
+- `anim::Animated`
+- `anim::Tickable`
+- `anim::Scheduler`
+- `anim::reduced_motion()`, `anim::set_reduced_motion(bool)`
+
+The scheduler controls animation ticks and `poll()` timeouts. With reduced motion enabled, `Animated::go()` snaps directly to its target and does not leave animation work queued. With it disabled, animations retain their interruptible current-value reversal behavior. The scheduler remains event-driven and sleeps when its queue is empty.
+
+### `ui.hpp` and `theme.hpp`
+Retained-mode Xlib/Cairo UI:
+- `ui::Rect`, `ui::Color`, `ui::Context`, `ui::Widget`, `ui::Canvas`, `ui::load_svg_icon()`
+- `ui::Context` tracks live canvases so theme invalidation can repaint them together.
+- `theme::Tokens` is the semantic color/geometry model. It covers window/base/elevated/sunken/card/taskbar/popup/modal/menu/tooltip/input/overlay surfaces; primary/secondary/muted/disabled/inverse/link text; accent states; hover/pressed/selected/focus states; borders/dividers; success/warning/error/info foreground and soft backgrounds; radii, spacing/density, text scale, reduced motion, and translucency.
+- `theme::ColorMode`: `Dark`, `Light`, `Automatic`, `HighContrast`.
+- `theme::Palette`: `Neutral`, `Cool`, `Warm`.
+- `theme::Preferences`, `theme::active_tokens()`, `theme::set_mode()`, `set_palette()`, `set_accent()`, `set_reduced_motion()`, `set_token_override()`, and live listener registration.
+- `theme::contrast_text()` computes readable foreground contrast for custom accents; the resulting token is `on_accent`.
+- Existing `theme::frame_bg`, `title_active`, `text_active`, `border_inactive`, `btn_*`, and `accent` names remain as mutable compatibility tokens, refreshed whenever the active theme changes.
+
+Canvas dirty regions use Pixmap-backed rendering. A theme change also updates registered Canvas X11 background/border pixels and invalidates all registered canvases. `ui::Context::init()` loads the appearance preferences before UI construction. `Automatic` currently uses the stored `automatic_dark` choice as its resolved-mode hook; scheduled sunrise/sunset switching is reserved for a later stage.
+
+### `framework.hpp` (`fw`)
+
+#### `fw::Cairo`
+Non-owning wrapper around `cairo_t*`.
+
+Required for all project Cairo arc, circle, rounded-rectangle, and text operations.
+
+Path-safe primitives:
+- `arc`, `arc_negative`, `circle`
+- `fill_circle`, `stroke_circle`, `stroke_arc`
+- `rounded_rect`, `fill_rounded_rect`, `stroke_rounded_rect`, `fill_stroke_rounded_rect`
+- `fill_rect`, `stroke_rect`, `line`
+- `begin_path`, `clear_path`, `sub_path`, `set_color`
+- `show_text`, `text`, `text_centered`
+
+Shape construction resets paths as appropriate; text rendering clears the current path afterward to prevent stray connecting lines.
+
+Normal UI text rendering resolves localized phrases; raw rendering remains appropriate for user input and dynamic external text.
+
+#### `fw::Clipboard`
+X11 `CLIPBOARD`/`PRIMARY` helper with cached fallback.
+
+- `copy(display, owner, text, also_primary)`
+- `set_primary(display, owner, text)`
+- `handle_selection_request(...)`
+- `read_selection_property(...)`
+- `cached_text()`, `cached_primary()`
+
+Handles `TARGETS`, `UTF8_STRING`, `XA_STRING`, `TEXT`, `text/plain;charset=utf-8`, and `text/plain`.
+
+Clipboard persistence uses asynchronous double-fork execution of `xclip`/`xsel` when available.
+
+#### `fw::InputBox`
+Mandatory shared UTF-8 single-line text input.
+
+Features:
+- Configurable rectangle, placeholder, font, radius, padding, validation state, and custom colors
+- Dynamic semantic theme binding by default; `set_custom_colors()` opts into explicit overrides
+- `on_change`, `on_submit`, `on_redraw`, and optional `on_reveal_toggle`
+- Click placement, drag selection, double-click word, triple-click all, Shift+navigation, Ctrl+navigation/deletion
+- Editable, disabled, and read-only modes; normal/warning/error validation borders
+- Password mode with one bullet per UTF-8 code point; caret, selection, click placement, and horizontal-scroll geometry use masked glyph widths
+- Optional reveal-eye toggle. Copy, Cut, Ctrl+Insert, and PRIMARY-selection publication are blocked while password mode is enabled; Paste and editing remain available
+- `zeroize_buffer()` / `clear()` overwrite live bytes; destructor also zeroizes the buffer. This is best-effort within the widget's current `std::string` storage and cannot erase copies retained by callers, allocators, the X server, or external clipboard providers.
+- Ctrl+C/X/V, Ctrl+Insert, Shift+Insert/Delete for ordinary fields
+- Primary selection and middle-click paste for ordinary fields
+- Horizontal scrolling through mouse buttons 4–7
+- `draw(cairo_t*)`
+- `handle_xevent(Display*, Window, XEvent&)` for pointer, keyboard, drag/release, and X11 selection events
+
+Compatibility contract used by current consumers:
+- `set_validation(fw::InputValidation::{Normal, Warning, Error})` controls the visual validation state.
+- `clear(bool notify = true)` clears the value and optionally emits the normal change notification; callers that reset a field as part of popup teardown should use `clear(false)`.
+- `set_password_mode(bool)` enables/disables masked rendering and secure-field clipboard restrictions.
+- `enable_reveal_toggle(bool)` enables the eye control; reveal-state changes are reported through `on_reveal_toggle`.
+- These methods are shared framework APIs, not popup-specific helpers. Keep their declarations and behavior in sync with Settings, language search, Start Menu search, and Wi-Fi password prompt call sites.
+
+### `widgets.hpp`
+Reusable widgets:
+- `ui::IconButton`
+- `ui::Label`
+- `ui::AnalogClock`
+
+Use `fw::Cairo` for drawing.
+
+### `widgets_controls.hpp`
+Shared reusable retained-mode controls in `ui::controls`:
+- `SectionHeader`, `SettingsRow`
+- `ToggleSwitch` (animated, keyboard-operable, reduced-motion aware)
+- `Slider` (pointer/keyboard/wheel input, immediate preview, scheduler-based debounced apply)
+- `SegmentedControl` and `DropdownListPicker` (keyboard navigation; optional `fw::InputBox` filter)
+- `Checkbox`, `RadioButton`, and `RadioGroup`
+- `ActionDeviceRow` with semantic status badge and action slots
+- `StateView` for Loading, Discovering, Empty, Unsupported, Service Unavailable/Stopped, Permission Required, Authentication Canceled, Invalid Input, Operation Failed, and Recovery Countdown states
+- `tooltip_rect()`, `clamp_to_monitor()`, and `ModalLayout` helpers
+
+All labels use `fw::Cairo::text*` localization. State views expose retry/revert/detail hooks; feature-specific backends remain outside this shared control library.
+
+### `sys_utils.hpp`
+Shared utilities:
+- `_NET_WM_ICON` extraction and high-quality area-averaging scaling
+- Integer-aligned application icon drawing
+- `WM_CLASS` lookup
+- `.desktop` application scanning
+- Minimal JSON parser/escaper including numeric `JsonVal::Num` and `as_int()`
+- `rounded_rect()` delegation to `fw::Cairo`
+- No text-entry widget is defined here; all single-line editable fields use `fw::InputBox`
+
+---
+
+## 5. Modules & File Ownership
+
+### WM & Shared Core
+
+| File | Responsibility |
+|---|---|
+| `xlight.cpp` | WM, startup, EWMH, event loop, window states, layout, placements, reload |
+| `wm_types.hpp` | `Frame`, `instance_idx`, `PopupBase`, `AsyncRunner`, `WmApi` |
+| `shortcuts.hpp` | Global shortcut registry, grabs, actions, persistence |
+| `alt_tab.hpp` | MRU Alt+Tab switcher |
+| `taskbar.hpp` | Centered taskbar, task items, collapsed mode, indicators, semantic theme rendering |
+| `popup_task_item.hpp` | Task item/context menu, properties, custom command pinning |
+| `start_menu.hpp` | Searchable installed applications, Settings host |
+| `settings_ui.hpp` | Appearance, taskbar/time/region/language, shortcuts/devices navigation and reload |
+| `settings_shortcuts.hpp` | Shortcut editor and recording |
+| `settings_drivers.hpp` | Device scanning, driver/packages/updates/actions |
+| `popup_volume.hpp` | Volume and mute via `wpctl`/`pactl`/`amixer` |
+| `popup_lang.hpp` | Keyboard layout switcher/picker via `setxkbmap`; search uses `fw::InputBox` |
+| `popup_network.hpp` | Wired/Wi-Fi management; Wi-Fi password prompt uses masked `fw::InputBox` |
+| `popup_bluetooth.hpp` | Bluetooth scan, pairing, connections |
+| `theme.hpp` | Runtime semantic theme tokens, palette/mode resolution, validation, listeners, persistence; invalidates all registered canvases on change |
+| `widgets_controls.hpp` | Shared themed controls and capability/async state presentations |
+| `language.hpp` | SQLite translation service (API/namespace documented in `LANGUAGES.md`) |
+| `language_seed.sql` | Initial locale/translation definitions |
+| `languages.sqlite3` | Generated language database |
+| `LANGUAGES.md` | Localization schema, API contract, and editing workflow |
+
+### Appearance Settings
+`Start Menu → Settings → Appearance` is the user-facing interface to the runtime theme engine:
+- Theme modes: Dark, Light, Automatic, and High Contrast
+- Palettes: Neutral, Cool, and Warm
+- Accent color: five presets, a custom `#RRGGBB` value, and palette-default reset
+- Automatic mode: select the currently preferred Dark/Light variant; a clock-driven day/night scheduler is still a later-stage feature
+- Accessibility: reduced-motion toggle
+- Theme changes are saved through `theme.hpp` to `~/.config/xlight/appearance.json` and repaint all registered `ui::Canvas` instances
+
+The taskbar consumes `theme::active_tokens()` at draw time. The shared `theme::notify_changed()` canvas invalidation path refreshes the taskbar, Start Menu, Settings and open taskbar tooltips without restarting Xlight. Run `apply_taskbar_theme.py /path/to/taskbar.hpp` once to migrate remaining taskbar hard-coded dark colors; the script creates a `.before-theme.bak` backup and is idempotent.
+
+### Devices & Drivers
+`settings_drivers.hpp` implements `DevicesPanel`:
+- Asynchronous PCI scanning via `lspci -vmm -nn -k`
+- USB discovery via `/sys/bus/usb/devices/*`
+- Kernel driver analysis via `modinfo`
+- Package ownership via `dpkg-query`/`pacman`/`rpm`
+- Recommended drivers via `ubuntu-drivers`
+- Update checks via `apt`/`pacman`/`dnf`/`zypper`
+- All/Issues/PCI/USB filters and `fw::InputBox` search
+- Scan, Check Updates, Install/Update/Load, Update All
+- Animated busy indicator
+- Privileged actions using `pkexec`/`sudo` mechanisms through asynchronous execution
+
+### Native File Explorer
+
+**Binary:** `xlight-files`
+
+Architecture:
+- Standalone X11 application with its own event loop
+- Single instance per user/display using UNIX socket: `/tmp/xlight-files-<uid>-<disp>.sock`
+- New file-manager open requests route into tabs of the existing Explorer window
+- D-Bus `org.freedesktop.FileManager1` implements `ShowFolders`, `ShowItems`, and `ShowItemProperties`
+- `--dbus-service` supports FileManager1 D-Bus activation
+- `--portal` starts the XDG FileChooser backend service and serves chooser requests with `files::NativeFileDialog`; the portal process routes X events and directory-scan poll descriptors to the active dialog
+- Integrates with `xdg-open`, Start Menu, and `Super+E`; chooser integration is configured separately from the directory MIME association
+- Existing Explorer is raised using `_NET_ACTIVE_WINDOW`
+- `WM_CLASS` is `Files`, not `xlight`
+- `xlight-files.desktop` registers `MimeType=inode/directory;` and `StartupWMClass=Files`
+
+
+#### XDG FileChooser portal integration
+
+The intended system integration is based on the XDG FileChooser portal, not on replacing GTK libraries or intercepting FileManager1:
+
+- `/usr/share/xdg-desktop-portal/portals/xlight.portal` advertises `org.freedesktop.impl.portal.FileChooser`.
+- `/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.xlight.service` activates `/usr/local/bin/xlight-files --portal`.
+- `/usr/share/xdg-desktop-portal/xlight-portals.conf` selects `xlight` for `org.freedesktop.impl.portal.FileChooser` with `gtk` as fallback: `org.freedesktop.impl.portal.FileChooser=xlight;gtk;`.
+- The installed `/usr/local/bin/xlight-session` exports `XDG_CURRENT_DESKTOP=xlight`. The currently inspected launcher explicitly unsets `GTK_USE_PORTAL` and `GIO_USE_PORTALS` and clears them from the systemd user environment. The current `systemctl --user show-environment` output contains `XDG_CURRENT_DESKTOP=xlight` only among the checked portal/GTK variables.
+- The portal frontend (`xdg-desktop-portal`) and GTK fallback backend (`xdg-desktop-portal-gtk`) have been observed running. The Xlight backend is D-Bus activated as `/usr/local/bin/xlight-files --portal`; it does not require a separately named `xdg-desktop-portal-xlight.service` systemd unit.
+- The current session has `GTK3_MODULES` unset. No GTK3 compatibility module is confirmed installed or loaded. The proposed `xlight-gtk3-portal-repair-bundle.zip` and `xlight-gtk3-portal-repair.patch` are experimental, unverified repair artifacts; they have **not** been applied to the checkout or installed. Do not document their bridge behavior as implemented until the source is applied, built, and tested.
+- `GTK_USE_PORTAL=1` can enable portal use for GTK 3 APIs that support portal selection (notably `GtkFileChooserNative`), but it does not by itself convert every legacy `GtkFileChooserDialog` into a portal request. A GTK3 module bridge is a separate, optional compatibility approach and remains unverified.
+- Observed routing is application-dependent. Chrome and Geany were initially reported working, but Geany subsequently stopped using the Xlight picker. During a later test, Ctrl+O and Ctrl+S in Geany generated no `org.freedesktop.portal.FileChooser` method call in `dbus-monitor`. Firefox was reported not working; its exact chooser path has not yet been established. A successful D-Bus `NameHasOwner` check proves that a bus name is owned, not that a particular application sends requests to it or that every request completes successfully.
+- The Xlight backend uses `files::NativeFileDialog`. Verify the actually implemented interface version, option mapping, and response behavior against `xlight_files.cpp` before extending claims about supported request fields.
+
+For `xinit` development, `.xinitrc` should execute `/lab/xlive/xlight-session-dev` only after verifying that this development launcher exists and uses the source-tree binaries. The installed session entry uses `/usr/local/bin/xlight-session`. FileManager1 and `inode/directory` MIME association are separate APIs and do not intercept app-owned Open/Save dialogs. Portal-aware applications can use the Xlight backend; applications that create in-process toolkit dialogs may bypass the portal unless their toolkit/API configuration or a tested compatibility bridge redirects them.
+
+#### Explorer Files
+
+| File | Responsibility |
+|---|---|
+| `xlight_files.cpp` | Explorer process, socket, D-Bus and event loop |
+| `xlight-files.desktop` | Desktop/MIME integration |
+| `explorer_types.hpp` | Models, views, sorting, preferences, mounts, directory reading |
+| `explorer_ops.hpp` | Clipboard, file actions, trash, archives, thumbnails, privileged operations and async orchestration |
+| `explorer_dnd.hpp` | XDND v5 source/target |
+| `popup_explorer_ctx.hpp` | Context menu and multi-level submenus |
+| `popup_explorer_props.hpp` | Properties dialog and permission controls |
+| `file_explorer.hpp` | Tabs, navigation, views, selection, drag/drop, modals, input |
+
+#### Explorer Features
+- Multiple tabs; drag-to-reorder and `Ctrl+Shift+T` reopen
+- Clickable breadcrumbs; editable `fw::InputBox` path bar via `Ctrl+L`/`F4`
+- `fw::InputBox` live filter via `Ctrl+F`
+- List/Grid/Thumbnails/Compact views
+- Per-directory saved sorting, icon size, hidden files, folders-first, and view mode
+- Collapsible sidebar with places, pinned folders, mounts, Trash
+- Marquee multi-selection including List-view right gutter
+- Internal/external file drag-and-drop onto folders, sidebar, Trash, tabs, and applications
+- Context menus with Open With, 7-Zip, View, Sort By, shortcut hints, checkmarks, and keyboard navigation
+- New File/Folder, Rename, Copy/Move/Duplicate, Delete/Trash
+- Archive browsing and 7z compression/extraction/testing/listing
+- Image/video/SVG thumbnail caching in memory and `~/.cache/xlight/thumbs`
+- Properties dialog with location, Copy Path, ownership, timestamps, symlink target, async folder size, and `rwxrwxrwx` permission pills
+
+#### Explorer Permissions & Elevation
+`ExplorerOps` provides:
+- `current_username()`
+- `user_in_sudo_group()`
+- `is_perm_error()`
+- `detect_sudo_access()`
+- `build_list_dir_cmd()`
+- `parse_privileged_dir_listing()`
+- `on_perm_denied`
+- `run_privileged_raw()`
+- `run_privileged()`
+
+Permission failures trigger an adaptive `AuthPrompt`:
+- With detected sudo access: password-only prompt for current user, using `sudo -S`
+- Otherwise: `su` elevation as `root` internally (with account/password handling as implemented)
+- Handles protected directory browsing and permission failures during create/rename/delete/copy/move/archive operations
+- Privileged command output captures stderr (`2>&1`)
+- Detection uses POSIX groups and asynchronous `sudo -n -v/-l`
+- Protected directory navigation uses `open_privileged_dir()`
+
+#### XDND v5
+`ExplorerDnd` supports:
+- Source and target
+- Multi-file selection
+- XDND cursor/status feedback
+- `text/uri-list`
+- `x-special/gnome-copied-files`
+
+Do not advertise `UTF8_STRING` or `text/plain` in XDND file drag negotiations; these can cause applications to interpret drops as text rather than files.
+
+### Standalone UI Popups
+- `popup_volume.hpp`: audio
+- `popup_lang.hpp`: keyboard layouts
+- `popup_network.hpp`: networking
+- `popup_bluetooth.hpp`: Bluetooth
+- `popup_task_item.hpp`: app-specific controls
+- `popup_explorer_ctx.hpp`: Explorer context menu
+- `popup_explorer_props.hpp`: Explorer properties dialog
+
+---
+
+## 6. Localization
+
+### Architecture
+`language.hpp` implements shared SQLite-backed UI localization (see `LANGUAGES.md` for exact C++ namespace/API and both-binary initialization).
+
+`languages.sqlite3` contains:
+- `languages`: configured locales
+- `language_data`: locale-specific translations indexed by language code and exact source phrase
+- `app_settings`: persisted application preferences, including selected locale
+
+### Runtime
+- Load the selected locale before constructing UI components
+- Preload its translation dictionary
+- Resolve normal Cairo UI text through the dictionary
+- Missing translations fall back to `en_US`
+- Preserve untranslated raw text where appropriate, including typed input and dynamic window titles
+- All locales share the `language_data` table
+
+### Settings Integration
+Settings → Time, Region & Language → Language:
+- Lists available database locales
+- Persists language selection
+- Reloads Xlight so UI canvases are recreated in the selected language
+
+### Build Integration
+- `make` ensures SQLite dependencies
+- Both UI binaries link SQLite
+- Seed database is generated from `language_seed.sql`
+- On first launch, copy the generated database to the user's Xlight configuration directory
+
+See `LANGUAGES.md` for schema and locale addition procedures.
+
+**Important distinction:** Keyboard layout selection (`popup_lang.hpp`) and application UI locale selection (`language.hpp`) are separate systems.
+
+---
+
+## 7. Critical Development Rules & Gotchas
+
+1. **X11 macro collision:** Never use `None` as an enum member or identifier in headers included after Xlib.
+2. **X11 icon data:** `_NET_WM_ICON` with Xlib format 32 returns `unsigned long*`, not `uint32_t*`. On 64-bit systems, elements occupy 8 bytes. Cairo ARGB32 requires premultiplied pixels.
+3. **Async operations:** Never run blocking external tools on the UI thread. The shared `AsyncRunner` type is documented in `wm_types.hpp`; the WM invokes `wm().async.run(...)`. Explorer async file operations are documented in `explorer_ops.hpp`. Its precise runner instance/ownership and whether it directly reuses `AsyncRunner` require verification against the C++ source.
+4. **Input controls:** All single-line editable UI fields use `fw::InputBox`, including keyboard, pointer, drag/release, and X11 selection-event forwarding. `sysutil::SearchBox` is removed. Password mode must block Copy/Cut/PRIMARY selection and clear sensitive buffers on cancel/close/destruction.
+5. **Cairo path hygiene:** Use `fw::Cairo` for text and drawing primitives. Direct `cairo_show_text()` followed by `cairo_arc()` can create unwanted connecting paths.
+6. **Reload/shutdown:** Disable root input selection and synchronize X before reparenting clients back to root.
+7. **WM_CLASS:** Any standalone X11 app meant to be reparented by `xlight` (including `xlight-files`, which uses `Files`) must pass `is_xlight_internal_window()` without `"xlight"` or `"xlive"` in `WM_CLASS`.
+8. **XDND negotiation:** Advertise only supported file MIME target atoms; avoid text targets for file drag.
+9. **Shortcut recording:** Call `wm().set_shortcut_recording(true)` to release root grabs while recording shortcuts.
+10. **Translation:** Localize normal UI strings through `language.hpp`; do not translate arbitrary user content or window titles.
+11. **Taskbar sizing:** Use configured `full_height`/`mini_height` rather than assuming fixed dimensions. Recalculate layout, hit regions, icons, and work area when heights change.
+12. **Explorer privileges:** Use existing detection, authorization, and asynchronous execution paths; handle protected directory navigation as well as modifying operations.
+13. **File boundaries:** Preserve modular ownership. Modify feature-specific headers rather than distributing unrelated logic across modules.
+14. **Theme and motion:** Use semantic `theme::active_tokens()` for new controls. Runtime theme changes must invalidate registered canvases. Long-lived components must not copy active theme colors at construction unless the override is intentionally custom. All animations must respect `anim::reduced_motion()` and never introduce busy polling.
+15. **Handout maintenance:** Amend relevant main sections when behavior changes and append a changelog entry. Avoid retaining contradictory historical descriptions.
+
+---
+
+## 8. Handout Changelog
+
+Historical changes are incorporated into the main sections. This log retains concise traceability and key files.
+
+| Update | Key Files | Changes |
+|---|---|---|
+| #1 | `popup_task_item.hpp`, `taskbar.hpp`, `Makefile` | Taskbar item context menus and PID resolution |
+| #2 | `framework.hpp`, `popup_task_item.hpp` | Shared framework and InputBox |
+| #3 | `popup_task_item.hpp`, `taskbar.hpp` | Custom command pinning |
+| #4 | `sys_utils.hpp`, `taskbar.hpp` | High-quality, integer-aligned taskbar icon scaling |
+| #5 | `picom.conf`, `Makefile` | Picom animations and version guards |
+| #6 | `settings_ui.hpp`, `start_menu.hpp`, `taskbar.hpp` | Settings positioning and animated Time & Region controls |
+| #7 | `wm_types.hpp`, `settings_ui.hpp`, `xlight.cpp` | Hot reload and per-instance window placement memory |
+| #8 | `framework.hpp`, `ui.hpp`, `widgets.hpp`, `sys_utils.hpp`, popups | Unified `fw::Cairo` and path safety |
+| #9 | `shortcuts.hpp`, `settings_shortcuts.hpp`, `settings_ui.hpp`, `xlight.cpp` | Global shortcuts, media/mouse input, shortcut settings |
+| #10 | `explorer_*.hpp`, `popup_explorer_ctx.hpp`, `file_explorer.hpp` | Native tabbed Explorer, directory views, context menus, 7-Zip |
+| #11 | `xlight_files.cpp`, `xlight-files.desktop`, `shortcuts.hpp`, `xlight.cpp` | Standalone Explorer executable and desktop integration |
+| #12 | `xlight_files.cpp`, `xlight-files.desktop`, `file_explorer.hpp` | Single-instance tabs, default file-handler and FileManager1 integration |
+| #13 | `popup_explorer_props.hpp`, `popup_explorer_ctx.hpp`, `xlight_files.cpp` | Properties dialog, crisp context menus, D-Bus activation/dependencies |
+| #14 | `explorer_dnd.hpp`, `file_explorer.hpp`, `xlight_files.cpp` | XDND file-only negotiation and multi-file drag handling |
+| #15 | `settings_drivers.hpp`, `settings_ui.hpp`, `Makefile` | Devices & Drivers settings panel |
+| #16 | `explorer_ops.hpp`, `file_explorer.hpp` | Explorer privileged browsing, adaptive auth, prefix-free patch rules, fixed duplicate `duplicate_items()` call |
+| #17 | `taskbar.hpp`, `settings_ui.hpp`, `start_menu.hpp`, `sys_utils.hpp`, `xlight.cpp` | Full-height taskbar items, collapsed-mode app bars, configurable heights |
+| #18 | `language.hpp`, `language_seed.sql`, `languages.sqlite3`, `settings_ui.hpp`, `framework.hpp`, `Makefile` | SQLite-backed UI translations, locale selector, database build integration |
+| #19 | `theme.hpp`, `ui.hpp`, `anim.hpp`, `framework.hpp`, `widgets_controls.hpp`, `sys_utils.hpp`, `popup_lang.hpp`, `popup_network.hpp`, `start_menu.hpp`, `Makefile` | Runtime semantic appearance engine and `appearance.json` persistence; reduced-motion support; dynamic/theme-aware `fw::InputBox` with password masking, reveal, validation and zeroization; migrated all legacy SearchBox users and masked Wi-Fi secrets; added shared controls/state views |
+| #20 | `settings_ui.hpp`, `start_menu.hpp`, `taskbar.hpp`, `apply_taskbar_theme.py`, `handout.md` | Added Settings → Appearance page with live mode/palette/accent/accessibility controls; migrated Start Menu surfaces and taskbar controls, indicators, hover states and tooltips to semantic theme tokens; taskbar canvas repaints on runtime changes |
+| #21 | `service_process.hpp`, `file_dialog.hpp`, `display_manager.hpp`, `network_manager.hpp`, `polkit_agent.hpp`, `phase_b_runtime.hpp`, `Makefile`, `ui.hpp`, `theme.hpp`, `handout.md` | Added Phase B provider layer: standalone native chooser, RandR preview/rollback and brightness capability reporting, NetworkManager SecretAgent, polkit external-agent handoff, poll-loop adapter and optional dependency detection; resolved Stage 1 theme/Canvas compatibility prerequisite |
+| #22 | `framework.hpp`, `settings_ui_theme_api_fix.txt`, `handout.md` | Fixed Stage 1/Stage 2 theme API visibility by including `theme.hpp` after `ui.hpp` in the shared framework; documented the stale singular `active_token()` call in `settings_ui.hpp` and supplied its exact one-line correction. |
+| #23 | `framework.hpp`, `handout.md` | Restored the full shared `fw::InputBox` API required by Settings, language search, Start Menu search and Wi-Fi password prompts: `InputValidation` states and `set_validation()`, notifying/silent `clear()`, password masking and reveal toggle callback, UTF-8-aware masked geometry, dynamic semantic theme colors/text scaling, enabled/read-only modes, password-safe copy/cut/PRIMARY handling, and best-effort zeroization on clear/destruction and secure deletion. |
+| #24 | `framework.hpp`, `handout.md` | Follow-up compatibility repair based on the Debian `make` diagnostics: explicitly records the `InputBox` public API consumed by `settings_ui.hpp`, `popup_lang.hpp`, `popup_network.hpp`, and `start_menu.hpp` (`set_validation`, `clear(bool)`, `set_password_mode`, and `enable_reveal_toggle`). Documents the validation-state and password-field behavior as a shared framework contract. The replacement header passed a C++17 syntax-only check with local interface stubs; a full Xlight build and runtime password/selection behavior remain to be verified on the target Debian installation. |
+| #25 | `file_dialog.hpp`, `xlight_files.cpp`, `portal/*.portal`, `portal/*.service`, `portal/*portals.conf`, `xlight-session`, `scripts/build-and-install-file-portal.sh`, `handout.md` | Refined NativeFileDialog into an Explorer-style themed chooser; routed XDG FileChooser Open/Save/SaveFiles requests through it from `xlight-files --portal`; added FileChooser v3 reporting, async scan/event dispatch, D-Bus activation metadata, per-Xlight portal selection, and a session wrapper to expose the desktop identity and activation environment. FileManager1 remains separate. Full source-tree build and runtime browser routing still require verification on Debian. |
+
+| #26 (proposed; not verified as applied) | `xlight_gtk_picker.c`, `xlight-session`, `xlight-session-dev`, `xlight-session-common.sh`, `xlight.cpp`, `Makefile`, `FILE_PICKER_INTEGRATION.md`, `handout.md` | A proposed GTK3 compatibility design was prepared to route legacy `GtkFileChooserDialog` requests through the XDG FileChooser portal and to enable GTK portal support where applicable. The proposed bridge, launcher changes, and module loading have not been confirmed in the current checkout or installed session. Do not treat this proposal as implemented; GTK3 module compilation, compatibility, and live portal round trips remain unverified. |
+
+| #27 | `handout.md`, installed portal/session configuration (diagnostic record) | Corrected the picker integration status after live Debian testing. Confirmed source and installed `xlight` and `xlight-files` binaries have matching SHA-256 hashes; confirmed the portal frontend, GTK fallback process, and D-Bus-activated Xlight backend are running and both public/backend bus names have owners; confirmed the configured FileChooser preference is `xlight;gtk`. The current session has `GTK3_MODULES`, `GTK_USE_PORTAL`, and `GIO_USE_PORTALS` unset, and systemd user environment reports only `XDG_CURRENT_DESKTOP=xlight` among checked variables. Geany Ctrl+O/Ctrl+S produced no FileChooser portal call in the observed monitor session; Firefox is reported not working, while Chrome and Geany had earlier been reported working before Geany regressed. The GTK3 repair bundle/patch remain unapplied and unverified. |
+### Future Updates
+For every architectural or documented behavior change:
+1. Update the affected main section(s)
+2. Resolve obsolete or conflicting descriptions
+3. Update file ownership/dependencies when applicable
+4. Append a concise numbered changelog entry identifying changed files and behavior
+5. Return the updated `handout.md` alongside modified source files
+
+The latest saved handout is authoritative; the changelog provides history, not competing specifications. Distinguish installed/runtime-verified behavior from proposed or unverified patches; a proposal must not be described as implemented until its source, build, installation, and runtime path have been checked.
