@@ -125,6 +125,19 @@ After editing C/C++ sources, run `make` and use the Xlight reload/restart workfl
 
 Use `sudo make install` when portal metadata, the installed GTK module, the production launcher, or production binaries need updating. The production launcher is `/usr/local/bin/xlight-session`.
 
+Both launchers write their output to `~/.local/state/xlight/session.log` and
+print the launch command, display, and final exit status to the `xinit` console.
+If Xlight fails, the launcher prints the last log output before returning to the
+console. To inspect it after a failed start:
+
+```sh
+tail -n 120 ~/.local/state/xlight/session.log
+```
+
+When no shared user D-Bus socket exists, the launcher runs the Xlight process
+under `dbus-run-session` directly; it does not recursively restart the shell
+launcher. A successful Xlight exit (status 0) ends the X session normally.
+
 ## Runtime verification
 
 Run these commands from a terminal inside the Xlight X session as the desktop user (not from a separate root TTY):
