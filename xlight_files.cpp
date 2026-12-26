@@ -1008,15 +1008,19 @@ int main(int argc, char** argv) {
     }
 
     wm().close_popup();
+#ifdef HAVE_DBUS
+    // Cancel portal requests before closing the Explorer manager. A picker
+    // cancellation can advance the queued-request list, so the portal must
+    // first suppress those callbacks to prevent a new window opening while
+    // ExplorerManager::close_all() is iterating its window collection.
+    dbus_portal.shutdown();
+    dbus_fm.shutdown();
+#endif
     xfiles::explorer_mgr().close_all();
     if (ipc_fd >= 0) {
         close(ipc_fd);
         unlink(ipc_socket_path().c_str());
     }
-#ifdef HAVE_DBUS
-    dbus_fm.shutdown();
-    dbus_portal.shutdown();
-#endif
     XCloseDisplay(dpy);
     return 0;
 }
