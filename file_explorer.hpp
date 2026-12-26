@@ -3569,12 +3569,20 @@ public:
 
     bool handle_xevent(XEvent& ev) {
         prune_closed();
-        if (windows_.empty()) return false;
-        Window target = ev.xany.window;
-        for (auto& w : windows_) {
-            if (w && w->owns_window(target)) return w->handle_xevent(ev);
+        const Window target = ev.xany.window;
+
+        // Picker completion callbacks can open the next queued picker from
+        // inside ExplorerWindow::handle_xevent(). Resolve the owning object
+        // first, then invoke it after the vector iteration has ended so a
+        // windows_ reallocation cannot invalidate an active iterator.
+        ExplorerWindow* target_window = nullptr;
+        for (const auto& w : windows_) {
+            if (w && w->owns_window(target)) {
+                target_window = w.get();
+                break;
+            }
         }
-        return false;
+        return target_window ? target_window->handle_xevent(ev) : false;
     }
     void open_or_select_in_existing(const std::string& target, bool open_props = false) {
         prune_closed();
