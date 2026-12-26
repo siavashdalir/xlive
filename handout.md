@@ -44,7 +44,7 @@ This handout gives AI assistants sufficient project context to modify Xlight wit
 - Native standalone, single-instance, multi-tab File Explorer (`xlight-files`) with 7-Zip integration and XDND v5 drag-and-drop
 - SQLite-backed multilingual UI system
 - Settings interface for Appearance, taskbar, time/region/language, shortcuts, devices/drivers, and WM reload
-- Phase B service modules for a standalone native file chooser, RandR display discovery/preview rollback, NetworkManager Wi-Fi with a D-Bus SecretAgent, and conservative polkit-agent handoff
+- Phase B service modules for RandR display discovery/preview rollback, NetworkManager Wi-Fi with a D-Bus SecretAgent, and conservative polkit-agent handoff
 
 ### Architectural Constraints
 - C++17 + Xlib + Cairo; optional `librsvg-2.0`, `dbus-1`, and `xrandr`; SQLite required
@@ -155,20 +155,20 @@ WM handles mapping, configuration, unmapping, destruction, properties, keyboard/
 
 ### Stage 2 — Phase B: Critical Infrastructure
 
-Phase B adds provider modules, but its settings-screen wiring is a separate integration task. The modules do not depend on `xlight-files` or `org.freedesktop.FileManager1` for file picking.
+Phase B adds provider modules and a poll-loop adapter. The current XDG FileChooser integration is served by `xlight-files --portal` and uses the shared Explorer picker mode; `org.freedesktop.FileManager1` remains a separate folder-opening API.
 
 #### `service_process.hpp`
 - `services::AsyncProcessRunner` executes fixed executable paths with an argument vector (`execv`, never a shell command string).
 - Captures combined stdout/stderr through non-blocking pipes, applies a deadline, caps retained output, and supports cancellation/reaping.
 - It is intended for the owning event loop; callers append its `pollfd`s, dispatch readiness, and call `tick()` on normal loop wakeups.
 
-#### `file_dialog.hpp`
-- `files::NativeFileDialog` is the shared native Xlib/Cairo chooser used by Settings and the XDG FileChooser portal, with `OpenFile`, `OpenFiles`, `SaveFile`, and `SelectFolder` modes.
-- Its UI follows the Explorer visual language: semantic title/surface hierarchy, navigation controls, editable path and search fields, Places sidebar, list/grid file view, filter selector, filename area, and a consistent footer action strip. It intentionally keeps picker-specific interactions rather than opening a full multi-tab Explorer window.
-- Supports hidden-file visibility, sorting, extension/MIME filters (including an All Files selection), multiple selection, bookmarks, recent locations/files (opt-in), folder creation, overwrite confirmation, and mounted-volume shortcuts.
-- Uses `fw::InputBox` and semantic theme tokens; directory enumeration runs in a child process and is drained through `scan_fd()` so a large or slow directory does not block the owning event loop.
-- Completion returns canonical local paths and percent-encoded `file://` URIs. Save As rejects symbolic-link targets and refuses silent overwrite; the caller remains responsible for opening/creating the returned path safely.
-- Public entry points include `show(options)`, `set_completion(callback)`, `handle_xevent(event)`, `scan_fd()`, `dispatch_scan()`, and `active_filter_index()`. The owner must route its events and poll readiness.
+#### Shared Explorer picker mode (`file_explorer.hpp`)
+
+- `files::PickerRequest` describes the portal chooser operation, including Open, Open Multiple, Save, and Select Folder behavior, initial location/name, filters, and parent window.
+- `ExplorerWindow::open_picker(request, callback)` creates a normally managed Explorer window in one-request picker mode. It reuses the Files application's navigation, sidebar, breadcrumbs, search, views, sorting, file model, and theme rather than maintaining a second file-browser implementation.
+- Picker mode hides the multi-tab strip and uses an action-specific footer and selection rules. The window remains independently managed and can be moved, resized, minimized, and restored like other Explorer windows.
+- The D-Bus portal adapter in `xlight_files.cpp` calls `explorer_mgr().open_picker()`. It serializes concurrent requests through a pending queue and supports cancellation of active or queued requests through the portal Request interface.
+- Completion returns selected local paths and the active filter index to the adapter; the adapter converts selected paths to `file://` URIs for the XDG FileChooser response.
 
 #### `display_manager.hpp`
 - `display::DisplayManager` discovers connected outputs, EDID-derived identities, available modes/refresh rates, current primary/active state, and supported rotations when compiled with XRandR.
@@ -190,7 +190,7 @@ Phase B adds provider modules, but its settings-screen wiring is a separate inte
 - `xlight::phase_b::Runtime` is an adapter for the existing single-threaded X11/`poll()` loop. It contributes provider poll descriptors and timeout, routes chooser/RandR X events, dispatches scans/D-Bus/process readiness, and ticks preview/child lifetimes.
 - The full settings/popup headers and main-loop source are not present in the supplied Stage 2 archive. Consequently this adapter is delivered as the integration boundary; the current ZIP snapshot does **not** yet call it from `xlight.cpp` or expose finished Settings pages. The missing shell integration must initialize it, supply the masked secret-prompt UI, add its poll descriptors, route events, call `tick()`, and invoke `shutdown()` before closing the X display.
 
-The XDG FileChooser backend is provided by `xlight-files --portal` and opens the same `files::NativeFileDialog` used by Settings. `FileManager1` remains a separate file-manager activation API and is not used as a chooser substitute.
+The XDG FileChooser backend is provided by `xlight-files --portal` and opens the shared `ExplorerWindow` implementation in picker mode through `explorer_mgr().open_picker()`. The Settings wallpaper chooser also uses the shared Explorer picker implementation. `FileManager1` remains a separate file-manager activation API and is not used as a chooser substitute.
 
 ### Global Shortcuts
 `shortcuts::manager()` supports:
@@ -429,7 +429,7 @@ Architecture:
 - New file-manager open requests route into tabs of the existing Explorer window
 - D-Bus `org.freedesktop.FileManager1` implements `ShowFolders`, `ShowItems`, and `ShowItemProperties`
 - `--dbus-service` supports FileManager1 D-Bus activation
-- `--portal` starts the XDG FileChooser backend service and serves chooser requests with `files::NativeFileDialog`; the portal process routes X events and directory-scan poll descriptors to the active dialog
+- `--portal` starts the XDG FileChooser backend service and serves chooser requests through `explorer_mgr().open_picker()`; the portal process routes X events and directory-scan poll descriptors to the active Explorer picker window
 - Integrates with `xdg-open`, Start Menu, and `Super+E`; chooser integration is configured separately from the directory MIME association
 - Existing Explorer is raised using `_NET_ACTIVE_WINDOW`
 - `WM_CLASS` is `Files`, not `xlight`
@@ -443,12 +443,13 @@ The intended system integration is based on the XDG FileChooser portal, not on r
 - `/usr/share/xdg-desktop-portal/portals/xlight.portal` advertises `org.freedesktop.impl.portal.FileChooser`.
 - `/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.xlight.service` activates `/usr/local/bin/xlight-files --portal`.
 - `/usr/share/xdg-desktop-portal/xlight-portals.conf` selects `xlight` for `org.freedesktop.impl.portal.FileChooser` with `gtk` as fallback: `org.freedesktop.impl.portal.FileChooser=xlight;gtk;`.
-- The installed `/usr/local/bin/xlight-session` exports `XDG_CURRENT_DESKTOP=xlight`. The currently inspected launcher explicitly unsets `GTK_USE_PORTAL` and `GIO_USE_PORTALS` and clears them from the systemd user environment. The current `systemctl --user show-environment` output contains `XDG_CURRENT_DESKTOP=xlight` only among the checked portal/GTK variables.
+- For a native Firefox/Firefox ESR installation, `make install` merges `widget.use-xdg-desktop-portal.file-picker=1` as a user-overridable default into `/etc/firefox/policies/policies.json`. The configurator preserves unrelated policies, backs up an existing file, and does not override an already-explicit value for that preference.
+- The current GitHub launchers (`xlight-session` and `xlight-session-dev`) source `xlight-session-common.sh`, which exports `XDG_CURRENT_DESKTOP=xlight`, sets `GTK_USE_PORTAL=1`, and exports the built GTK3 bridge through `GTK3_MODULES` when the module is present. It imports the same environment into D-Bus/systemd activation and clears stale `GIO_USE_PORTALS` overrides. The 2026-12-26 live-system diagnostic showed an older installed launcher still running with these portal variables unset; reinstall the current launcher and restart the whole X session to pick up the corrected environment.
 - The portal frontend (`xdg-desktop-portal`) and GTK fallback backend (`xdg-desktop-portal-gtk`) have been observed running. The Xlight backend is D-Bus activated as `/usr/local/bin/xlight-files --portal`; it does not require a separately named `xdg-desktop-portal-xlight.service` systemd unit.
-- The current session has `GTK3_MODULES` unset. No GTK3 compatibility module is confirmed installed or loaded. The proposed `xlight-gtk3-portal-repair-bundle.zip` and `xlight-gtk3-portal-repair.patch` are experimental, unverified repair artifacts; they have **not** been applied to the checkout or installed. Do not document their bridge behavior as implemented until the source is applied, built, and tested.
+- At the time of the 2026-12-26 diagnostic, `GTK3_MODULES` was unset and no GTK3 compatibility module was confirmed loaded. The current `main` branch now contains the GTK3 module, build target, and session integration; the separately generated `xlight-gtk3-portal-repair-bundle.zip` and patch remain unapplied and should not be layered over the repository.
 - `GTK_USE_PORTAL=1` can enable portal use for GTK 3 APIs that support portal selection (notably `GtkFileChooserNative`), but it does not by itself convert every legacy `GtkFileChooserDialog` into a portal request. A GTK3 module bridge is a separate, optional compatibility approach and remains unverified.
-- Observed routing is application-dependent. Chrome and Geany were initially reported working, but Geany subsequently stopped using the Xlight picker. During a later test, Ctrl+O and Ctrl+S in Geany generated no `org.freedesktop.portal.FileChooser` method call in `dbus-monitor`. Firefox was reported not working; its exact chooser path has not yet been established. A successful D-Bus `NameHasOwner` check proves that a bus name is owned, not that a particular application sends requests to it or that every request completes successfully.
-- The Xlight backend uses `files::NativeFileDialog`. Verify the actually implemented interface version, option mapping, and response behavior against `xlight_files.cpp` before extending claims about supported request fields.
+- Observed routing is application-dependent. Chrome and Geany were initially reported working, but Geany subsequently stopped using the Xlight picker when launched from the older session environment; Ctrl+O and Ctrl+S then generated no `org.freedesktop.portal.FileChooser` method call. Firefox was also reported not working. The installer now configures the native Firefox portal preference as a system-wide default; Flatpak Firefox is outside this host policy. A successful D-Bus `NameHasOwner` check proves that a bus name is owned, not that a particular application sends requests to it or that every request completes successfully.
+- The Xlight portal backend in `xlight_files.cpp` uses the shared `ExplorerWindow` picker mode, with Open/Save/SaveFiles/SelectFolder request mapping and a queued-request lifecycle. Keep the handout aligned with the actual D-Bus adapter and `PickerRequest` implementation.
 
 For `xinit` development, `.xinitrc` should execute `/lab/xlive/xlight-session-dev` only after verifying that this development launcher exists and uses the source-tree binaries. The installed session entry uses `/usr/local/bin/xlight-session`. FileManager1 and `inode/directory` MIME association are separate APIs and do not intercept app-owned Open/Save dialogs. Portal-aware applications can use the Xlight backend; applications that create in-process toolkit dialogs may bypass the portal unless their toolkit/API configuration or a tested compatibility bridge redirects them.
 
@@ -611,7 +612,8 @@ Historical changes are incorporated into the main sections. This log retains con
 
 | #26 (proposed; not verified as applied) | `xlight_gtk_picker.c`, `xlight-session`, `xlight-session-dev`, `xlight-session-common.sh`, `xlight.cpp`, `Makefile`, `FILE_PICKER_INTEGRATION.md`, `handout.md` | A proposed GTK3 compatibility design was prepared to route legacy `GtkFileChooserDialog` requests through the XDG FileChooser portal and to enable GTK portal support where applicable. The proposed bridge, launcher changes, and module loading have not been confirmed in the current checkout or installed session. Do not treat this proposal as implemented; GTK3 module compilation, compatibility, and live portal round trips remain unverified. |
 
-| #27 | `handout.md`, installed portal/session configuration (diagnostic record) | Corrected the picker integration status after live Debian testing. Confirmed source and installed `xlight` and `xlight-files` binaries have matching SHA-256 hashes; confirmed the portal frontend, GTK fallback process, and D-Bus-activated Xlight backend are running and both public/backend bus names have owners; confirmed the configured FileChooser preference is `xlight;gtk`. The current session has `GTK3_MODULES`, `GTK_USE_PORTAL`, and `GIO_USE_PORTALS` unset, and systemd user environment reports only `XDG_CURRENT_DESKTOP=xlight` among checked variables. Geany Ctrl+O/Ctrl+S produced no FileChooser portal call in the observed monitor session; Firefox is reported not working, while Chrome and Geany had earlier been reported working before Geany regressed. The GTK3 repair bundle/patch remain unapplied and unverified. |
+| #27 | `handout.md`, installed portal/session configuration (diagnostic record) | Corrected the picker integration status after live Debian testing. Confirmed source and installed `xlight` and `xlight-files` binaries have matching SHA-256 hashes; confirmed the portal frontend, GTK fallback process, and D-Bus-activated Xlight backend are running and both public/backend bus names have owners; confirmed the configured FileChooser preference is `xlight;gtk`. At the time of that diagnostic, the session had `GTK3_MODULES`, `GTK_USE_PORTAL`, and `GIO_USE_PORTALS` unset, and systemd user environment reports only `XDG_CURRENT_DESKTOP=xlight` among checked variables. Geany Ctrl+O/Ctrl+S produced no FileChooser portal call in the observed monitor session; Firefox is reported not working, while Chrome and Geany had earlier been reported working before Geany regressed. The GTK3 repair bundle/patch remain unapplied and unverified. |
+| #28 | `Makefile`, `scripts/configure-firefox-portal.py`, `tests/test_firefox_portal_policy.py`, `.github/workflows/linux-build.yml`, `FILE_PICKER_INTEGRATION.md`, `handout.md` | Aligned the handout with the current shared `ExplorerWindow` picker mode used by the XDG portal backend. Added a native Firefox/Firefox ESR system policy default (`widget.use-xdg-desktop-portal.file-picker=1`) that preserves unrelated policies, backs up existing policy files, leaves an already-explicit preference untouched, and remains user-overridable. Added unit tests for merge, backup, idempotence, conflict preservation, and invalid JSON, and wired them into CI. |
 ### Future Updates
 For every architectural or documented behavior change:
 1. Update the affected main section(s)

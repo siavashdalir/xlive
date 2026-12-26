@@ -39,3 +39,6 @@ jobs:
           sh -n xlight-session
           sh -n xlight-session-dev
           sh -n xlight-session-common.sh
+
+      - name: Test Firefox portal policy configuration
+        run: python3 -m unittest discover -s tests -p 'test_firefox_portal_policy.py' -v

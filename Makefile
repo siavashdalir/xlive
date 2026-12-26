@@ -301,7 +301,18 @@ ensure-qt-portal-themes:
 install-gtk3-picker: xlight-gtk-picker.so
 	install -Dm755 xlight-gtk-picker.so /usr/local/lib/gtk-3.0/modules/libxlight-gtk-picker.so
 
-install-file-picker: install-binaries ensure-qt-portal-themes install-gtk3-picker
+install-firefox-portal-preference:
+	@if command -v firefox-esr >/dev/null 2>&1 || command -v firefox >/dev/null 2>&1; then \
+		if command -v python3 >/dev/null 2>&1; then \
+			python3 scripts/configure-firefox-portal.py || echo "WARNING: Firefox has an existing or invalid portal policy; see the message above."; \
+		else \
+			echo "WARNING: python3 is unavailable; Firefox portal preference was not configured."; \
+		fi; \
+	else \
+		echo "No native Firefox/Firefox ESR executable detected; skipping Firefox portal preference."; \
+	fi
+
+install-file-picker: install-binaries ensure-qt-portal-themes install-gtk3-picker install-firefox-portal-preference
 	@test -f portal/xlight.portal -a -f portal/org.freedesktop.impl.portal.desktop.xlight.service -a -f portal/xlight-portals.conf || { echo "ERROR: portal metadata files are missing from the source tree." >&2; exit 1; }
 	@pkg-config --exists dbus-1 || { echo "ERROR: dbus-1 development files are missing; the portal backend cannot be built." >&2; exit 1; }
 	install -Dm644 portal/xlight.portal "$(PORTAL_METADATA_DIR)/xlight.portal"
@@ -335,6 +346,7 @@ diagnose-file-picker: install-file-picker
 	@echo "Backend metadata: $$(test -f "$(PORTAL_METADATA_DIR)/xlight.portal" && echo installed || echo MISSING)"
 	@echo "D-Bus activation file: $$(test -f "$(PORTAL_DBUS_DIR)/org.freedesktop.impl.portal.desktop.xlight.service" && echo installed || echo MISSING)"
 	@echo "Xlight portal routing: $$(grep -q 'org.freedesktop.impl.portal.FileChooser=xlight' "$(PORTAL_CONFIG_DIR)/xlight-portals.conf" && echo configured || echo MISSING)"
+	@echo "Firefox portal preference: $$(python3 scripts/configure-firefox-portal.py --check >/dev/null 2>&1 && echo enabled || echo not enabled/conflicting)"
 	@echo "Session Exec: $$(grep '^Exec=' "$(PORTAL_SESSION_FILE)" 2>/dev/null | tail -n1 || echo MISSING)"
 	@echo "Session DesktopNames: $$(grep '^DesktopNames=' "$(PORTAL_SESSION_FILE)" 2>/dev/null | tail -n1 || echo MISSING)"
 	@echo "Current install-shell XDG_CURRENT_DESKTOP: $${XDG_CURRENT_DESKTOP:-not-exported-to-sudo} (the Xlight session exports xlight)"
@@ -352,7 +364,7 @@ clean:
 
 .PHONY: all ensure-sqlite ensure-dbus ensure-picom ensure-file-portal-runtime ensure-gtk3-picker-build-deps \
         install-picom-user-conf install-user-desktop build-as-user install-binaries \
-        install-file-picker install-gtk3-picker ensure-qt-portal-themes diagnose-file-picker install clean
+        install-file-picker install-gtk3-picker install-firefox-portal-preference ensure-qt-portal-themes diagnose-file-picker install clean
 
 gtk3-picker-smoke: tests/gtk3-picker-smoke.c | ensure-gtk3-picker-build-deps
 	$(CC) $(CFLAGS) -o $@ $< $$(pkg-config --cflags --libs gtk+-3.0)
