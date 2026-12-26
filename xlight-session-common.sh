@@ -11,8 +11,8 @@ xlight_session_run() {
     export DESKTOP_SESSION=xlight
     export XDG_SESSION_TYPE=x11
 
-    : "${XDG_CONFIG_HOME:=$HOME/.config}"
-    : "${XDG_DATA_HOME:=$HOME/.local/share}"
+    : "${XDG_CONFIG_HOME:=${HOME:-/tmp}/.config}"
+    : "${XDG_DATA_HOME:=${HOME:-/tmp}/.local/share}"
     : "${XDG_CONFIG_DIRS:=/etc/xdg}"
     : "${XDG_DATA_DIRS:=/usr/local/share:/usr/share}"
     export XDG_CONFIG_HOME XDG_DATA_HOME XDG_CONFIG_DIRS XDG_DATA_DIRS
@@ -44,57 +44,48 @@ xlight_session_run() {
         fi
     fi
 
-    # Enable the Qt portal platform theme only if one of the packaged plugins
-    # is installed. It can be disabled with XLIGHT_QT_PORTAL_THEME=0.
-    _xlight_qt_portal_theme=
-    if [ "${XLIGHT_QT_PORTAL_THEME:-0}" = "1" ]; then
-        if find /usr/lib /usr/local/lib -type f \
-             -name 'libqxdgdesktopportal.so' -print -quit 2>/dev/null | grep -q .; then
-            _xlight_qt_portal_theme=xdgdesktopportal
-            export QT_QPA_PLATFORMTHEME=$_xlight_qt_portal_theme
-        else
-            echo "xlight-session: Qt XDG portal platform theme was requested but its plugin is not installed" >&2
-        fi
+    # xinit may be started from a login shell that has a session bus address
+    # but no XDG_RUNTIME_DIR. Set the conventional per-user runtime directory
+    # whenever it exists; only use a private bus when no shared bus is present.
+    _xlight_runtime_dir=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+    if [ -d "$_xlight_runtime_dir" ]; then
+        XDG_RUNTIME_DIR=$_xlight_runtime_dir
+        export XDG_RUNTIME_DIR
     fi
 
-    # xinit launched from a console login may not export the session-bus
-    # address even though systemd-logind created the per-user bus socket.
+    _xlight_private_bus=0
     if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
-        _xlight_runtime_dir=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
         if [ -S "$_xlight_runtime_dir/bus" ]; then
-            XDG_RUNTIME_DIR=$_xlight_runtime_dir
             DBUS_SESSION_BUS_ADDRESS="unix:path=$_xlight_runtime_dir/bus"
-            export XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS
+            export DBUS_SESSION_BUS_ADDRESS
         elif command -v dbus-run-session >/dev/null 2>&1; then
-            # No shared user bus exists (common in minimal startx setups).
-            # Re-enter this launcher under a private session bus so portal
-            # D-Bus activation is still available for this X session.
-            exec dbus-run-session -- "$0" "$@"
+            # Run only the window manager under the private bus. Re-entering the
+            # launcher would repeat all setup and hide the actual WM command
+            # behind a second shell-script execution.
+            _xlight_private_bus=1
+            printf '%s\n' "xlight-session: no shared session bus; using a private D-Bus session for Xlight." >&2
         else
-            echo "xlight-session: no D-Bus session bus; portal integration may be unavailable" >&2
+            printf '%s\n' "xlight-session: no D-Bus session bus and dbus-run-session is unavailable; portal integration will be unavailable." >&2
         fi
     fi
 
-    if command -v dbus-update-activation-environment >/dev/null 2>&1; then
-        if [ -n "$_xlight_qt_portal_theme" ]; then
-            dbus-update-activation-environment --systemd \
-                XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP DESKTOP_SESSION \
-                XDG_SESSION_TYPE XDG_CONFIG_HOME XDG_DATA_HOME XDG_CONFIG_DIRS \
-                XDG_DATA_DIRS PATH DISPLAY XAUTHORITY XDG_RUNTIME_DIR \
-                GTK_USE_PORTAL=1 \
-                GTK3_MODULES="${GTK3_MODULES:-}" \
-                QT_QPA_PLATFORMTHEME=xdgdesktopportal >/dev/null 2>&1 || true
-        else
-            dbus-update-activation-environment --systemd \
-                XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP DESKTOP_SESSION \
-                XDG_SESSION_TYPE XDG_CONFIG_HOME XDG_DATA_HOME XDG_CONFIG_DIRS \
-                XDG_DATA_DIRS PATH DISPLAY XAUTHORITY XDG_RUNTIME_DIR \
-                GTK_USE_PORTAL=1 \
-                GTK3_MODULES="${GTK3_MODULES:-}" >/dev/null 2>&1 || true
-        fi
+    # Import the desktop environment for D-Bus/systemd-activated applications
+    # only when a shared session bus exists. A private dbus-run-session is
+    # inherited directly by Xlight and all applications it launches.
+    if [ "$_xlight_private_bus" -eq 0 ] &&
+       [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] &&
+       command -v dbus-update-activation-environment >/dev/null 2>&1; then
+        dbus-update-activation-environment --systemd \
+            XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP DESKTOP_SESSION \
+            XDG_SESSION_TYPE XDG_CONFIG_HOME XDG_DATA_HOME XDG_CONFIG_DIRS \
+            XDG_DATA_DIRS PATH DISPLAY XAUTHORITY XDG_RUNTIME_DIR \
+            GTK_USE_PORTAL=1 \
+            GTK3_MODULES="${GTK3_MODULES:-}" >/dev/null 2>&1 || true
     fi
 
-    if command -v systemctl >/dev/null 2>&1; then
+    if [ "$_xlight_private_bus" -eq 0 ] &&
+       [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] &&
+       command -v systemctl >/dev/null 2>&1; then
         # GIO_USE_PORTALS is a GLib testing/debug override, not a production
         # desktop policy. Remove stale systemd-user overrides and do not set it.
         systemctl --user unset-environment GIO_USE_PORTALS >/dev/null 2>&1 || true
@@ -103,33 +94,72 @@ xlight_session_run() {
     fi
 
     # Keep a durable log even when the display manager does not preserve stderr.
-    # A nonzero WM exit is treated as a crash and restarted up to three times.
-    _xlight_state_home=${XDG_STATE_HOME:-"$HOME/.local/state"}
+    # Also report the result to xinit's stderr: otherwise an early WM exit is
+    # indistinguishable from xinit silently returning to the console.
+    _xlight_state_home=${XDG_STATE_HOME:-"${HOME:-/tmp}/.local/state"}
     _xlight_log_dir="$_xlight_state_home/xlight"
-    _xlight_log="$_xlight_log_dir/session.log"
     if mkdir -p "$_xlight_log_dir" 2>/dev/null; then
-        _xlight_restart_count=0
+        _xlight_log="$_xlight_log_dir/session.log"
+        _xlight_attempt=0
+        printf 'xlight-session: launching %s (DISPLAY=%s, log=%s)\n' \
+            "$_xlight_binary" "${DISPLAY:-unset}" "$_xlight_log" >&2
+
         while :; do
-            printf '\n[%s] starting %s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$_xlight_binary" >> "$_xlight_log"
-            if "$_xlight_binary" "$@" >> "$_xlight_log" 2>&1; then
-                _xlight_status=0
+            _xlight_attempt=$((_xlight_attempt + 1))
+            printf '\n[%s] attempt %s: starting %s (DISPLAY=%s, private_dbus=%s)\n' \
+                "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$_xlight_attempt" \
+                "$_xlight_binary" "${DISPLAY:-unset}" "$_xlight_private_bus" >> "$_xlight_log"
+
+            if [ "$_xlight_private_bus" -eq 1 ]; then
+                if dbus-run-session -- "$_xlight_binary" "$@" >> "$_xlight_log" 2>&1; then
+                    _xlight_status=0
+                else
+                    _xlight_status=$?
+                fi
             else
-                _xlight_status=$?
+                if "$_xlight_binary" "$@" >> "$_xlight_log" 2>&1; then
+                    _xlight_status=0
+                else
+                    _xlight_status=$?
+                fi
             fi
-            printf '[%s] %s exited with status %s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$_xlight_binary" "$_xlight_status" >> "$_xlight_log"
+
+            printf '[%s] %s exited with status %s\n' \
+                "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$_xlight_binary" "$_xlight_status" >> "$_xlight_log"
 
             # A normal Exit/Quit action returns zero and should end the session.
-            [ "$_xlight_status" -ne 0 ] || return 0
+            if [ "$_xlight_status" -eq 0 ]; then
+                printf 'xlight-session: Xlight exited normally; ending the X session. Log: %s\n' \
+                    "$_xlight_log" >&2
+                return 0
+            fi
 
-            _xlight_restart_count=$((_xlight_restart_count + 1))
-            if [ "$_xlight_restart_count" -ge 3 ]; then
-                printf '[%s] restart limit reached; leaving the session stopped\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" >> "$_xlight_log"
+            if [ "$_xlight_attempt" -ge 3 ]; then
+                printf '[%s] restart limit reached; leaving the session stopped\n' \
+                    "$(date '+%Y-%m-%dT%H:%M:%S%z')" >> "$_xlight_log"
+                printf 'xlight-session: Xlight failed with status %s after %s attempts.\n' \
+                    "$_xlight_status" "$_xlight_attempt" >&2
+                printf 'xlight-session: last output from %s:\n' "$_xlight_log" >&2
+                if command -v tail >/dev/null 2>&1; then
+                    tail -n 80 "$_xlight_log" >&2 || true
+                else
+                    cat "$_xlight_log" >&2 || true
+                fi
                 return "$_xlight_status"
             fi
+
+            printf 'xlight-session: Xlight exited with status %s; retrying (%s/3). Log: %s\n' \
+                "$_xlight_status" "$_xlight_attempt" "$_xlight_log" >&2
             sleep 1
         done
     fi
 
-    # Last-resort path if the state directory is not writable.
+    # Last-resort path if the state directory is not writable. Do not hide
+    # startup diagnostics just because logging is unavailable.
+    printf 'xlight-session: cannot write session log under %s; launching without a log.\n' \
+        "$_xlight_log_dir" >&2
+    if [ "$_xlight_private_bus" -eq 1 ]; then
+        exec dbus-run-session -- "$_xlight_binary" "$@"
+    fi
     exec "$_xlight_binary" "$@"
 }
