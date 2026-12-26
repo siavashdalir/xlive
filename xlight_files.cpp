@@ -214,8 +214,8 @@ struct DbusPortal {
     DBusConnection* conn = nullptr;
     int fd = -1;
     bool quit_requested = false;
-    // Only one modal X11 chooser is displayed at a time, but concurrent portal
-    // callers are queued instead of receiving a spurious "other error" response.
+    // Only one portal chooser window is active at a time. It is a normal,
+    // independently managed Explorer window; concurrent callers are queued.
     std::vector<ActiveReq> active;
     std::vector<ActiveReq> pending;
 
@@ -691,8 +691,8 @@ struct DbusPortal {
                 return DBUS_HANDLER_RESULT_HANDLED;
             }
 
-            // Queue concurrent requests. The UI remains a single modal chooser,
-            // but clients are not failed merely because another request is open.
+            // Queue concurrent requests. The active chooser remains a normal
+            // window that users can leave open while working in other apps.
             ActiveReq ar;
             ar.handle = hstr;
             ar.msg = dbus_message_ref(msg);
