@@ -3525,6 +3525,7 @@ inline void ExplorerWindow::draw_modal(cairo_t* cr) {
 // ------------------------------------------------------------------ Multi-window Manager
 class ExplorerManager {
     std::vector<std::unique_ptr<ExplorerWindow>> windows_;
+    bool closing_all_ = false;
 
     void prune_closed() {
         windows_.erase(
@@ -3535,12 +3536,14 @@ class ExplorerManager {
 
 public:
     void open_new(const std::string& path = "") {
+        if (closing_all_) return;
         prune_closed();
         auto w = std::make_unique<ExplorerWindow>();
         if (w->open(path)) windows_.push_back(std::move(w));
     }
 
     ExplorerWindow* open_picker(const PickerRequest& req, ExplorerWindow::PickerCallback cb) {
+        if (closing_all_) return nullptr;
         prune_closed();
         auto w = std::make_unique<ExplorerWindow>();
         ExplorerWindow* raw = w.get();
@@ -3552,12 +3555,17 @@ public:
     }
 
     void cancel_picker_window(ExplorerWindow* target) {
-        for (auto& w : windows_) {
-            if (w.get() == target) {
-                w->cancel_picker_external();
+        // Do not call into a window while iterating windows_: closing its
+        // context popup can invoke restore_wm_focus(), which calls back into
+        // this manager and may prune the vector.
+        ExplorerWindow* found = nullptr;
+        for (const auto& w : windows_) {
+            if (w && w.get() == target) {
+                found = w.get();
                 break;
             }
         }
+        if (found) found->cancel_picker_external();
         prune_closed();
     }
 
@@ -3569,12 +3577,20 @@ public:
 
     bool handle_xevent(XEvent& ev) {
         prune_closed();
-        if (windows_.empty()) return false;
-        Window target = ev.xany.window;
-        for (auto& w : windows_) {
-            if (w && w->owns_window(target)) return w->handle_xevent(ev);
+        const Window target = ev.xany.window;
+
+        // Picker completion callbacks can open the next queued picker from
+        // inside ExplorerWindow::handle_xevent(). Resolve the owning object
+        // first, then invoke it after the vector iteration has ended so a
+        // windows_ reallocation cannot invalidate an active iterator.
+        ExplorerWindow* target_window = nullptr;
+        for (const auto& w : windows_) {
+            if (w && w->owns_window(target)) {
+                target_window = w.get();
+                break;
+            }
         }
-        return false;
+        return target_window ? target_window->handle_xevent(ev) : false;
     }
     void open_or_select_in_existing(const std::string& target, bool open_props = false) {
         prune_closed();
@@ -3596,8 +3612,13 @@ public:
     }
 
     void close_all() {
-        for (auto& w : windows_) if (w) w->close();
+        // Shutdown is terminal for this manager. Move ownership out before
+        // closing windows so focus callbacks cannot invalidate this iteration
+        // or accidentally enqueue another picker during teardown.
+        closing_all_ = true;
+        auto closing = std::move(windows_);
         windows_.clear();
+        for (auto& w : closing) if (w) w->close();
     }
 };
 

@@ -23,7 +23,7 @@ Chromium / Electron / Firefox portal clients ---+                 |
                                                 xlight-files --portal
                                                                     |
                                                                     v
-                                                    NativeFileDialog UI
+                                                    ExplorerWindow picker mode
 ```
 
 Legacy GTK 3 dialogs use a compatibility bridge:
@@ -36,7 +36,7 @@ GTK3_MODULES: libxlight-gtk-picker.so
            |
            | OpenFile / SaveFile through XDG portal
            v
-XDG Desktop Portal -> Xlight backend -> NativeFileDialog
+XDG Desktop Portal -> Xlight backend -> shared ExplorerWindow picker mode
            |
            v
 Original GTK dialog receives selected local path and GTK_RESPONSE_ACCEPT/CANCEL
@@ -123,3 +123,45 @@ To observe the GTK bridge, start a GTK 3 application from the Xlight session and
 ## Support boundary
 
 The portal is the standard system integration point, not a universal hook into every GUI library. Apps that use their own file dialogs, or toolkits without a portal adapter, cannot be transparently redirected by `portals.conf`. Xlight does not patch third-party application binaries. The GTK 3 compatibility module is explicitly a bridge for GTK 3's legacy chooser widget API, with the limitations listed above.
+
+
+## Shared Explorer picker implementation
+
+Portal OpenFile, SaveFile, SaveFiles, and SelectFolder requests, as well as
+the Settings wallpaper chooser, are displayed by the same `ExplorerWindow`
+implementation used by the standalone Files app.
+The portal does not create a second chooser window or maintain a parallel
+sidebar, toolbar, breadcrumb renderer, file list, or navigation model.
+
+Only the action-specific footer and selection rules differ: Open requests show
+Open/Upload-style acceptance, Save requests show the filename field and Save
+action, and folder requests show Select. All shared Explorer changes to the
+sidebar, pinned locations, toolbar, breadcrumb path bar, file model, sorting,
+view modes, and theme therefore apply to the portal picker as well.
+
+The picker is a normal window-manager-managed Explorer window. It does not
+grab the global keyboard or pointer. Switching to another application leaves
+the picker open in the background, and desktop shortcuts such as Print Screen
+remain available.
+
+## Regression checks
+
+Run these checks in an Xlight session after rebuilding:
+
+1. Open a portal picker from a browser or editor, then trigger the full-screen
+   and area screenshot shortcuts. The screenshot tool should still receive input.
+2. With the picker open, click Terminal and another application. Neither click
+   should navigate the picker, and the picker should remain open in the
+   background. Return to it through Alt+Tab or the taskbar.
+3. Reopen the picker and verify that pinned sidebar locations, back/forward/up,
+   breadcrumb clicks, editable paths, search, hidden files, list/grid views,
+   sorting, and resizing behave like the Files application.
+4. Verify OpenFile, OpenMultiple, SelectFolder, SaveFile (including overwrite
+   confirmation), SaveFiles, filter selection, Escape, window close, and
+   portal Request.Close return the expected response exactly once.
+5. Issue two portal requests while the first picker is open. The second must
+   wait without closing or navigating the first; closing the first must open
+   the second exactly once. Also cancel a queued request before it becomes active.
+6. Open Settings > Appearance > Choose Wallpaper. Switch to Terminal and back;
+   the picker must remain open. Cancel it and verify focus returns to Settings.
+   Close Settings while the picker is open and verify the picker is cancelled.

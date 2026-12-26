@@ -131,7 +131,7 @@ public:
     // outside click, but do not consume or replay the event: the normal target
     // (application, taskbar, or root desktop) must still receive it.
     bool dismiss_if_outside(const XEvent& ev) {
-        if (!open_ || view_.has_modal_file_dialog() || ev.type != ButtonPress || ev.xbutton.window == win_)
+        if (!open_ || view_.has_wallpaper_picker() || ev.type != ButtonPress || ev.xbutton.window == win_)
             return false;
         close();
         return true;
@@ -140,7 +140,6 @@ public:
         taskbar_side_=side; taskbar_height_=full;
         view_.current_side=side; view_.full_height=full; view_.mini_height=mini;
     }
-    int connection_fd() const { return view_.modal_file_dialog_scan_fd(); }
     void open(int page=2) {
         if(open_) { XRaiseWindow(client_dpy_,win_); XSetInputFocus(client_dpy_,win_,RevertToParent,CurrentTime); open_page(page); return; }
         // Settings is a normal client on the WM's connection. Canvas and Xlib
@@ -176,10 +175,8 @@ public:
     }
     bool handle_xevent(XEvent& ev) {
         if(!open_) return false;
-        // The native wallpaper picker is a separate override-redirect window.
-        // Route its events before filtering for the Settings window itself.
-        if (view_.handle_modal_file_dialog_event(ev)) return true;
-
+        // ExplorerWindow events are routed globally by the WM dispatcher before
+        // this Settings client receives events.
         if(ev.type==Expose && ev.xexpose.window==win_) { canvas_->expose({ev.xexpose.x,ev.xexpose.y,ev.xexpose.width,ev.xexpose.height}); return true; }
         if(ev.type==ConfigureNotify && ev.xconfigure.window==win_) {
             width_=std::max(640,ev.xconfigure.width); height_=std::max(440,ev.xconfigure.height); canvas_->resize(width_,height_); invalidate(); return true;
@@ -220,7 +217,4 @@ public:
         if(ev.type==KeyPress && (ev.xkey.state&ControlMask) && XLookupKeysym(&ev.xkey,0)==XK_f){ search_.set_focused(true); invalidate(); return true; }
         return false;
     }
-    // Events arrive on the WM connection and are dispatched by Taskbar during
-    // the normal WM event loop. There is no second display queue to pump.
-    void pump() { view_.pump_modal_file_dialog(); }
 };

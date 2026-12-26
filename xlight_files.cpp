@@ -23,7 +23,6 @@
 #endif
 
 #include "file_explorer.hpp"
-#include "file_dialog.hpp"
 
 static void on_child(int) {
     while (waitpid(-1, nullptr, WNOHANG) > 0) {}
@@ -208,15 +207,15 @@ struct DbusPortal {
     struct ActiveReq {
         std::string handle;
         DBusMessage* msg = nullptr;
-        std::shared_ptr<xlight::files::NativeFileDialog> dialog;
+        xfiles::ExplorerWindow* window = nullptr;
         xfiles::PickerRequest req;
     };
 
     DBusConnection* conn = nullptr;
     int fd = -1;
     bool quit_requested = false;
-    // Only one modal X11 chooser is displayed at a time, but concurrent portal
-    // callers are queued instead of receiving a spurious "other error" response.
+    // Only one portal chooser window is active at a time. It is a normal,
+    // independently managed Explorer window; concurrent callers are queued.
     std::vector<ActiveReq> active;
     std::vector<ActiveReq> pending;
 
@@ -372,51 +371,6 @@ struct DbusPortal {
         dbus_message_iter_close_container(parent, &st);
     }
 
-    static xlight::files::FileDialogOptions make_dialog_options(const xfiles::PickerRequest& req) {
-        xlight::files::FileDialogOptions out;
-        out.title = req.title;
-        out.initial_directory = req.initial_folder;
-        out.suggested_name = req.initial_filename;
-        out.accept_label = req.accept_label;
-        out.remember_recent_locations = false;
-        out.allow_create_folder = true;
-        if (req.mode == xfiles::PickerMode::SaveFile) {
-            out.mode = xlight::files::DialogMode::SaveFile;
-        } else if (req.mode == xfiles::PickerMode::SelectFolder ||
-                   req.mode == xfiles::PickerMode::SaveFiles) {
-            out.mode = xlight::files::DialogMode::SelectFolder;
-        } else if (req.mode == xfiles::PickerMode::OpenMultiple) {
-            out.mode = xlight::files::DialogMode::OpenFiles;
-        } else {
-            out.mode = xlight::files::DialogMode::OpenFile;
-        }
-        for (const auto& source : req.filters) {
-            xlight::files::FileFilter filter;
-            filter.label = source.label;
-            for (const auto& rule : source.rules) {
-                // XDG FileChooser rule type 0 is a glob and type 1 is a MIME type.
-                if (rule.type == 0) {
-                    const std::string& pattern = rule.pattern;
-                    if (pattern == "*" || pattern == "*.*") continue;
-                    filter.globs.push_back(pattern);
-                    if (pattern.size() > 2 && pattern[0] == '*' && pattern[1] == '.')
-                        filter.extensions.push_back(pattern.substr(1));
-                    else if (!pattern.empty() && pattern[0] == '.')
-                        filter.extensions.push_back(pattern);
-                } else if (rule.type == 1) {
-                    filter.mime_types.push_back(rule.pattern);
-                }
-            }
-            out.filters.push_back(std::move(filter));
-        }
-        if (!out.filters.empty()) {
-            out.active_filter = req.current_filter_idx >= 0 &&
-                req.current_filter_idx < (int)out.filters.size()
-                ? (size_t)req.current_filter_idx : 0;
-        }
-        return out;
-    }
-
     static std::string unique_save_path(const std::string& directory, const std::string& original) {
         const std::string base = xfiles::basename_of(original);
         if (base.empty()) return {};
@@ -437,27 +391,30 @@ struct DbusPortal {
         return {};
     }
 
-    void finish_dialog(const std::string& handle, const xlight::files::DialogResult& result) {
+    void finish_dialog(const std::string& handle, bool accepted,
+                       const std::vector<std::string>& selected_paths, int filter_idx) {
         for (auto& item : active) {
             if (item.handle != handle) continue;
-            std::vector<std::string> paths = result.paths;
-            bool accepted = result.accepted;
-            const int filter_idx = item.dialog ? item.dialog->active_filter_index() : item.req.current_filter_idx;
+
+            std::vector<std::string> paths = selected_paths;
             if (accepted && item.req.mode == xfiles::PickerMode::SaveFiles) {
-                if (paths.empty()) accepted = false;
-                else {
+                if (paths.empty()) {
+                    accepted = false;
+                } else {
                     const std::string directory = paths.front();
                     paths.clear();
                     for (const auto& file : item.req.save_files) {
                         const std::string target = unique_save_path(directory, file);
-                        if (target.empty()) { accepted = false; paths.clear(); break; }
+                        if (target.empty()) {
+                            accepted = false;
+                            paths.clear();
+                            break;
+                        }
                         paths.push_back(target);
                     }
-                    // SaveFiles results correspond to the caller's requested names.
-                    // An empty files list therefore produces an empty URI list, not
-                    // a URI for the containing directory.
                 }
             }
+
             finish_req(handle, accepted ? 0u : 1u, paths, filter_idx);
             start_next_request();
             return;
@@ -538,20 +495,29 @@ struct DbusPortal {
         while (active.empty() && !pending.empty()) {
             ActiveReq next = std::move(pending.front());
             pending.erase(pending.begin());
-            const std::string handle = next.handle;
-            const Window transient = (Window)next.req.transient_for;
-            next.dialog = std::make_shared<xlight::files::NativeFileDialog>(wm().dpy, transient);
-            next.dialog->set_completion([this, handle](const xlight::files::DialogResult& result) {
-                finish_dialog(handle, result);
-            });
-            active.push_back(std::move(next));
 
-            const auto dialog_options = make_dialog_options(active.back().req);
-            if (!active.back().dialog || !active.back().dialog->show(dialog_options)) {
+            const std::string handle = next.handle;
+            xfiles::PickerRequest picker_req = next.req;
+
+            // XDG SaveFiles selects a destination directory, then maps the
+            // caller-provided names into that directory. The Explorer picker
+            // exposes that workflow as its SelectFolder action.
+            if (picker_req.mode == xfiles::PickerMode::SaveFiles) {
+                picker_req.mode = xfiles::PickerMode::SelectFolder;
+            }
+
+            active.push_back(std::move(next));
+            ActiveReq& current = active.back();
+            current.window = xfiles::explorer_mgr().open_picker(
+                picker_req,
+                [this, handle](bool accepted, const std::vector<std::string>& paths, int filter_idx) {
+                    finish_dialog(handle, accepted, paths, filter_idx);
+                });
+
+            if (!current.window) {
                 finish_req(handle, 2u, {}, -1); // portal response 2 = other error
                 continue;
             }
-
             return;
         }
     }
@@ -587,7 +553,7 @@ struct DbusPortal {
                     if (self->active[i].handle == path) {
                         ActiveReq ar = std::move(self->active[i]);
                         self->active.erase(self->active.begin() + (ptrdiff_t)i);
-                        if (ar.dialog) ar.dialog->close(false);
+                        if (ar.window) xfiles::explorer_mgr().cancel_picker_window(ar.window);
                         self->send_reply(ar.msg, 1, {}, ar.req, -1);
                         if (ar.msg) dbus_message_unref(ar.msg);
                         removed_active = true;
@@ -725,8 +691,8 @@ struct DbusPortal {
                 return DBUS_HANDLER_RESULT_HANDLED;
             }
 
-            // Queue concurrent requests. The UI remains a single modal chooser,
-            // but clients are not failed merely because another request is open.
+            // Queue concurrent requests. The active chooser remains a normal
+            // window that users can leave open while working in other apps.
             ActiveReq ar;
             ar.handle = hstr;
             ar.msg = dbus_message_ref(msg);
@@ -834,36 +800,6 @@ struct DbusPortal {
         return true;
     }
 
-    bool handle_xevent(XEvent& ev) {
-        for (size_t i = 0; i < active.size(); ++i) {
-            if (active[i].dialog && active[i].dialog->window() == ev.xany.window) {
-                // A completion callback can erase this request from active while the
-                // dialog is still processing the event. Keep a local owner until return.
-                auto dialog = active[i].dialog;
-                return dialog->handle_xevent(ev);
-            }
-        }
-        return false;
-    }
-
-    void append_scan_pollfds(std::vector<pollfd>& pfds) const {
-        for (const auto& item : active) {
-            if (!item.dialog) continue;
-            const int scan = item.dialog->scan_fd();
-            if (scan >= 0) pfds.push_back({scan, POLLIN | POLLHUP | POLLERR, 0});
-        }
-    }
-
-    void dispatch_scan_fd(int fd) {
-        for (auto& item : active) {
-            if (item.dialog && item.dialog->scan_fd() == fd) {
-                auto dialog = item.dialog;
-                dialog->dispatch_scan();
-                return;
-            }
-        }
-    }
-
     void dispatch() {
         if (!conn) return;
         dbus_connection_read_write(conn, 0);
@@ -873,11 +809,11 @@ struct DbusPortal {
 
     void shutdown() {
         for (auto& ar : active) {
+            if (ar.window) xfiles::explorer_mgr().cancel_picker_window(ar.window);
             if (ar.msg) {
                 send_reply(ar.msg, 1, {}, ar.req, -1);
                 dbus_message_unref(ar.msg);
             }
-            if (ar.dialog) ar.dialog->close(false);
         }
         active.clear();
         for (auto& ar : pending) {
@@ -1013,9 +949,8 @@ int main(int argc, char** argv) {
         XEvent ev;
         while (XPending(dpy)) {
             XNextEvent(dpy, &ev);
-#ifdef HAVE_DBUS
-            if (portal_mode && dbus_portal.handle_xevent(ev)) continue;
-#endif
+            // Context popups own their own windows; all Files and picker
+            // windows are then routed once through the shared ExplorerManager.
             if (wm().active_popup && wm().active_popup->is_open()) {
                 if (wm().active_popup->handle_xevent(ev)) continue;
             }
@@ -1046,11 +981,6 @@ int main(int argc, char** argv) {
             pfds.push_back({dbus_fm.fd, POLLIN, 0});
         }
 #endif
-        size_t portal_scan_start = pfds.size();
-#ifdef HAVE_DBUS
-        if (portal_mode) dbus_portal.append_scan_pollfds(pfds);
-#endif
-        size_t portal_scan_end = pfds.size();
         size_t async_start = pfds.size();
         wm().async.append_pollfds(pfds);
 
@@ -1065,24 +995,25 @@ int main(int argc, char** argv) {
             if (portal_idx >= 0 && (pfds[(size_t)portal_idx].revents & (POLLIN | POLLERR | POLLHUP))) {
                 dbus_portal.dispatch();
             }
-            for (size_t i = portal_scan_start; i < portal_scan_end; ++i) {
-                if (pfds[i].revents & (POLLIN | POLLERR | POLLHUP)) dbus_portal.dispatch_scan_fd(pfds[i].fd);
-            }
 #endif
             if (pfds.size() > async_start) wm().async.handle_poll();
         }
     }
 
     wm().close_popup();
+#ifdef HAVE_DBUS
+    // Cancel portal requests before closing the Explorer manager. A picker
+    // cancellation can advance the queued-request list, so the portal must
+    // first suppress those callbacks to prevent a new window opening while
+    // ExplorerManager::close_all() is iterating its window collection.
+    dbus_portal.shutdown();
+    dbus_fm.shutdown();
+#endif
     xfiles::explorer_mgr().close_all();
     if (ipc_fd >= 0) {
         close(ipc_fd);
         unlink(ipc_socket_path().c_str());
     }
-#ifdef HAVE_DBUS
-    dbus_fm.shutdown();
-    dbus_portal.shutdown();
-#endif
     XCloseDisplay(dpy);
     return 0;
 }

@@ -19,7 +19,7 @@
 #include <vector>
 
 #include "framework.hpp"
-#include "file_dialog.hpp"
+#include "file_explorer.hpp"
 #include "settings_drivers.hpp"
 #include "settings_shortcuts.hpp"
 #include "settings_appearance.hpp"
@@ -86,33 +86,15 @@ public:
         redraw();
     }
 
-    bool has_modal_file_dialog() const {
-        return wallpaper_dialog_ && wallpaper_dialog_->is_open();
-    }
-
-    bool handle_modal_file_dialog_event(XEvent& ev) {
-        if (!has_modal_file_dialog()) return false;
-        const bool handled = wallpaper_dialog_->handle_xevent(ev);
-        if (handled && !wallpaper_dialog_->is_open() && host_window_ != None && wm().dpy) {
-            XRaiseWindow(wm().dpy, host_window_);
-            XSetInputFocus(wm().dpy, host_window_, RevertToParent, CurrentTime);
-            XFlush(wm().dpy);
-        }
-        return handled;
-    }
-
-    int modal_file_dialog_scan_fd() const {
-        return has_modal_file_dialog() ? wallpaper_dialog_->scan_fd() : -1;
-    }
-
-    void pump_modal_file_dialog() {
-        if (has_modal_file_dialog() && wallpaper_dialog_->scan_fd() >= 0)
-            wallpaper_dialog_->dispatch_scan();
+    bool has_wallpaper_picker() const {
+        return wallpaper_picker_ && wallpaper_picker_->is_open();
     }
 
     void close_wallpaper_picker() {
-        if (wallpaper_dialog_ && wallpaper_dialog_->is_open())
-            wallpaper_dialog_->close(false);
+        if (!wallpaper_picker_) return;
+        xfiles::ExplorerWindow* picker = wallpaper_picker_;
+        wallpaper_picker_ = nullptr;
+        xfiles::explorer_mgr().cancel_picker_window(picker);
     }
 
     bool is_recording_shortcut() const {
@@ -122,6 +104,7 @@ public:
     bool can_handle_escape() const { return page != Page::Main; }
 
     void go_back() {
+        close_wallpaper_picker();
         ntp_input.set_focused(false);
         region_search.set_focused(false);
         appearance_accent_input.set_focused(false);
@@ -590,7 +573,7 @@ private:
     DevicesPanel devices_panel;
     fw::InputBox appearance_accent_input;
     fw::InputBox wallpaper_input;
-    std::unique_ptr<xlight::files::NativeFileDialog> wallpaper_dialog_;
+    xfiles::ExplorerWindow* wallpaper_picker_ = nullptr;
     Window host_window_ = None;
     std::string wallpaper_status;
 
@@ -1015,42 +998,52 @@ private:
     }
 
     void open_wallpaper_picker(Window transient_for) {
-        if (!wallpaper_dialog_) {
-            wallpaper_dialog_ = std::make_unique<xlight::files::NativeFileDialog>(wm().dpy, transient_for);
-            wallpaper_dialog_->set_completion([this](const xlight::files::DialogResult& result) {
-                if (!result.accepted || result.paths.empty()) return;
-                wallpaper_input.set_text(result.paths.front(), false);
-                wallpaper_status = "Wallpaper image selected. Press Apply to use it.";
-                redraw();
-            });
-        }
+        if (has_wallpaper_picker()) return;
 
-        xlight::files::FileDialogOptions options;
-        options.mode = xlight::files::DialogMode::OpenFile;
-        options.title = "Choose wallpaper image";
-        options.remember_recent_locations = true;
+        xfiles::PickerRequest request;
+        request.mode = xfiles::PickerMode::OpenFile;
+        request.title = "Choose wallpaper image";
+        request.accept_label = "Choose";
+        request.transient_for = (unsigned long)transient_for;
 
-        xlight::files::FileFilter images;
+        xfiles::PickerFilter images;
         images.label = "Image files";
-        images.extensions = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".svg"};
-        images.mime_types = {"image/png", "image/jpeg", "image/webp", "image/bmp", "image/gif", "image/svg+xml"};
-        options.filters.push_back(std::move(images));
+        for (const char* ext : {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".svg"}) {
+            images.rules.push_back({0, std::string("*") + ext});
+        }
+        images.rules.push_back({1, "image/svg+xml"});
+        request.filters.push_back(std::move(images));
 
         std::string current = sysutil::trim(wallpaper_input.text());
         struct stat st{};
         if (!current.empty() && stat(current.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
-            options.initial_directory = current;
+            request.initial_folder = current;
         } else if (!current.empty()) {
             const size_t slash = current.find_last_of('/');
-            options.initial_directory = slash == std::string::npos ? "." :
+            request.initial_folder = slash == std::string::npos ? "." :
                 (slash == 0 ? "/" : current.substr(0, slash));
         } else {
             const char* home = std::getenv("HOME");
-            options.initial_directory = home && *home ? home : "/";
+            request.initial_folder = home && *home ? home : "/";
         }
 
         wallpaper_status.clear();
-        if (!wallpaper_dialog_->show(options)) {
+        wallpaper_picker_ = xfiles::explorer_mgr().open_picker(
+            request,
+            [this](bool accepted, const std::vector<std::string>& paths, int) {
+                wallpaper_picker_ = nullptr;
+                if (accepted && !paths.empty()) {
+                    wallpaper_input.set_text(paths.front(), false);
+                    wallpaper_status = "Wallpaper image selected. Press Apply to use it.";
+                }
+                if (host_window_ != None && wm().dpy) {
+                    XRaiseWindow(wm().dpy, host_window_);
+                    XSetInputFocus(wm().dpy, host_window_, RevertToParent, CurrentTime);
+                    XFlush(wm().dpy);
+                }
+                redraw();
+            });
+        if (!wallpaper_picker_) {
             wallpaper_status = "Could not open the wallpaper file picker.";
         }
         redraw();

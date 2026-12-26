@@ -391,8 +391,6 @@ public:
         return false;
     }
 
-    int settings_fd() const { return settings_app.connection_fd(); }
-    void pump_settings() { settings_app.pump(); }
     void close_settings() { settings_app.close(); }
 
     bool tick(double now) override {
