@@ -831,7 +831,11 @@ static void manage(Window w, bool existing, const ReloadEntry* re = nullptr, boo
     f->icon = sysutil::get_window_icon(dpy, w, 20);
     f->label->set_text(f->title);
 
-    XSelectInput(dpy, w, PropertyChangeMask | StructureNotifyMask);
+    // Preserve event masks already selected by in-process Xlight clients.
+    // External applications normally have no masks selected on the WM's
+    // connection, while ExplorerWindow uses this same connection for drawing
+    // and input dispatch.
+    XSelectInput(dpy, w, wa.your_event_mask | PropertyChangeMask | StructureNotifyMask);
     XSetWindowBorderWidth(dpy, w, 0);
 
     // When adopting an existing window, reparenting/mapping can generate
@@ -1315,6 +1319,11 @@ static void setup_wm_bridge() {
     api.restore_wm_focus = []() {
         if (focused && focused->input) XSetInputFocus(dpy, focused->client, RevertToPointerRoot, CurrentTime);
         else XSetInputFocus(dpy, root, RevertToPointerRoot, CurrentTime);
+    };
+    api.manage_client_window = [](Window w) {
+        if (!w || by_client.count(w) || by_frame.count(w)) return false;
+        manage(w, false);
+        return by_client.count(w) != 0;
     };
     api.reload_wm = []() { reload_flag = 1; quit_flag = 1; };
     api.get_workarea = [](bool fs) { return compute_workarea(fs); };

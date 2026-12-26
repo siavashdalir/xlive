@@ -125,6 +125,9 @@ struct WmApi {
     std::function<void(const char*)> spawn;
     std::function<void()> update_workarea;
     std::function<void()> restore_wm_focus;
+    // Adopt a top-level window created by an in-process UI as a normal WM client.
+    // Returns true when the window was successfully framed and mapped.
+    std::function<bool(Window)> manage_client_window;
     std::function<void()> reload_wm;
     std::function<ui::Rect(bool for_fullscreen)> get_workarea;
 

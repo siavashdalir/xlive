@@ -435,14 +435,16 @@ inline bool ExplorerWindow::open(const std::string& initial_path) {
     refresh_sidebar();
     open_or_select_tab(initial_path.empty() ? home_dir() : initial_path, false);
 
-    if (is_picker() && picker_.transient_for != 0) {
-        XWindowAttributes twa{};
-        if (XGetWindowAttributes(dpy, (Window)picker_.transient_for, &twa)) {
-            XSetTransientForHint(dpy, win_, (Window)picker_.transient_for);
-        }
+    // A portal chooser is independent of its requesting application's
+    // visibility. Do not make it transient for the owner window: some window
+    // managers minimize or hide transient dialogs with their owner.
+    //
+    // When this ExplorerWindow lives inside the Xlight WM process, explicitly
+    // adopt it as a managed client. In the standalone xlight-files process the
+    // callback is absent and the external WM will manage the mapped window.
+    if (!wm().manage_client_window || !wm().manage_client_window(win_)) {
+        XMapWindow(dpy, win_);
     }
-
-    XMapWindow(dpy, win_);
     XFlush(dpy);
     return true;
 }
@@ -1805,25 +1807,33 @@ inline int ExplorerWindow::max_scroll() const {
 inline void ExplorerWindow::layout_rects() {
     if (tabs_.empty()) return;
 
-    // 1. Tab bar
-    r_tab_bar_ = {0, 0, w_, TAB_H};
-    int nt_w = 28;
-    int avail_tw = std::max(60, w_ - nt_w - 16);
-    int n_tabs = (int)tabs_.size();
-    int tw = std::clamp(avail_tw / std::max(1, n_tabs), 88, 210);
-    r_tabs_.resize((size_t)n_tabs);
-    r_tab_closes_.resize((size_t)n_tabs);
-    int tx = 8;
-    for (int i = 0; i < n_tabs; i++) {
-        r_tabs_[(size_t)i] = {tx, 4, tw - 4, TAB_H - 4};
-        r_tab_closes_[(size_t)i] = {tx + tw - 24, 10, 16, 16};
-        tx += tw;
+    // Picker mode is a single-action dialog, not a tabbed Explorer session.
+    const int top_h = is_picker() ? 0 : TAB_H;
+    if (is_picker()) {
+        r_tab_bar_ = {};
+        r_new_tab_ = {};
+        r_tabs_.clear();
+        r_tab_closes_.clear();
+    } else {
+        r_tab_bar_ = {0, 0, w_, TAB_H};
+        int nt_w = 28;
+        int avail_tw = std::max(60, w_ - nt_w - 16);
+        int n_tabs = (int)tabs_.size();
+        int tw = std::clamp(avail_tw / std::max(1, n_tabs), 88, 210);
+        r_tabs_.resize((size_t)n_tabs);
+        r_tab_closes_.resize((size_t)n_tabs);
+        int tx = 8;
+        for (int i = 0; i < n_tabs; i++) {
+            r_tabs_[(size_t)i] = {tx, 4, tw - 4, TAB_H - 4};
+            r_tab_closes_[(size_t)i] = {tx + tw - 24, 10, 16, 16};
+            tx += tw;
+        }
+        r_new_tab_ = {tx + 2, 6, 24, 24};
     }
-    r_new_tab_ = {tx + 2, 6, 24, 24};
 
     // 2. Toolbar
-    r_toolbar_ = {0, TAB_H, w_, TOOLBAR_H};
-    int y_tb = TAB_H + 6;
+    r_toolbar_ = {0, top_h, w_, TOOLBAR_H};
+    int y_tb = top_h + 6;
     int bh = 28;
     int x = 8;
     r_back_    = {x, y_tb, 28, bh}; x += 31;
@@ -1882,7 +1892,7 @@ inline void ExplorerWindow::layout_rects() {
 
     // 3. Body & Sidebar & Content
     int bot_h = STATUS_H + (is_picker() ? PICKER_BAR_H : 0);
-    int body_y = TAB_H + TOOLBAR_H;
+    int body_y = top_h + TOOLBAR_H;
     int body_h = std::max(80, h_ - body_y - bot_h);
     bool show_sb = explorer_config().show_sidebar && w_ >= 620;
     int sb_w = show_sb ? SIDEBAR_W : 0;
@@ -2309,15 +2319,15 @@ inline bool ExplorerWindow::handle_key_press(XKeyEvent& e) {
         invalidate();
         return true;
     }
-    if (ctrl && !shift && (ks == XK_t || ks == XK_T)) { new_tab(); return true; }
-    if (ctrl && shift && (ks == XK_t || ks == XK_T))  { reopen_closed_tab(); return true; }
-    if (ctrl && !shift && (ks == XK_w || ks == XK_W)) { close_tab(active_tab_); return true; }
-    if (ctrl && (ks == XK_Tab || ks == XK_ISO_Left_Tab)) {
+    if (!is_picker() && ctrl && !shift && (ks == XK_t || ks == XK_T)) { new_tab(); return true; }
+    if (!is_picker() && ctrl && shift && (ks == XK_t || ks == XK_T))  { reopen_closed_tab(); return true; }
+    if (!is_picker() && ctrl && !shift && (ks == XK_w || ks == XK_W)) { close_tab(active_tab_); return true; }
+    if (!is_picker() && ctrl && (ks == XK_Tab || ks == XK_ISO_Left_Tab)) {
         int n = (int)tabs_.size();
         if (n > 1) switch_tab((active_tab_ + (shift ? n - 1 : 1)) % n);
         return true;
     }
-    if (ctrl && ks >= XK_1 && ks <= XK_9) {
+    if (!is_picker() && ctrl && ks >= XK_1 && ks <= XK_9) {
         int tidx = (int)(ks - XK_1);
         if (tidx < (int)tabs_.size()) switch_tab(tidx);
         return true;
@@ -3054,7 +3064,7 @@ inline void ExplorerWindow::draw_all(cairo_t* cr) {
     c.fill_rect(0, 0, w_, h_, theme::frame_bg);
     if (tabs_.empty()) return;
 
-    draw_tab_bar(cr);
+    if (!is_picker()) draw_tab_bar(cr);
     draw_toolbar(cr);
     if (r_sidebar_.w > 0) draw_sidebar(cr);
     draw_content(cr);

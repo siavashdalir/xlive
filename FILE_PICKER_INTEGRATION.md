@@ -139,10 +139,13 @@ action, and folder requests show Select. All shared Explorer changes to the
 sidebar, pinned locations, toolbar, breadcrumb path bar, file model, sorting,
 view modes, and theme therefore apply to the portal picker as well.
 
-The picker is a normal window-manager-managed Explorer window. It does not
-grab the global keyboard or pointer. Switching to another application leaves
-the picker open in the background, and desktop shortcuts such as Print Screen
-remain available.
+The picker is a normal, independently managed Explorer window. It has the
+standard Xlight title bar and frame controls, can be moved and resized, and
+does not inherit the requesting application's minimize state. Picker mode
+hides the Explorer tab strip because a chooser represents one request, not a
+multi-tab browsing session. It does not grab the global keyboard or pointer.
+Switching to another application leaves the picker open in the background,
+and desktop shortcuts such as Print Screen remain available.
 
 ## Regression checks
 
@@ -153,12 +156,15 @@ Run these checks in an Xlight session after rebuilding:
 2. With the picker open, click Terminal and another application. Neither click
    should navigate the picker, and the picker should remain open in the
    background. Return to it through Alt+Tab or the taskbar.
-3. Reopen the picker and verify that pinned sidebar locations, back/forward/up,
-   breadcrumb clicks, editable paths, search, hidden files, list/grid views,
-   sorting, and resizing behave like the Files application.
-4. Verify OpenFile, OpenMultiple, SelectFolder, SaveFile (including overwrite
-   confirmation), SaveFiles, filter selection, Escape, window close, and
-   portal Request.Close return the expected response exactly once.
+3. Reopen the picker and verify that it has no tab strip, has a normal Xlight
+   title bar, and can be moved, resized, minimized, and restored. Verify that
+   pinned sidebar locations, back/forward/up, breadcrumb clicks, editable paths,
+   search, hidden files, list/grid views, and sorting behave like the Files app.
+4. With a portal picker open, minimize the requesting application. The picker
+   must remain visible and usable; restore the application and complete the
+   request. Then verify OpenFile, OpenMultiple, SelectFolder, SaveFile
+   (including overwrite confirmation), SaveFiles, filter selection, Escape,
+   window close, and portal Request.Close return the expected response exactly once.
 5. Issue two portal requests while the first picker is open. The second must
    wait without closing or navigating the first; closing the first must open
    the second exactly once. Also cancel a queued request before it becomes active.
