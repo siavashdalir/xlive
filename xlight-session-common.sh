@@ -102,5 +102,34 @@ xlight_session_run() {
         systemctl --user try-restart xdg-desktop-portal.service >/dev/null 2>&1 || true
     fi
 
+    # Keep a durable log even when the display manager does not preserve stderr.
+    # A nonzero WM exit is treated as a crash and restarted up to three times.
+    _xlight_state_home=${XDG_STATE_HOME:-"$HOME/.local/state"}
+    _xlight_log_dir="$_xlight_state_home/xlight"
+    _xlight_log="$_xlight_log_dir/session.log"
+    if mkdir -p "$_xlight_log_dir" 2>/dev/null; then
+        _xlight_restart_count=0
+        while :; do
+            printf '\n[%s] starting %s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$_xlight_binary" >> "$_xlight_log"
+            if "$_xlight_binary" "$@" >> "$_xlight_log" 2>&1; then
+                _xlight_status=0
+            else
+                _xlight_status=$?
+            fi
+            printf '[%s] %s exited with status %s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$_xlight_binary" "$_xlight_status" >> "$_xlight_log"
+
+            # A normal Exit/Quit action returns zero and should end the session.
+            [ "$_xlight_status" -ne 0 ] || return 0
+
+            _xlight_restart_count=$((_xlight_restart_count + 1))
+            if [ "$_xlight_restart_count" -ge 3 ]; then
+                printf '[%s] restart limit reached; leaving the session stopped\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" >> "$_xlight_log"
+                return "$_xlight_status"
+            fi
+            sleep 1
+        done
+    fi
+
+    # Last-resort path if the state directory is not writable.
     exec "$_xlight_binary" "$@"
 }

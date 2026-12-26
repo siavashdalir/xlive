@@ -147,27 +147,45 @@ multi-tab browsing session. It does not grab the global keyboard or pointer.
 Switching to another application leaves the picker open in the background,
 and desktop shortcuts such as Print Screen remain available.
 
+## Input-grab and session diagnostics
+
+Xlight dispatches an active popup before Explorer windows so an outside click
+cannot be consumed by the underlying picker while a popup owns the pointer.
+Popup and Alt+Tab grabs are checked on acquisition and explicitly released on
+close. Closing an Explorer window cancels an in-progress XDND source drag.
+The WM releases its remaining pointer, keyboard, and server grabs during
+orderly shutdown.
+
+The installed and source-tree session launchers append stdout/stderr and exit
+status records to ~/.local/state/xlight/session.log. A nonzero WM exit is
+restarted up to three times; a normal zero exit still ends the session. Set
+XLIGHT_DEBUG=1 before launching xlight-session to include additional X11
+diagnostics. This log is the first place to inspect if the session restarts.
+
 ## Regression checks
 
 Run these checks in an Xlight session after rebuilding:
 
 1. Open a portal picker from a browser or editor, then trigger the full-screen
    and area screenshot shortcuts. The screenshot tool should still receive input.
-2. With the picker open, click Terminal and another application. Neither click
+2. Open a context menu in the picker, then click elsewhere inside the picker.
+   The menu must close cleanly, and subsequent typing and clicking must work.
+   Repeat with a click in another application and on the desktop.
+3. With the picker open, click Terminal and another application. Neither click
    should navigate the picker, and the picker should remain open in the
    background. Return to it through Alt+Tab or the taskbar.
-3. Reopen the picker and verify that it has no tab strip, has a normal Xlight
+4. Reopen the picker and verify that it has no tab strip, has a normal Xlight
    title bar, and can be moved, resized, minimized, and restored. Verify that
    pinned sidebar locations, back/forward/up, breadcrumb clicks, editable paths,
    search, hidden files, list/grid views, and sorting behave like the Files app.
-4. With a portal picker open, minimize the requesting application. The picker
+5. With a portal picker open, minimize the requesting application. The picker
    must remain visible and usable; restore the application and complete the
    request. Then verify OpenFile, OpenMultiple, SelectFolder, SaveFile
    (including overwrite confirmation), SaveFiles, filter selection, Escape,
    window close, and portal Request.Close return the expected response exactly once.
-5. Issue two portal requests while the first picker is open. The second must
+6. Issue two portal requests while the first picker is open. The second must
    wait without closing or navigating the first; closing the first must open
    the second exactly once. Also cancel a queued request before it becomes active.
-6. Open Settings > Appearance > Choose Wallpaper. Switch to Terminal and back;
+7. Open Settings > Appearance > Choose Wallpaper. Switch to Terminal and back;
    the picker must remain open. Cancel it and verify focus returns to Settings.
    Close Settings while the picker is open and verify the picker is cancelled.

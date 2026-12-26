@@ -3,6 +3,7 @@
 #include <X11/Xlib.h>
 #include <X11/keysym.h>
 #include <algorithm>
+#include <cstdio>
 #include <memory>
 #include <vector>
 
@@ -15,6 +16,7 @@ class AltTabSwitcher {
     std::vector<Frame*> list;
     size_t sel = 0;
     bool active = false;
+    bool keyboard_grabbed = false;
     int w = 440, h = 100;
     static constexpr int ROW_H = 38;
     static constexpr int PAD = 10;
@@ -38,7 +40,10 @@ public:
 
         if (!active) {
             sel = list.size() > 1 ? (backwards ? list.size() - 1 : 1) : 0;
-            open_window();
+            if (!open_window()) {
+                list.clear();
+                return;
+            }
             active = true;
         } else {
             step_selection(backwards);
@@ -123,7 +128,7 @@ public:
     }
 
 private:
-    void open_window() {
+    bool open_window() {
         auto& api = wm();
         int visible = std::min((int)list.size(), 9);
         w = std::min(460, api.scr_w - 40);
@@ -144,12 +149,25 @@ private:
         cv = std::make_unique<ui::Canvas>(win, w, h);
         cv->background = [this](cairo_t* cr, const ui::Rect&, ui::Canvas&) { draw(cr); };
         XMapRaised(api.dpy, win);
-        XGrabKeyboard(api.dpy, api.root, True, GrabModeAsync, GrabModeAsync, CurrentTime);
+        int rc = XGrabKeyboard(api.dpy, api.root, True, GrabModeAsync, GrabModeAsync, CurrentTime);
+        if (rc != GrabSuccess) {
+            std::fprintf(stderr, "xlight: Alt+Tab keyboard grab failed (status=%d)\n", rc);
+            cv.reset();
+            XDestroyWindow(api.dpy, win);
+            win = 0;
+            return false;
+        }
+        keyboard_grabbed = true;
+        XFlush(api.dpy);
+        return true;
     }
 
     void close() {
         active = false;
-        XUngrabKeyboard(wm().dpy, CurrentTime);
+        if (keyboard_grabbed && wm().dpy) {
+            XUngrabKeyboard(wm().dpy, CurrentTime);
+            keyboard_grabbed = false;
+        }
         cv.reset();
         if (win) { XDestroyWindow(wm().dpy, win); win = 0; }
     }

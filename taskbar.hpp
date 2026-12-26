@@ -358,8 +358,6 @@ public:
             return true;
         }
 
-        if (wm().active_popup && wm().active_popup->handle_xevent(ev)) return true;
-
         if (ev.type == Expose && ev.xexpose.window == tip_win && tip_cv) {
             tip_cv->expose({ev.xexpose.x, ev.xexpose.y, ev.xexpose.width, ev.xexpose.height});
             return true;

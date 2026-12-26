@@ -33,3 +33,9 @@ jobs:
           test -x xlight
           test -x xlight-files
           test -f xlight-gtk-picker.so
+
+      - name: Validate session launcher syntax
+        run: |
+          sh -n xlight-session
+          sh -n xlight-session-dev
+          sh -n xlight-session-common.sh

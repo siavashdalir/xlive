@@ -550,6 +550,8 @@ inline void ExplorerWindow::open_or_select_tab(const std::string& raw_target, bo
 
 inline void ExplorerWindow::close() {
     if (!open_) return;
+    // Do not leave an active XDND pointer grab behind when a window closes.
+    dnd_.cancel_drag(wm().dpy, win_);
     if (is_picker() && !picker_done_) {
         picker_done_ = true;
         auto cb = std::move(picker_cb_);
