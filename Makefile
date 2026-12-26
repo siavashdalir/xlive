@@ -345,7 +345,7 @@ diagnose-file-picker: install-file-picker
 	@echo "D-Bus development module: $$(pkg-config --modversion dbus-1 2>/dev/null || echo MISSING)"
 	@echo "Backend metadata: $$(test -f "$(PORTAL_METADATA_DIR)/xlight.portal" && echo installed || echo MISSING)"
 	@echo "D-Bus activation file: $$(test -f "$(PORTAL_DBUS_DIR)/org.freedesktop.impl.portal.desktop.xlight.service" && echo installed || echo MISSING)"
-	@echo "Xlight portal routing: $(grep -q 'org.freedesktop.impl.portal.FileChooser=xlight' "$(PORTAL_CONFIG_DIR)/xlight-portals.conf" && echo configured || echo MISSING)"
+	@echo "Xlight portal routing: $$(grep -q 'org.freedesktop.impl.portal.FileChooser=xlight' "$(PORTAL_CONFIG_DIR)/xlight-portals.conf" && echo configured || echo MISSING)"
 	@echo "Firefox portal preference: $$(python3 scripts/configure-firefox-portal.py --check >/dev/null 2>&1 && echo enabled || echo not enabled/conflicting)"
 	@echo "Session Exec: $$(grep '^Exec=' "$(PORTAL_SESSION_FILE)" 2>/dev/null | tail -n1 || echo MISSING)"
 	@echo "Session DesktopNames: $$(grep '^DesktopNames=' "$(PORTAL_SESSION_FILE)" 2>/dev/null | tail -n1 || echo MISSING)"
