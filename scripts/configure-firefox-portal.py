@@ -69,7 +69,7 @@ def _backup_path(path: Path) -> Path:
 def _atomic_write(path: Path, payload: str, mode: int) -> None:
     fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
     try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\\n") as stream:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
             stream.write(payload)
             stream.flush()
             os.fsync(stream.fileno())
@@ -105,7 +105,7 @@ def configure(path: Path = POLICY_FILE) -> int:
             backup = _backup_path(path)
             shutil.copy2(path, backup)
             print(f"Backed up existing Firefox policy to {backup}")
-        payload = json.dumps(data, ensure_ascii=False, indent=2) + "\\n"
+        payload = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
         _atomic_write(path, payload, mode)
         print(f"Enabled Firefox XDG FileChooser by default in {path}")
         return 0
