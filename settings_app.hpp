@@ -131,7 +131,7 @@ public:
     // outside click, but do not consume or replay the event: the normal target
     // (application, taskbar, or root desktop) must still receive it.
     bool dismiss_if_outside(const XEvent& ev) {
-        if (!open_ || view_.has_modal_file_dialog() || ev.type != ButtonPress || ev.xbutton.window == win_)
+        if (!open_ || view_.has_wallpaper_picker() || ev.type != ButtonPress || ev.xbutton.window == win_)
             return false;
         close();
         return true;
@@ -175,10 +175,8 @@ public:
     }
     bool handle_xevent(XEvent& ev) {
         if(!open_) return false;
-        // The wallpaper picker is a shared ExplorerWindow. The WM event
-        // dispatcher routes its events through ExplorerManager before Settings.
-        if (view_.handle_modal_file_dialog_event(ev)) return true;
-
+        // ExplorerWindow events are routed globally by the WM dispatcher before
+        // this Settings client receives events.
         if(ev.type==Expose && ev.xexpose.window==win_) { canvas_->expose({ev.xexpose.x,ev.xexpose.y,ev.xexpose.width,ev.xexpose.height}); return true; }
         if(ev.type==ConfigureNotify && ev.xconfigure.window==win_) {
             width_=std::max(640,ev.xconfigure.width); height_=std::max(440,ev.xconfigure.height); canvas_->resize(width_,height_); invalidate(); return true;
