@@ -1040,6 +1040,11 @@ private:
                     wallpaper_input.set_text(paths.front(), false);
                     wallpaper_status = "Wallpaper image selected. Press Apply to use it.";
                 }
+                if (host_window_ != None && wm().dpy) {
+                    XRaiseWindow(wm().dpy, host_window_);
+                    XSetInputFocus(wm().dpy, host_window_, RevertToParent, CurrentTime);
+                    XFlush(wm().dpy);
+                }
                 redraw();
             });
         if (!wallpaper_picker_) {
