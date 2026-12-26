@@ -3525,6 +3525,7 @@ inline void ExplorerWindow::draw_modal(cairo_t* cr) {
 // ------------------------------------------------------------------ Multi-window Manager
 class ExplorerManager {
     std::vector<std::unique_ptr<ExplorerWindow>> windows_;
+    bool closing_all_ = false;
 
     void prune_closed() {
         windows_.erase(
@@ -3535,12 +3536,14 @@ class ExplorerManager {
 
 public:
     void open_new(const std::string& path = "") {
+        if (closing_all_) return;
         prune_closed();
         auto w = std::make_unique<ExplorerWindow>();
         if (w->open(path)) windows_.push_back(std::move(w));
     }
 
     ExplorerWindow* open_picker(const PickerRequest& req, ExplorerWindow::PickerCallback cb) {
+        if (closing_all_) return nullptr;
         prune_closed();
         auto w = std::make_unique<ExplorerWindow>();
         ExplorerWindow* raw = w.get();
@@ -3552,12 +3555,17 @@ public:
     }
 
     void cancel_picker_window(ExplorerWindow* target) {
-        for (auto& w : windows_) {
-            if (w.get() == target) {
-                w->cancel_picker_external();
+        // Do not call into a window while iterating windows_: closing its
+        // context popup can invoke restore_wm_focus(), which calls back into
+        // this manager and may prune the vector.
+        ExplorerWindow* found = nullptr;
+        for (const auto& w : windows_) {
+            if (w && w.get() == target) {
+                found = w.get();
                 break;
             }
         }
+        if (found) found->cancel_picker_external();
         prune_closed();
     }
 
@@ -3604,8 +3612,13 @@ public:
     }
 
     void close_all() {
-        for (auto& w : windows_) if (w) w->close();
+        // Shutdown is terminal for this manager. Move ownership out before
+        // closing windows so focus callbacks cannot invalidate this iteration
+        // or accidentally enqueue another picker during teardown.
+        closing_all_ = true;
+        auto closing = std::move(windows_);
         windows_.clear();
+        for (auto& w : closing) if (w) w->close();
     }
 };
 
