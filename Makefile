@@ -56,7 +56,11 @@ PORTAL_CONFIG_DIR   := /usr/share/xdg-desktop-portal
 PORTAL_SESSION_DIR  := /usr/share/xsessions
 PORTAL_SESSION_FILE := $(PORTAL_SESSION_DIR)/xlight.desktop
 
-all: ensure-sqlite languages.sqlite3 xlight ensure-dbus xlight-files xlight-gtk-picker.so ensure-picom $(PICOM_GENERATED) install-picom-user-conf install-user-desktop
+# Bootstrap dependencies first, then recurse so pkg-config flags are recalculated.
+all: ensure-build-deps
+	$(MAKE) --no-print-directory all-build
+
+all-build: ensure-sqlite languages.sqlite3 xlight ensure-dbus xlight-files xlight-gtk-picker.so ensure-picom $(PICOM_GENERATED) install-picom-user-conf install-user-desktop
 
 xlight: xlight.cpp $(HEADERS) languages.sqlite3 | ensure-sqlite ensure-dbus
 	@DBUS_FLAGS=""; DBUS_LIBS=""; \
@@ -65,6 +69,34 @@ xlight: xlight.cpp $(HEADERS) languages.sqlite3 | ensure-sqlite ensure-dbus
 	fi; \
 	$(CXX) $(CXXFLAGS) $(CFLAGS_EXTRA) $$DBUS_FLAGS -o $@ xlight.cpp $(LDFLAGS_EXTRA) $$DBUS_LIBS $(SQLITE_LIBS)
 
+
+# Core compiler and X11/Cairo development dependencies used by Xlive.
+# Runtime libraries alone are insufficient: headers and pkg-config metadata
+# are required to compile the desktop and window-manager code.
+ensure-build-deps:
+	@missing=0; \
+	command -v $(CXX) >/dev/null 2>&1 || missing=1; \
+	command -v $(CC) >/dev/null 2>&1 || missing=1; \
+	command -v make >/dev/null 2>&1 || missing=1; \
+	command -v pkg-config >/dev/null 2>&1 || missing=1; \
+	pkg-config --exists x11 cairo 2>/dev/null || missing=1; \
+	if [ "$$missing" -eq 1 ]; then \
+	  echo "Missing core Xlive build dependencies; installing..."; \
+	  if command -v apt-get >/dev/null 2>&1; then \
+	    $(SUDO) apt-get update && $(SUDO) apt-get install -y build-essential pkg-config libcairo2-dev libx11-dev libxext-dev libxrandr-dev libxinerama-dev libxi-dev; \
+	  elif command -v pacman >/dev/null 2>&1; then \
+	    $(SUDO) pacman -S --needed --noconfirm base-devel pkgconf cairo libx11 libxext libxrandr libxinerama libxi; \
+	  elif command -v dnf >/dev/null 2>&1; then \
+	    $(SUDO) dnf install -y gcc-c++ make pkgconf-pkg-config cairo-devel libX11-devel libXext-devel libXrandr-devel libXinerama-devel libXi-devel; \
+	  elif command -v zypper >/dev/null 2>&1; then \
+	    $(SUDO) zypper install -y gcc-c++ make pkg-config cairo-devel libX11-devel libXext-devel libXrandr-devel libXinerama-devel libXi-devel; \
+	  elif command -v apk >/dev/null 2>&1; then \
+	    $(SUDO) apk add build-base pkgconf cairo-dev libx11-dev libxext-dev libxrandr-dev libxinerama-dev libxi-dev; \
+	  else \
+	    echo "ERROR: unsupported package manager. Install a C/C++ toolchain, pkg-config, Cairo and X11 development packages manually." >&2; exit 1; \
+	  fi; \
+	fi; \
+	command -v $(CXX) >/dev/null 2>&1 && command -v $(CC) >/dev/null 2>&1 && command -v pkg-config >/dev/null 2>&1 && pkg-config --exists x11 cairo || { echo "ERROR: core build dependencies are still unavailable after installation." >&2; exit 1; }
 
 ensure-sqlite:
 	@if ! command -v sqlite3 >/dev/null 2>&1 || ! pkg-config --exists sqlite3 2>/dev/null; then \
@@ -219,7 +251,7 @@ install: diagnose-file-picker
 	@echo "Log out completely, choose the Xlight session, then log back in."
 	@echo "After login, the XDG Desktop Portal will route supported FileChooser clients to Xlight."
 
-build-as-user: ensure-file-portal-runtime ensure-gtk3-picker-build-deps
+build-as-user: ensure-build-deps ensure-file-portal-runtime ensure-gtk3-picker-build-deps
 	@test "$$(id -u)" -eq 0 || { echo "ERROR: run the complete install with: sudo make install" >&2; exit 1; }
 	@if [ "$(TARGET_USER)" = root ]; then \
 	  $(MAKE) -C "$(CURDIR)" all; \
@@ -362,7 +394,7 @@ diagnose-file-picker: install-file-picker
 clean:
 	rm -f xlight xlight-files xlight-gtk-picker.so gtk3-picker-smoke $(PICOM_GENERATED)
 
-.PHONY: all ensure-sqlite ensure-dbus ensure-picom ensure-file-portal-runtime ensure-gtk3-picker-build-deps \
+.PHONY: all all-build ensure-build-deps ensure-sqlite ensure-dbus ensure-picom ensure-file-portal-runtime ensure-gtk3-picker-build-deps \
         install-picom-user-conf install-user-desktop build-as-user install-binaries \
         install-file-picker install-gtk3-picker install-firefox-portal-preference ensure-qt-portal-themes diagnose-file-picker install clean
 
