@@ -89,6 +89,22 @@ Without `librsvg`, PNG loading and Cairo vector icon fallbacks remain available.
 - `sudo make install`: installs binaries under `/usr/local/bin`, desktop entry under `/usr/local/share/applications`, D-Bus service, and picom configuration under `/etc/xdg/picom.conf`
 - `make clean`: cleans build outputs
 
+### Dependency Change Detection & Maintenance (Mandatory)
+
+For every implementation change, inspect newly added or changed source files, headers, tests, scripts, build targets, and external integrations for new system/build/runtime dependencies. Do not wait for a user to report a missing package.
+
+When a dependency is introduced:
+1. Classify it as required or optional, and build-time or runtime. Preserve optionality when the feature can degrade safely.
+2. Update the Makefile in the same change: package-manager detection/installation for required dependencies; `pkg-config` or equivalent feature detection and compile/link flags for optional libraries; runtime-tool checks/install targets where appropriate.
+3. Cover every supported package manager already handled by the Makefile, and keep package names distribution-correct.
+4. Ensure bootstrap happens before Makefile feature/flag detection, using a recursive Make invocation when installation can change `pkg-config` results.
+5. Check both the normal build and direct component targets so no supported entry point silently skips required dependency setup.
+6. Add or update tests/static checks for dependency detection and document fallbacks when optional packages are absent.
+7. Update this dependency table and installation instructions in the same commit. Never leave a newly introduced dependency as an undocumented manual prerequisite.
+8. Verify the Makefile parses, inspect the resulting commands with a dry run where practical, and run a real build/test on an available supported environment. Clearly record anything not verified.
+
+Before declaring a change complete, compare source-level includes, linker references, invoked external executables, generated tools, and CI/test requirements against the Makefile's dependency declarations. A dependency audit is part of every code review, not a one-time setup task.
+
 ### Picom
 Makefile detects GPU/driver support (`egl`, `glx`, `xrender`) and picom version.
 
@@ -614,6 +630,7 @@ Historical changes are incorporated into the main sections. This log retains con
 
 | #27 | `handout.md`, installed portal/session configuration (diagnostic record) | Corrected the picker integration status after live Debian testing. Confirmed source and installed `xlight` and `xlight-files` binaries have matching SHA-256 hashes; confirmed the portal frontend, GTK fallback process, and D-Bus-activated Xlight backend are running and both public/backend bus names have owners; confirmed the configured FileChooser preference is `xlight;gtk`. At the time of that diagnostic, the session had `GTK3_MODULES`, `GTK_USE_PORTAL`, and `GIO_USE_PORTALS` unset, and systemd user environment reports only `XDG_CURRENT_DESKTOP=xlight` among checked variables. Geany Ctrl+O/Ctrl+S produced no FileChooser portal call in the observed monitor session; Firefox is reported not working, while Chrome and Geany had earlier been reported working before Geany regressed. The GTK3 repair bundle/patch remain unapplied and unverified. |
 | #28 | `Makefile`, `scripts/configure-firefox-portal.py`, `tests/test_firefox_portal_policy.py`, `.github/workflows/linux-build.yml`, `FILE_PICKER_INTEGRATION.md`, `handout.md` | Aligned the handout with the current shared `ExplorerWindow` picker mode used by the XDG portal backend. Added a native Firefox/Firefox ESR system policy default (`widget.use-xdg-desktop-portal.file-picker=1`) that preserves unrelated policies, backs up existing policy files, leaves an already-explicit preference untouched, and remains user-overridable. Added unit tests for merge, backup, idempotence, conflict preservation, and invalid JSON, and wired them into CI. |
+| #29 | `Makefile`, `handout.md` | Added mandatory dependency-change auditing: every new source/header/test/integration dependency must be classified, integrated into package-manager bootstrap or optional feature detection, tested, and documented in the same change. |
 ### Future Updates
 For every architectural or documented behavior change:
 1. Update the affected main section(s)
