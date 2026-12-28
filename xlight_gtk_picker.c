@@ -119,6 +119,66 @@ static gchar *xlight_parent_identifier(GtkWidget *dialog)
     return g_strdup("");
 }
 
+static gchar *xlight_strip_mnemonics(const gchar *label)
+{
+    GString *out;
+    const gchar *p;
+
+    if (!label || !*label)
+        return NULL;
+
+    out = g_string_new(NULL);
+    for (p = label; *p; ++p) {
+        if (*p == '_') {
+            if (p[1] == '_') {
+                g_string_append_c(out, '_');
+                ++p;
+            }
+            continue;
+        }
+        g_string_append_c(out, *p);
+    }
+    if (out->len == 0) {
+        g_string_free(out, TRUE);
+        return NULL;
+    }
+    return g_string_free(out, FALSE);
+}
+
+static gchar *xlight_normalize_accept_label(const gchar *label,
+                                            gboolean use_underline)
+{
+    static const struct {
+        const gchar *stock_id;
+        const gchar *text;
+    } stock_map[] = {
+        { "gtk-open", "Open" },
+        { "gtk-save", "Save" },
+        { "gtk-save-as", "Save As" },
+        { "gtk-ok", "OK" },
+        { "gtk-apply", "Apply" },
+        { "gtk-yes", "Yes" },
+        { "gtk-add", "Add" },
+        { "gtk-directory", "Select" },
+    };
+    guint i;
+
+    if (!label || !*label)
+        return NULL;
+
+    if (g_str_has_prefix(label, "gtk-")) {
+        for (i = 0; i < G_N_ELEMENTS(stock_map); ++i) {
+            if (g_strcmp0(label, stock_map[i].stock_id) == 0)
+                return g_strdup(stock_map[i].text);
+        }
+        return NULL;
+    }
+
+    if (use_underline)
+        return xlight_strip_mnemonics(label);
+    return g_strdup(label);
+}
+
 static gchar *xlight_accept_label(GtkWidget *dialog)
 {
     GtkWidget *button = gtk_dialog_get_widget_for_response(
@@ -128,8 +188,9 @@ static gchar *xlight_accept_label(GtkWidget *dialog)
             GTK_DIALOG(dialog), GTK_RESPONSE_OK);
     if (button && GTK_IS_BUTTON(button)) {
         const gchar *label = gtk_button_get_label(GTK_BUTTON(button));
-        if (label && *label)
-            return g_strdup(label);
+        gboolean use_underline =
+            gtk_button_get_use_underline(GTK_BUTTON(button));
+        return xlight_normalize_accept_label(label, use_underline);
     }
     return NULL;
 }
@@ -521,11 +582,13 @@ G_MODULE_EXPORT void gtk_module_init(gint *argc, gchar ***argv)
     busy_quark = g_quark_from_static_string(XLIGHT_BUSY_KEY);
     skip_quark = g_quark_from_static_string(XLIGHT_SKIP_KEY);
 
-    /* Ensure the inherited GtkWidget signal and GtkFileChooserDialog type are
+    /* Ensure the GtkWidget class is initialized so its "show" signal is
      * registered before attaching the instance-independent show hook. */
-    (void)gtk_widget_get_type();
+    gpointer widget_class = g_type_class_ref(GTK_TYPE_WIDGET);
     (void)gtk_file_chooser_dialog_get_type();
     show_signal = g_signal_lookup("show", GTK_TYPE_WIDGET);
+    if (widget_class)
+        g_type_class_unref(widget_class);
     if (show_signal != 0) {
         show_hook_id = g_signal_add_emission_hook(
             show_signal, 0, xlight_widget_show_hook, NULL, NULL);

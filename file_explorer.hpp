@@ -3445,6 +3445,31 @@ inline void ExplorerWindow::draw_picker_bar(cairo_t* cr) {
     c.text_centered(r_pick_cancel_, "Cancel", 11.5, theme::text_active);
 
     std::string ok_lbl = picker_.accept_label;
+    if (ok_lbl == "gtk-open") ok_lbl = "Open";
+    else if (ok_lbl == "gtk-save") ok_lbl = "Save";
+    else if (ok_lbl == "gtk-save-as") ok_lbl = "Save As";
+    else if (ok_lbl == "gtk-ok") ok_lbl = "OK";
+    else if (ok_lbl == "gtk-apply") ok_lbl = "Apply";
+    else if (ok_lbl == "gtk-add") ok_lbl = "Add";
+    else if (ok_lbl == "gtk-yes") ok_lbl = "Yes";
+    else if (ok_lbl == "gtk-directory") ok_lbl = "Select";
+    else if (ok_lbl.rfind("gtk-", 0) == 0) ok_lbl.clear();
+    else {
+        // Strip any accelerator mnemonics (e.g. "_Open" -> "Open")
+        std::string clean;
+        clean.reserve(ok_lbl.size());
+        for (size_t i = 0; i < ok_lbl.size(); ++i) {
+            if (ok_lbl[i] == '_') {
+                if (i + 1 < ok_lbl.size() && ok_lbl[i + 1] == '_') {
+                    clean.push_back('_');
+                    ++i;
+                }
+                continue;
+            }
+            clean.push_back(ok_lbl[i]);
+        }
+        ok_lbl = std::move(clean);
+    }
     if (ok_lbl.empty()) {
         if (picker_.mode == PickerMode::SaveFile || picker_.mode == PickerMode::SaveFiles) ok_lbl = "Save";
         else if (picker_.mode == PickerMode::SelectFolder) ok_lbl = "Select";

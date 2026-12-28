@@ -22,6 +22,23 @@ xlight_session_run() {
     export GTK_USE_PORTAL=1
     unset GIO_USE_PORTALS
 
+    # Preset Qt 5 / Qt 6 to use the XDG Desktop Portal platform theme when the
+    # plugin is installed, unless explicitly disabled or already configured.
+    if [ "${XLIGHT_QT_PORTAL_THEME:-1}" != "0" ] &&
+       [ -z "${QT_QPA_PLATFORMTHEME:-}" ]; then
+        for _qt_plugin in \
+            /usr/lib/*/qt5/plugins/platformthemes/libqxdgdesktopportal.so \
+            /usr/lib/*/qt6/plugins/platformthemes/libqxdgdesktopportal.so \
+            /usr/lib/qt/plugins/platformthemes/libqxdgdesktopportal.so \
+            /usr/lib/qt6/plugins/platformthemes/libqxdgdesktopportal.so; do
+            if [ -r "$_qt_plugin" ]; then
+                QT_QPA_PLATFORMTHEME=xdgdesktopportal
+                export QT_QPA_PLATFORMTHEME
+                break
+            fi
+        done
+    fi
+
     # The GTK 3 compatibility module is deliberately scoped to GTK 3 only.
     # Do NOT use GTK_MODULES: GTK 2 applications also read that variable.
     # Propagate GTK3_MODULES to D-Bus/systemd activated GTK 3 applications as
@@ -84,6 +101,10 @@ xlight_session_run() {
         if [ -n "${XDG_DESKTOP_PORTAL_DIR:-}" ]; then
             dbus-update-activation-environment --systemd \
                 XDG_DESKTOP_PORTAL_DIR="$XDG_DESKTOP_PORTAL_DIR" >/dev/null 2>&1 || true
+        fi
+        if [ -n "${QT_QPA_PLATFORMTHEME:-}" ]; then
+            dbus-update-activation-environment --systemd \
+                QT_QPA_PLATFORMTHEME="$QT_QPA_PLATFORMTHEME" >/dev/null 2>&1 || true
         fi
     fi
 

@@ -294,7 +294,31 @@ struct DbusPortal {
                 if (std::strcmp(key, "accept_label") == 0 && vtype == DBUS_TYPE_STRING) {
                     const char* s = nullptr;
                     dbus_message_iter_get_basic(&var, &s);
-                    if (s) req.accept_label = s;
+                    if (s) {
+                        std::string raw = s;
+                        if (raw == "gtk-open") req.accept_label = "Open";
+                        else if (raw == "gtk-save") req.accept_label = "Save";
+                        else if (raw == "gtk-save-as") req.accept_label = "Save As";
+                        else if (raw == "gtk-ok") req.accept_label = "OK";
+                        else if (raw == "gtk-apply") req.accept_label = "Apply";
+                        else if (raw == "gtk-yes") req.accept_label = "Yes";
+                        else if (raw == "gtk-add") req.accept_label = "Add";
+                        else if (raw.rfind("gtk-", 0) != 0) {
+                            std::string clean;
+                            clean.reserve(raw.size());
+                            for (size_t i = 0; i < raw.size(); ++i) {
+                                if (raw[i] == '_') {
+                                    if (i + 1 < raw.size() && raw[i + 1] == '_') {
+                                        clean.push_back('_');
+                                        ++i;
+                                    }
+                                    continue;
+                                }
+                                clean.push_back(raw[i]);
+                            }
+                            req.accept_label = std::move(clean);
+                        }
+                    }
                 } else if (std::strcmp(key, "multiple") == 0 && vtype == DBUS_TYPE_BOOLEAN) {
                     dbus_bool_t b = FALSE;
                     dbus_message_iter_get_basic(&var, &b);
