@@ -1903,7 +1903,7 @@ inline void ExplorerWindow::layout_rects() {
     r_side_items_.resize(sidebar_items_.size());
     int sy = body_y + 8 - side_scroll_y_;
     for (size_t i = 0; i < sidebar_items_.size(); i++) {
-        int ih = (sidebar_items_[i].kind == SidebarItem::Kind::Drive) ? 34 : 28;
+        int ih = (sidebar_items_[i].kind == SidebarItem::Kind::Drive) ? 46 : 30;
         r_side_items_[i] = {show_sb ? 6 : -100, sy, std::max(0, sb_w - 12), ih};
         sy += ih + 2;
     }
@@ -3120,23 +3120,90 @@ inline void ExplorerWindow::draw_tab_bar(cairo_t* cr) {
     c.line(nx, ny - 4.5, nx, ny + 4.5, 1.6, theme::text_active, 0.9, CAIRO_LINE_CAP_ROUND);
 }
 
+
+enum class ExplorerGlyph {
+    Back, Forward, Up, Refresh, NewFolder, Grid, Sort, Eye, Terminal,
+    Folder, Trash, Pin, Drive, ChevronUp, ChevronDown
+};
+
+inline void draw_explorer_glyph(cairo_t* cr, const ui::Rect& r, ExplorerGlyph glyph,
+                                const ui::Color& color, double alpha = 1.0) {
+    fw::Cairo c(cr);
+    const double cx = r.x + r.w * 0.5, cy = r.y + r.h * 0.5;
+    const double u = std::min(r.w, r.h) / 20.0;
+    auto line = [&](double x1, double y1, double x2, double y2, double width = 1.65) {
+        c.line(cx + x1 * u, cy + y1 * u, cx + x2 * u, cy + y2 * u,
+               width * u, color, alpha, CAIRO_LINE_CAP_ROUND);
+    };
+    switch (glyph) {
+        case ExplorerGlyph::Back:
+            line(5, 0, -4, 0); line(-4, 0, 2, -6); line(-4, 0, 2, 6); break;
+        case ExplorerGlyph::Forward:
+            line(-5, 0, 4, 0); line(4, 0, -2, -6); line(4, 0, -2, 6); break;
+        case ExplorerGlyph::Up:
+            line(0, 5, 0, -5); line(0, -5, -6, 1); line(0, -5, 6, 1); break;
+        case ExplorerGlyph::Refresh:
+            c.stroke_arc(cx, cy, 6.0 * u, -0.78 * M_PI, 0.72 * M_PI,
+                         1.7 * u, color, alpha, CAIRO_LINE_CAP_ROUND);
+            line(5.0, -4.5, 6.0, 1.0); line(5.0, -4.5, -0.5, -4.0); break;
+        case ExplorerGlyph::NewFolder:
+            c.fill_rounded_rect(cx - 7*u, cy - 4*u, 14*u, 10*u, 1.8*u, color, alpha * 0.16);
+            c.stroke_rounded_rect(cx - 7*u, cy - 4*u, 14*u, 10*u, 1.8*u, 1.35*u, color, alpha);
+            line(-2.5, 1, 2.5, 1, 1.4); line(0, -1.5, 0, 3.5, 1.4); break;
+        case ExplorerGlyph::Grid:
+            for (int yy = 0; yy < 2; ++yy) for (int xx = 0; xx < 2; ++xx)
+                c.fill_rounded_rect(cx + (-6.0 + xx * 8.0) * u, cy + (-6.0 + yy * 8.0) * u,
+                                    5*u, 5*u, 1.0*u, color, alpha);
+            break;
+        case ExplorerGlyph::Sort:
+            line(-6, -5, 6, -5); line(-6, 0, 3, 0); line(-6, 5, 0, 5);
+            line(5, -1, 5, 6); line(5, 6, 2.5, 3.5); line(5, 6, 7.5, 3.5); break;
+        case ExplorerGlyph::Eye:
+            c.stroke_arc(cx, cy, 6.0*u, 0.18*M_PI, 0.82*M_PI, 1.4*u, color, alpha, CAIRO_LINE_CAP_ROUND);
+            c.stroke_arc(cx, cy, 6.0*u, 1.18*M_PI, 1.82*M_PI, 1.4*u, color, alpha, CAIRO_LINE_CAP_ROUND);
+            c.stroke_circle(cx, cy, 2.0*u, 1.3*u, color, alpha); break;
+        case ExplorerGlyph::Terminal:
+            line(-6, -4, -2, 0); line(-2, 0, -6, 4); line(0, 4, 6, 4, 1.5); break;
+        case ExplorerGlyph::Folder:
+            line(-7, -3, -2, -3); line(-2, -3, 0, -1); line(0, -1, 7, -1);
+            line(7, -1, 6, 6); line(6, 6, -7, 6); line(-7, 6, -7, -3);
+            line(-7, -3, -7, -5); line(-7, -5, -2, -5); line(-2, -5, 0, -3); break;
+        case ExplorerGlyph::Trash:
+            line(-5, -4, 5, -4); line(-2, -6, 2, -6); line(-4, -3, -3, 6);
+            line(4, -3, 3, 6); line(-3, 6, 3, 6); line(-1.5, -1, -1, 4, 1.1);
+            line(1.5, -1, 1, 4, 1.1); break;
+        case ExplorerGlyph::Pin:
+            line(-4, -5, 4, -5); line(-3, -5, -2, 1); line(3, -5, 2, 1);
+            line(-2, 1, 2, 1); line(0, 1, 0, 7); break;
+        case ExplorerGlyph::Drive:
+            c.stroke_rounded_rect(cx - 7*u, cy - 5*u, 14*u, 10*u, 2*u, 1.35*u, color, alpha);
+            line(-5, 1, 5, 1, 1.1); c.fill_circle(cx + 4*u, cy - 2*u, 0.9*u, color, alpha); break;
+        case ExplorerGlyph::ChevronUp:
+            line(-4, 2, 0, -2); line(0, -2, 4, 2); break;
+        case ExplorerGlyph::ChevronDown:
+            line(-4, -2, 0, 2); line(0, 2, 4, -2); break;
+    }
+}
+
 inline void ExplorerWindow::draw_toolbar(cairo_t* cr) {
     fw::Cairo c(cr);
     c.fill_rect(r_toolbar_.x, r_toolbar_.y, r_toolbar_.w, r_toolbar_.h, ui::Color::hex(0x181A22));
     c.line(0, r_toolbar_.y + r_toolbar_.h - 0.5, w_, r_toolbar_.y + r_toolbar_.h - 0.5,
            1.0, ui::Color::hex(0x272A34));
 
-    auto draw_btn = [&](const ui::Rect& r, const char* lbl, bool en = true, bool active = false) {
-        c.fill_stroke_rounded_rect(r.x, r.y, r.w, r.h, 5.0,
-                                   active ? ui::Color::hex(0x26354E) : ui::Color::hex(0x21242E),
-                                   active ? theme::accent : ui::Color::hex(0x2E3240), 1.0);
-        c.text_centered(r, lbl, 11.5, en ? theme::text_active : ui::Color::hex(0x555966), true);
+    auto draw_btn = [&](const ui::Rect& r, ExplorerGlyph glyph, bool en = true, bool active = false) {
+        c.fill_stroke_rounded_rect(r.x, r.y, r.w, r.h, 6.0,
+                                   active ? ui::Color::hex(0x26354E) : ui::Color::hex(0x202530),
+                                   active ? theme::accent : ui::Color::hex(0x303746), 1.0);
+        draw_explorer_glyph(cr, r, glyph,
+                            en ? theme::text_active : ui::Color::hex(0x626979),
+                            en ? 0.96 : 0.55);
     };
 
-    draw_btn(r_back_, "<", cur().can_back());
-    draw_btn(r_fwd_,  ">", cur().can_fwd());
-    draw_btn(r_up_,   "^", cur().can_up());
-    draw_btn(r_refresh_, "R", true);
+    draw_btn(r_back_, ExplorerGlyph::Back, cur().can_back());
+    draw_btn(r_fwd_, ExplorerGlyph::Forward, cur().can_fwd());
+    draw_btn(r_up_, ExplorerGlyph::Up, cur().can_up());
+    draw_btn(r_refresh_, ExplorerGlyph::Refresh, true);
 
     if (editing_path_) {
         path_input_.draw(cr);
@@ -3161,11 +3228,11 @@ inline void ExplorerWindow::draw_toolbar(cairo_t* cr) {
     }
 
     search_input_.draw(cr);
-    draw_btn(r_new_folder_, "+", !cur().in_archive);
-    draw_btn(r_view_btn_,   "V", true);
-    draw_btn(r_sort_btn_,   "S", true);
-    draw_btn(r_hidden_btn_, ".*", !cur().in_archive, cur().prefs.show_hidden);
-    draw_btn(r_term_btn_,   ">_", true);
+    draw_btn(r_new_folder_, ExplorerGlyph::NewFolder, !cur().in_archive);
+    draw_btn(r_view_btn_, ExplorerGlyph::Grid, true);
+    draw_btn(r_sort_btn_, ExplorerGlyph::Sort, true);
+    draw_btn(r_hidden_btn_, ExplorerGlyph::Eye, !cur().in_archive, cur().prefs.show_hidden);
+    draw_btn(r_term_btn_, ExplorerGlyph::Terminal, true);
 }
 
 inline void ExplorerWindow::draw_sidebar(cairo_t* cr) {
@@ -3195,13 +3262,13 @@ inline void ExplorerWindow::draw_sidebar(cairo_t* cr) {
         }
 
         ui::Color badge = ui::Color::hex(0x4F7FD6);
-        const char* tag = "D";
-        if (item.kind == SidebarItem::Kind::Trash) { badge = ui::Color::hex(0xD65D5D); tag = "T"; }
-        else if (item.kind == SidebarItem::Kind::Pin) { badge = ui::Color::hex(0xD99B38); tag = "*"; }
-        else if (item.kind == SidebarItem::Kind::Drive) { badge = ui::Color::hex(0x47B881); tag = "/"; }
+        ExplorerGlyph glyph = ExplorerGlyph::Folder;
+        if (item.kind == SidebarItem::Kind::Trash) { badge = ui::Color::hex(0xD65D5D); glyph = ExplorerGlyph::Trash; }
+        else if (item.kind == SidebarItem::Kind::Pin) { badge = ui::Color::hex(0xD99B38); glyph = ExplorerGlyph::Pin; }
+        else if (item.kind == SidebarItem::Kind::Drive) { badge = ui::Color::hex(0x47B881); glyph = ExplorerGlyph::Drive; }
 
-        c.fill_rounded_rect(sr.x + 6, sr.y + 5, 16, 16, 4.0, badge, 0.85);
-        c.text_centered({sr.x + 6, sr.y + 5, 16, 16}, tag, 10.0, ui::Color::hex(0xFFFFFF), true);
+        c.fill_rounded_rect(sr.x + 6, sr.y + 5, 16, 16, 4.0, badge, 0.16);
+        draw_explorer_glyph(cr, {sr.x + 6, sr.y + 5, 16, 16}, glyph, badge, 0.98);
 
         cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL,
                                act ? CAIRO_FONT_WEIGHT_BOLD : CAIRO_FONT_WEIGHT_NORMAL);
@@ -3211,9 +3278,13 @@ inline void ExplorerWindow::draw_sidebar(cairo_t* cr) {
                act ? ui::Color::hex(0xFFFFFF) : theme::text_active, act);
 
         if (item.kind == SidebarItem::Kind::Drive && item.total_bytes > 0) {
-            double used = (double)(item.total_bytes - item.free_bytes) / (double)item.total_bytes;
-            c.fill_rounded_rect(sr.x + 28, sr.y + 24, sr.w - 36, 4, 2.0, ui::Color::hex(0x252834));
-            c.fill_rounded_rect(sr.x + 28, sr.y + 24, (sr.w - 36) * std::clamp(used, 0.0, 1.0), 4, 2.0,
+            const uint64_t used_bytes = item.total_bytes > item.free_bytes
+                ? item.total_bytes - item.free_bytes : 0;
+            const double used = (double)used_bytes / (double)item.total_bytes;
+            const std::string capacity = human_size(used_bytes) + " / " + human_size(item.total_bytes);
+            c.text(sr.x + 28, sr.y + 32, capacity, 9.0, theme::text_muted);
+            c.fill_rounded_rect(sr.x + 28, sr.y + 37, sr.w - 36, 4, 2.0, ui::Color::hex(0x252834));
+            c.fill_rounded_rect(sr.x + 28, sr.y + 37, (sr.w - 36) * std::clamp(used, 0.0, 1.0), 4, 2.0,
                                 used > 0.9 ? ui::Color::hex(0xE5484D) : theme::accent);
         }
     }
@@ -3249,10 +3320,15 @@ inline void ExplorerWindow::draw_content(cairo_t* cr) {
         c.line(r_list_hdr_.x, r_list_hdr_.y + r_list_hdr_.h - 0.5,
                r_list_hdr_.x + r_list_hdr_.w, r_list_hdr_.y + r_list_hdr_.h - 0.5, 1.0, ui::Color::hex(0x272A34));
         auto hdr_lbl = [&](const ui::Rect& col, const char* name, SortBy s) {
-            std::string txt = name;
-            if (t.prefs.sort_by == s) txt += (t.prefs.sort_asc ? " ^" : " v");
-            c.text(col.x + 8, col.y + 17, txt, 11.0,
-                   t.prefs.sort_by == s ? theme::text_active : theme::text_inactive, t.prefs.sort_by == s);
+            const bool active = t.prefs.sort_by == s;
+            c.text(col.x + 8, col.y + 17, name, 11.0,
+                   active ? theme::text_active : theme::text_inactive, active);
+            if (active) {
+                const ui::Rect arrow{col.x + col.w - 17, col.y + 3, 14, 18};
+                draw_explorer_glyph(cr, arrow,
+                    t.prefs.sort_asc ? ExplorerGlyph::ChevronUp : ExplorerGlyph::ChevronDown,
+                    theme::accent, 1.0);
+            }
         };
         hdr_lbl(r_col_name_, "Name", SortBy::Name);
         hdr_lbl(r_col_size_, "Size", SortBy::Size);
