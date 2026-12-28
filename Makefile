@@ -184,7 +184,7 @@ ensure-gtk3-picker-build-deps:
 		fi; \
 	fi
 
-xlight-files: ensure-dbus ensure-sqlite languages.sqlite3 xlight_files.cpp $(EXPLORER_HEADERS)
+xlight-files: ensure-7zip ensure-dbus ensure-sqlite languages.sqlite3 xlight_files.cpp $(EXPLORER_HEADERS)
 	@EX_FLAGS="$(CXXFLAGS)"; EX_LIBS="$(PKG_LIBS)"; \
 	if pkg-config --exists dbus-1 2>/dev/null; then \
 		EX_FLAGS="$$EX_FLAGS -DHAVE_DBUS"; \
