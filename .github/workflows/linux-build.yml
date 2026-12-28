@@ -31,6 +31,9 @@ jobs:
       - name: Test networking dependency bootstrap
         run: python3 -m unittest discover -s tests -p 'test_makefile_networking.py' -v
 
+      - name: Test networking credential flow
+        run: python3 -m unittest discover -s tests -p 'test_network_password_flow.py' -v
+
       - name: Build Xlight targets
         run: env XLIVE_SKIP_NETWORK_BOOTSTRAP=1 make -j2 xlight xlight-files xlight-gtk-picker.so
 
