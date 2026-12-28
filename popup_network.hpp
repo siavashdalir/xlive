@@ -112,8 +112,8 @@ public:
         XMapRaised(api.dpy, w_);
         open_ = true;
         api.open_popup(this, true);
-        if (nm == NMType::NetworkManager) initialize_network_manager();
-        refresh_async(false);
+        if (open_ && nm == NMType::NetworkManager) initialize_network_manager();
+        if (open_) refresh_async(false);
     }
 
     void close() override {
