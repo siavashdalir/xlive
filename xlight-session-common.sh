@@ -23,7 +23,7 @@ xlight_session_run() {
     unset GIO_USE_PORTALS
 
     # Preset Qt 5 / Qt 6 to use the XDG Desktop Portal platform theme when the
-    # plugin is installed, unless explicitly disabled or already configured.
+    # plugin is installed, only when explicitly requested; this optional integration must not affect WM startup.
     if [ "${XLIGHT_QT_PORTAL_THEME:-0}" = "1" ] &&
        [ -z "${QT_QPA_PLATFORMTHEME:-}" ]; then
         for _qt_plugin in \
@@ -63,7 +63,7 @@ xlight_session_run() {
 
     # xinit may be started from a login shell that has a session bus address
     # but no XDG_RUNTIME_DIR. Set the conventional per-user runtime directory
-    # whenever it exists; only use a private bus when no shared bus is present.
+    # whenever it exists; private D-Bus remains an explicit opt-in.
     _xlight_runtime_dir=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
     if [ -d "$_xlight_runtime_dir" ]; then
         XDG_RUNTIME_DIR=$_xlight_runtime_dir
@@ -134,17 +134,21 @@ xlight_session_run() {
     # indistinguishable from xinit silently returning to the console.
     _xlight_state_home=${XDG_STATE_HOME:-"${HOME:-/tmp}/.local/state"}
     _xlight_log_dir="$_xlight_state_home/xlight"
-    if mkdir -p "$_xlight_log_dir" 2>/dev/null; then
-        _xlight_log="$_xlight_log_dir/session.log"
+    _xlight_log="$_xlight_log_dir/session.log"
+    if mkdir -p "$_xlight_log_dir" 2>/dev/null &&
+       ( : >> "$_xlight_log" ) 2>/dev/null; then
+        # Logging is diagnostic only. Later permission or disk failures
+        # must never prevent the window manager from starting.
+        _xlight_session_log() {
+            printf '%s\n' "$*" >> "$_xlight_log" 2>/dev/null || true
+        }
         _xlight_attempt=0
         printf 'xlight-session: launching %s (DISPLAY=%s, log=%s)\n' \
             "$_xlight_binary" "${DISPLAY:-unset}" "$_xlight_log" >&2
 
         while :; do
             _xlight_attempt=$((_xlight_attempt + 1))
-            printf '\n[%s] attempt %s: starting %s (DISPLAY=%s, private_dbus=%s)\n' \
-                "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$_xlight_attempt" \
-                "$_xlight_binary" "${DISPLAY:-unset}" "$_xlight_private_bus" >> "$_xlight_log"
+            _xlight_session_log "[$(date '+%Y-%m-%dT%H:%M:%S%z')] attempt $_xlight_attempt: starting $_xlight_binary (DISPLAY=${DISPLAY:-unset}, private_dbus=$_xlight_private_bus)"
 
             if [ "$_xlight_private_bus" -eq 1 ]; then
                 if dbus-run-session -- "$_xlight_binary" "$@" >> "$_xlight_log" 2>&1; then
@@ -160,8 +164,7 @@ xlight_session_run() {
                 fi
             fi
 
-            printf '[%s] %s exited with status %s\n' \
-                "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$_xlight_binary" "$_xlight_status" >> "$_xlight_log"
+            _xlight_session_log "[$(date '+%Y-%m-%dT%H:%M:%S%z')] $_xlight_binary exited with status $_xlight_status"
 
             # A normal Exit/Quit action returns zero and should end the session.
             if [ "$_xlight_status" -eq 0 ]; then
@@ -171,8 +174,7 @@ xlight_session_run() {
             fi
 
             if [ "$_xlight_attempt" -ge 3 ]; then
-                printf '[%s] restart limit reached; leaving the session stopped\n' \
-                    "$(date '+%Y-%m-%dT%H:%M:%S%z')" >> "$_xlight_log"
+                _xlight_session_log "[$(date '+%Y-%m-%dT%H:%M:%S%z')] restart limit reached; leaving the session stopped"
                 printf 'xlight-session: Xlight failed with status %s after %s attempts.\n' \
                     "$_xlight_status" "$_xlight_attempt" >&2
                 printf 'xlight-session: last output from %s:\n' "$_xlight_log" >&2
@@ -190,9 +192,9 @@ xlight_session_run() {
         done
     fi
 
-    # Last-resort path if the state directory is not writable. Do not hide
-    # startup diagnostics just because logging is unavailable.
-    printf 'xlight-session: cannot write session log under %s; launching without a log.\n' \
+    # Logging is optional. A missing, root-owned, or unwritable log must
+    # never abort the desktop session; start the WM directly instead.
+    printf 'xlight-session: session log is not writable under %s; launching without a log.\n' \
         "$_xlight_log_dir" >&2
     if [ "$_xlight_private_bus" -eq 1 ]; then
         exec dbus-run-session -- "$_xlight_binary" "$@"
