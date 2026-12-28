@@ -12,6 +12,7 @@
 #include "settings_ui.hpp"
 #include "sys_utils.hpp"
 #include "wm_types.hpp"
+#include "network_manager.hpp"
 
 class NetworkPopup : public PopupBase {
 public:
@@ -50,9 +51,16 @@ private:
     std::string wifi_iface;
     std::vector<WifiNet> wifis;
 
-    // Optional inline password prompt for connecting to secured Wi-Fi
+    // NetworkManager's SecretAgent owns the secure password round-trip. The
+    // password is returned to NetworkManager over D-Bus, never placed in argv.
+    xlight::network::NetworkManagerProvider network_manager_;
+    bool network_manager_initialized_ = false;
+    bool secret_agent_ready_snapshot_ = false;
+    std::string status_message_;
+
     bool prompt_pw = false;
     std::string target_ssid;
+    xlight::network::SecretCompletion pending_secret_completion_;
     fw::InputBox pw_box;
 
     struct HitBtn {
@@ -104,17 +112,42 @@ public:
         XMapRaised(api.dpy, w_);
         open_ = true;
         api.open_popup(this, true);
+        if (nm == NMType::NetworkManager) initialize_network_manager();
         refresh_async(false);
     }
 
     void close() override {
         if (!open_) return;
+        cancel_secret_prompt(false);
+        network_manager_.stop();
+        network_manager_initialized_ = false;
+        secret_agent_ready_snapshot_ = false;
         open_ = false;
         prompt_pw = false;
         pw_box.clear(false);
         pw_box.set_focused(false);
         cv.reset();
         if (w_) { XDestroyWindow(wm().dpy, w_); w_ = 0; }
+    }
+
+    void append_pollfds(std::vector<pollfd>& pfds) const {
+        if (network_manager_initialized_) network_manager_.append_pollfds(pfds);
+    }
+
+    void handle_poll() {
+        if (!network_manager_initialized_) return;
+        network_manager_.handle_poll();
+        update_secret_agent_state();
+    }
+
+    void tick() {
+        if (!network_manager_initialized_) return;
+        network_manager_.tick();
+        update_secret_agent_state();
+    }
+
+    int timeout_ms() const {
+        return network_manager_initialized_ ? network_manager_.timeout_ms() : -1;
     }
 
     bool handle_xevent(XEvent& ev) override {
@@ -131,10 +164,7 @@ public:
             if (prompt_pw) {
                 if (pw_box.handle_xevent(wm().dpy, w_, ev)) return true;
                 if (ks == XK_Escape) {
-                    pw_box.clear(false);
-                    pw_box.set_focused(false);
-                    prompt_pw = false;
-                    if (cv) cv->invalidate_all();
+                    cancel_secret_prompt(true);
                     return true;
                 }
                 return true;
@@ -171,8 +201,7 @@ public:
                 if (prompt_pw) {
                     if (r_pw_connect.contains(x, y)) { submit_wifi_password(); return true; }
                     if (r_pw_cancel.contains(x, y)) {
-                        pw_box.clear(false); pw_box.set_focused(false); prompt_pw = false;
-                        if (cv) cv->invalidate_all();
+                        cancel_secret_prompt(true);
                         return true;
                     }
                     return true;
@@ -361,55 +390,148 @@ private:
     }
 
     void submit_wifi_password() {
-        if (!prompt_pw) return;
-        std::string ssid = target_ssid;
+        if (!prompt_pw || !pending_secret_completion_) return;
         std::string secret = pw_box.text();
+        if (secret.empty()) {
+            status_message_ = "Enter the network password before continuing.";
+            if (cv) cv->invalidate_all();
+            return;
+        }
+        auto completion = std::move(pending_secret_completion_);
+        prompt_pw = false;
         pw_box.clear(false);
         pw_box.set_focused(false);
+        status_message_ = "Sending credentials securely to NetworkManager...";
+        scanning = true;
+        if (cv) cv->invalidate_all();
+        completion(true, std::move(secret));
+    }
+
+    void cancel_secret_prompt(bool show_message) {
+        auto completion = std::move(pending_secret_completion_);
         prompt_pw = false;
-        connect_wifi(ssid, secret);
-        if (!secret.empty()) {
-            volatile char* q = &secret[0];
-            for (size_t i = 0; i < secret.size(); ++i) q[i] = 0;
+        pw_box.clear(false);
+        pw_box.set_focused(false);
+        if (completion) completion(false, {});
+        if (show_message) status_message_ = "Wi-Fi sign-in was cancelled.";
+        if (cv) cv->invalidate_all();
+    }
+
+    bool initialize_network_manager() {
+        if (network_manager_initialized_) return network_manager_.available();
+        const auto result = network_manager_.initialize(
+            [this](const xlight::network::SecretRequest& request,
+                   xlight::network::SecretCompletion completion) {
+                show_secret_prompt(request, std::move(completion));
+            });
+        network_manager_initialized_ = network_manager_.available();
+        secret_agent_ready_snapshot_ = network_manager_.secret_agent_ready();
+        status_message_ = result.message;
+        if (cv) cv->invalidate_all();
+        return network_manager_.available();
+    }
+
+    void show_secret_prompt(const xlight::network::SecretRequest& request,
+                            xlight::network::SecretCompletion completion) {
+        if (!open_ || !completion) {
+            if (completion) completion(false, {});
+            return;
+        }
+        if (pending_secret_completion_) cancel_secret_prompt(false);
+        target_ssid = request.ssid.empty() ? target_ssid : request.ssid;
+        pending_secret_completion_ = std::move(completion);
+        pw_box.clear(false);
+        pw_box.set_password_mode(true);
+        pw_box.set_rect({16, HDR_H + 50, pw - 32, 34});
+        pw_box.set_focused(true);
+        prompt_pw = true;
+        scanning = false;
+        status_message_ = "Enter the password to continue.";
+        if (wm().dpy && w_) {
+            XSetInputFocus(wm().dpy, w_, RevertToPointerRoot, CurrentTime);
+            XFlush(wm().dpy);
         }
         if (cv) cv->invalidate_all();
     }
 
-    void connect_wifi(const std::string& ssid, const std::string& password = "") {
-        const bool password_supplied = !password.empty();
-        std::string cmd;
-        if (nm == NMType::NetworkManager) {
-            cmd = "nmcli dev wifi connect " + sysutil::shell_quote(ssid);
-            if (!password.empty()) cmd += " password " + sysutil::shell_quote(password);
-        } else if (nm == NMType::Iwd && !wifi_iface.empty()) {
-            if (!password.empty())
-                cmd = "iwctl --passphrase " + sysutil::shell_quote(password) + " station " +
-                      sysutil::shell_quote(wifi_iface) + " connect " + sysutil::shell_quote(ssid);
-            else
-                cmd = "iwctl station " + sysutil::shell_quote(wifi_iface) + " connect " + sysutil::shell_quote(ssid);
+    void update_secret_agent_state() {
+        const bool ready = network_manager_.secret_agent_ready();
+        if (ready != secret_agent_ready_snapshot_) {
+            secret_agent_ready_snapshot_ = ready;
+            if (ready) status_message_ = "Secure Wi-Fi sign-in is ready.";
+            if (cv) cv->invalidate_all();
+        } else if (!ready && network_manager_.available() &&
+                   !network_manager_.secret_agent_initializing() &&
+                   !network_manager_.secret_agent_error().empty()) {
+            status_message_ = "Wi-Fi password prompt unavailable: " +
+                              network_manager_.secret_agent_error();
+            if (status_message_.size() > 120) {
+                status_message_.resize(117);
+                status_message_ += "...";
+            }
+            if (cv) cv->invalidate_all();
         }
-        if (cmd.empty()) return;
-        scanning = true;
-        if (cv) cv->invalidate_all();
-        // Do not retain a second plaintext copy of the entered secret in the
-        // asynchronous completion callback. The child shell still receives
-        // the command required by the current (pre-SecretAgent) backend path.
-        wm().async.run(cmd, [this, ssid, password_supplied](const std::string& out) {
-            if (open_ && !password_supplied &&
-                (out.find("Secrets were required") != std::string::npos ||
-                 out.find("password") != std::string::npos)) {
-                target_ssid = ssid;
-                pw_box.clear(false);
-                pw_box.set_password_mode(true);
-                pw_box.set_rect({16, HDR_H + 50, pw - 32, 34});
-                pw_box.set_focused(true);
-                prompt_pw = true;
-                scanning = false;
+    }
+
+    void connect_wifi(const std::string& ssid, const std::string& security = "") {
+        if (ssid.empty()) return;
+        if (nm == NMType::NetworkManager) {
+            if (!initialize_network_manager()) {
+                status_message_ = network_manager_.detail().empty()
+                    ? "NetworkManager is unavailable." : network_manager_.detail();
                 if (cv) cv->invalidate_all();
                 return;
             }
-            if (open_) refresh_async(false);
-        });
+            if (!security.empty() && !network_manager_.secret_agent_ready()) {
+                status_message_ = network_manager_.secret_agent_initializing()
+                    ? "Secure Wi-Fi sign-in is starting. Retry in a moment."
+                    : (network_manager_.secret_agent_error().empty()
+                        ? network_manager_.detail()
+                        : "Wi-Fi password prompt unavailable: " + network_manager_.secret_agent_error());
+                if (cv) cv->invalidate_all();
+                return;
+            }
+            scanning = true;
+            status_message_ = "Connecting to " + ssid + "...";
+            if (cv) cv->invalidate_all();
+            const bool started = network_manager_.connect_wifi(
+                ssid, "", [this](const xlight::network::Result& result) {
+                    scanning = false;
+                    status_message_ = result.message;
+                    if (status_message_.size() > 120) {
+                        status_message_.resize(117);
+                        status_message_ += "...";
+                    }
+                    if (open_) refresh_async(false);
+                    if (cv) cv->invalidate_all();
+                });
+            if (!started) {
+                scanning = false;
+                status_message_ = network_manager_.detail().empty()
+                    ? "NetworkManager could not start the connection attempt."
+                    : network_manager_.detail();
+                if (cv) cv->invalidate_all();
+            }
+            return;
+        }
+        if (nm == NMType::Iwd && !wifi_iface.empty()) {
+            if (!security.empty()) {
+                status_message_ = "Password-protected iwd connections are not supported by this secure connection path yet.";
+                if (cv) cv->invalidate_all();
+                return;
+            }
+            scanning = true;
+            if (cv) cv->invalidate_all();
+            const std::string cmd = "iwctl station " + sysutil::shell_quote(wifi_iface) +
+                                    " connect " + sysutil::shell_quote(ssid);
+            wm().async.run(cmd, [this](const std::string&) {
+                scanning = false;
+                if (open_) refresh_async(false);
+            });
+            return;
+        }
+        status_message_ = "This network manager does not expose Wi-Fi connection support in Xlive.";
+        if (cv) cv->invalidate_all();
     }
 
     void draw_btn(cairo_t* cr, const ui::Rect& r, const char* txt, const ui::Color& bg, std::function<void()> cb) {
@@ -446,8 +568,10 @@ private:
             c.text(16, HDR_H + 34, "Password for " + target_ssid, 12.5, theme::text_active, true);
             pw_box.set_rect({16, HDR_H + 50, pw - 32, 34});
             pw_box.draw(cr);
-            r_pw_connect = {16, HDR_H + 96, 100, 30};
-            r_pw_cancel  = {126, HDR_H + 96, 84, 30};
+            if (!status_message_.empty())
+                c.text(16, HDR_H + 96, status_message_.substr(0, 50), 9.5, theme::text_inactive, false);
+            r_pw_connect = {16, HDR_H + 116, 100, 30};
+            r_pw_cancel  = {126, HDR_H + 116, 84, 30};
             draw_btn(cr, r_pw_connect, "Connect", theme::accent, nullptr);
             draw_btn(cr, r_pw_cancel,  "Cancel",  theme::btn_neutral, nullptr);
             return;
@@ -457,7 +581,9 @@ private:
         cairo_rectangle(cr, 0, HDR_H, pw, ph - HDR_H);
         cairo_clip(cr);
 
-        int y = HDR_H + 10 - scroll_y;
+        if (!status_message_.empty())
+            c.text(14, HDR_H + 16, status_message_.substr(0, 54), 9.5, theme::text_inactive, false);
+        int y = HDR_H + (status_message_.empty() ? 10 : 30) - scroll_y;
 
         // 1. Wired section on top
         bool any_wired = !wired.empty();
@@ -539,8 +665,9 @@ private:
                 c.text(pw - 118, y + 21, std::to_string(net.signal) + "%", 10.5, theme::text_inactive, false);
 
                 std::string ssid = net.ssid;
+                std::string security = net.security;
                 draw_btn(cr, {pw - 82, y + 5, 64, 24}, "Connect", theme::accent,
-                         [this, ssid]() { connect_wifi(ssid); });
+                         [this, ssid, security]() { connect_wifi(ssid, security); });
             }
             y += 38;
         }
