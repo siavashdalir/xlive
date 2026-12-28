@@ -262,7 +262,9 @@ inline void draw_app_icon(cairo_t* cr, cairo_surface_t* icon, const std::string&
         if (initial.size() == 1 && (unsigned char)initial[0] < 0x80)
             initial[0] = (char)std::toupper((unsigned char)initial[0]);
     }
-    c.text_centered_raw({x, y, sz, sz}, initial, sz * 0.56, theme::text_active, true);
+    c.text_centered_raw({static_cast<int>(std::lround(x)), static_cast<int>(std::lround(y)),
+                         static_cast<int>(std::lround(sz)), static_cast<int>(std::lround(sz))},
+                        initial, sz * 0.56, theme::text_active, true);
 }
 
 // Rounded rectangle path helper (path-safe via fw::Cairo)
