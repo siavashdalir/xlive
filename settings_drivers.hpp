@@ -950,7 +950,7 @@ if [ -n "$PM" ]; then
     fi
 
     polkit_agent_found=0
-    for pa in /usr/bin/polkit-gnome-authentication-agent-1 /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 /usr/libexec/polkit-gnome-authentication-agent-1 /usr/bin/lxqt-policykit-agent /usr/libexec/lxqt-policykit-agent /usr/bin/xfce-polkit /usr/lib/xfce-polkit/xfce-polkit /usr/libexec/xfce-polkit /usr/lib/x86_64-linux-gnu/libexec/polkit-kde-authentication-agent-1 /usr/libexec/polkit-kde-authentication-agent-1 /usr/bin/polkit-mate-authentication-agent-1 /usr/libexec/polkit-mate-authentication-agent-1 /usr/bin/hyprpolkitagent /usr/libexec/hyprpolkitagent; do
+    for pa in /usr/bin/polkit-gnome-authentication-agent-1 /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1 /usr/libexec/polkit-gnome-authentication-agent-1 /usr/bin/lxqt-policykit-agent /usr/libexec/lxqt-policykit-agent /usr/bin/xfce-polkit /usr/lib/xfce-polkit/xfce-polkit /usr/libexec/xfce-polkit /usr/lib/x86_64-linux-gnu/libexec/polkit-kde-authentication-agent-1 /usr/libexec/polkit-kde-authentication-agent-1 /usr/bin/polkit-mate-authentication-agent-1 /usr/libexec/polkit-mate-authentication-agent-1 /usr/bin/hyprpolkitagent /usr/libexec/hyprpolkitagent; do
         if [ -x "$pa" ]; then polkit_agent_found=1; break; fi
     done
     if [ "$polkit_agent_found" -eq 0 ]; then

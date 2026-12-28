@@ -268,6 +268,7 @@ private:
         static const std::vector<std::string> paths = {
             "/usr/bin/polkit-gnome-authentication-agent-1",
             "/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1",
+            "/usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1",
             "/usr/libexec/polkit-gnome-authentication-agent-1",
             "/usr/bin/lxqt-policykit-agent",
             "/usr/libexec/lxqt-policykit-agent",

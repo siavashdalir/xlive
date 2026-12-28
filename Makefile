@@ -62,7 +62,7 @@ all: ensure-build-deps
 
 all-build: ensure-build-deps ensure-sqlite ensure-7zip ensure-polkit languages.sqlite3 xlight ensure-dbus xlight-files xlight-gtk-picker.so ensure-picom $(PICOM_GENERATED) install-picom-user-conf install-user-desktop
 
-xlight: xlight.cpp $(HEADERS) languages.sqlite3 | ensure-sqlite ensure-dbus
+xlight: xlight.cpp $(HEADERS) languages.sqlite3 | ensure-build-deps ensure-sqlite ensure-polkit ensure-dbus
 	@DBUS_FLAGS=""; DBUS_LIBS=""; \
 	if pkg-config --exists dbus-1 2>/dev/null; then \
 		case " $(PKG_LIBS) " in *" dbus-1 "*) ;; *) DBUS_FLAGS="-DHAVE_DBUS $$(pkg-config --cflags dbus-1)"; DBUS_LIBS="$$(pkg-config --libs dbus-1)" ;; esac; \
@@ -145,7 +145,7 @@ languages.sqlite3: language_seed.sql | ensure-sqlite
 # trusted password dialog for Xlight's privileged Settings / Start Menu actions.
 ensure-polkit:
 	@agent_found=0; \
-	for agent in /usr/bin/polkit-gnome-authentication-agent-1 /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 /usr/libexec/polkit-gnome-authentication-agent-1 /usr/bin/lxqt-policykit-agent /usr/libexec/lxqt-policykit-agent /usr/bin/xfce-polkit /usr/lib/xfce-polkit/xfce-polkit /usr/libexec/xfce-polkit /usr/lib/x86_64-linux-gnu/libexec/polkit-kde-authentication-agent-1 /usr/libexec/polkit-kde-authentication-agent-1; do \
+	for agent in /usr/bin/polkit-gnome-authentication-agent-1 /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1 /usr/libexec/polkit-gnome-authentication-agent-1 /usr/bin/lxqt-policykit-agent /usr/libexec/lxqt-policykit-agent /usr/bin/xfce-polkit /usr/lib/xfce-polkit/xfce-polkit /usr/libexec/xfce-polkit /usr/lib/x86_64-linux-gnu/libexec/polkit-kde-authentication-agent-1 /usr/libexec/polkit-kde-authentication-agent-1; do \
 		[ -x "$$agent" ] && agent_found=1; \
 	done; \
 	if ! command -v pkexec >/dev/null 2>&1 || [ "$$agent_found" -eq 0 ]; then \
@@ -166,7 +166,7 @@ ensure-polkit:
 	fi; \
 	command -v pkexec >/dev/null 2>&1 || { echo "ERROR: PolicyKit pkexec is still unavailable after installation." >&2; exit 1; }; \
 	agent_found=0; \
-	for agent in /usr/bin/polkit-gnome-authentication-agent-1 /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 /usr/libexec/polkit-gnome-authentication-agent-1 /usr/bin/lxqt-policykit-agent /usr/libexec/lxqt-policykit-agent /usr/bin/xfce-polkit /usr/lib/xfce-polkit/xfce-polkit /usr/libexec/xfce-polkit /usr/lib/x86_64-linux-gnu/libexec/polkit-kde-authentication-agent-1 /usr/libexec/polkit-kde-authentication-agent-1; do \
+	for agent in /usr/bin/polkit-gnome-authentication-agent-1 /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1 /usr/libexec/polkit-gnome-authentication-agent-1 /usr/bin/lxqt-policykit-agent /usr/libexec/lxqt-policykit-agent /usr/bin/xfce-polkit /usr/lib/xfce-polkit/xfce-polkit /usr/libexec/xfce-polkit /usr/lib/x86_64-linux-gnu/libexec/polkit-kde-authentication-agent-1 /usr/libexec/polkit-kde-authentication-agent-1; do \
 		[ -x "$$agent" ] && agent_found=1; \
 	done; \
 	[ "$$agent_found" -eq 1 ] || { echo "ERROR: no supported graphical PolicyKit authentication agent was found after installation." >&2; exit 1; }
