@@ -69,7 +69,11 @@ class Cairo {
         const char* family = "Sans";
         cairo_font_slant_t slant = CAIRO_FONT_SLANT_NORMAL;
         bool bold = false;
-        const double size = cairo_get_font_size(cr);
+        // Cairo exposes the current font matrix, not a cairo_get_font_size() API.
+        // Its x-axis magnitude is the active font size (including scale).
+        cairo_matrix_t font_matrix{};
+        cairo_get_font_matrix(cr, &font_matrix);
+        const double size = std::max(1.0, std::hypot(font_matrix.xx, font_matrix.yx));
         cairo_font_face_t* face = cairo_get_font_face(cr);
         if (face && cairo_font_face_get_type(face) == CAIRO_FONT_TYPE_TOY) {
             family = cairo_toy_font_face_get_family(face);
