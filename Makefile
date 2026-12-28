@@ -290,7 +290,7 @@ ensure-connectivity:
 		echo "VPN/remote-desktop dependency bootstrap skipped by XLIVE_SKIP_CONNECTIVITY_BOOTSTRAP=1."; \
 	else \
 		if command -v apt-get >/dev/null 2>&1; then \
-			packages="openvpn wireguard-tools strongswan xl2tpd openconnect remmina tigervnc-viewer"; \
+			packages="openvpn wireguard-tools strongswan xl2tpd openconnect remmina remmina-plugin-rdp remmina-plugin-vnc remmina-plugin-spice tigervnc-viewer"; \
 			if command -v nmcli >/dev/null 2>&1; then packages="$packages network-manager-l2tp network-manager-openvpn network-manager-openconnect network-manager-strongswan network-manager-pptp network-manager-sstp network-manager-fortisslvpn"; fi; \
 			$(SUDO) apt-get update && $(SUDO) apt-get install -y $packages; \
 		elif command -v pacman >/dev/null 2>&1; then \
