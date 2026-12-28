@@ -140,6 +140,8 @@ class AuthModal {
 public:
     std::function<void()> on_redraw;
 
+    void set_host_window(Window win) { host_window_ = win; }
+
     AuthModal() {
         pass_input_.bg_color = ui::Color::hex(0x101218);
         pass_input_.font_size = 12.0;
@@ -315,6 +317,7 @@ public:
 
 private:
     fw::InputBox pass_input_;
+    Window host_window_ = None;
     bool active_ = false;
     bool use_sudo_ = true;
     bool cancel_hover_ = false;
@@ -352,6 +355,13 @@ private:
                      const std::string& err_msg)
     {
         active_ = true;
+        // The password field can be logically focused while the terminal still
+        // owns X11 keyboard focus. Re-focus the Settings/Start Menu host when
+        // the asynchronous authorization probe finally opens this modal.
+        if (host_window_ != None && wm().dpy) {
+            XSetInputFocus(wm().dpy, host_window_, RevertToParent, CurrentTime);
+            XFlush(wm().dpy);
+        }
         cancel_hover_ = false;
         ok_hover_ = false;
         action_desc_ = desc;
