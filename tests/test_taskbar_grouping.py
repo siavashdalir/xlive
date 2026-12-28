@@ -36,7 +36,10 @@ class TaskbarGroupingTests(unittest.TestCase):
         self.assertIn("candidate_class == group_class", body(TASKBAR, "void attach_transient_children(TaskItem& group)"))
         self.assertIn("item.members.push_back(f)", added)
         self.assertIn("if (!a.name.empty()) it.title = a.name", body(TASKBAR, "void resolve_app_info(TaskItem& it, Frame* f)"))
+        self.assertNotIn("candidate.title = f->title", body(TASKBAR, "void on_frame_added(Frame* f)"))
         self.assertNotIn("current->title = f->title", body(TASKBAR, "void on_frame_updated(Frame* f)"))
+        self.assertIn("item.members.front()", body(TASKBAR, "void refresh_group(TaskItem& item)"))
+        self.assertIn("cairo_surface_t* ic = it.icon", body(TASKBAR, "void draw_item(cairo_t* cr, TaskItem& it"))
         self.assertIn("item.members.erase(member)", removed)
         self.assertIn("item.members.empty() && !item.pinned", removed)
 
