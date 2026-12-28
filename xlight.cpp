@@ -1170,6 +1170,7 @@ static void do_drag(int rx, int ry) {
         ny = std::clamp(ny, wa.y, std::max(wa.y, wa.y + wa.h - f->th));
         f->x = nx; f->y = ny;
         XMoveWindow(dpy, f->frame, nx, ny);
+        sync_resize_handles(f);
         return;
     }
     int nx = drag.o.x, ny = drag.o.y, nw = drag.o.w, nh = drag.o.h;
