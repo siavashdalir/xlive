@@ -9,6 +9,7 @@ mkdir -p "$TMP/bin" "$TMP/home"
 
 cat > "$TMP/bin/dbus-run-session" <<'EOF'
 #!/bin/sh
+[ -n "${DBUS_RUN_SESSION_MARKER:-}" ] && : > "$DBUS_RUN_SESSION_MARKER"
 [ "${1:-}" = "--" ] && shift
 exec "$@"
 EOF
@@ -82,6 +83,7 @@ SUCCESS_OUTPUT=$(env -i \
     HOME="$TMP/home" \
     XDG_STATE_HOME="$TMP/success-state" \
     XDG_RUNTIME_DIR="$TMP/no-runtime-dir" \
+    DBUS_RUN_SESSION_MARKER="$TMP/bin/dbus-run-session.called" \
     DISPLAY=:99 \
     sh -c '. "$1"; xlight_session_run "$2" "argument one" "argument two"' \
        sh "$ROOT/xlight-session-common.sh" "$TMP/bin/fake-success" 2>&1)
