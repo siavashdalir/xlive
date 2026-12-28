@@ -1571,39 +1571,6 @@ private:
         group_popup.on_activate = [this](Frame* frame) {
             activate_task_frame(frame);
         };
-        group_popup.on_action = [this, key](TaskGroupPopup::Action action) {
-            TaskItem* current = find_group_by_key(key);
-            const std::vector<Frame*> members = current ? live_members(current->members) : std::vector<Frame*>{};
-            switch (action) {
-                case TaskGroupPopup::Action::MinimizeAll:
-                    for (Frame* frame : members)
-                        if (wm().iconify_frame) wm().iconify_frame(frame);
-                    break;
-                case TaskGroupPopup::Action::MaximizeAll: {
-                    const bool want = std::any_of(members.begin(), members.end(),
-                                                  [](Frame* frame) { return frame && !frame->maximized; });
-                    for (Frame* frame : members)
-                        if (wm().set_maximized_frame) wm().set_maximized_frame(frame, want);
-                    break;
-                }
-                case TaskGroupPopup::Action::FullscreenAll: {
-                    const bool want = std::any_of(members.begin(), members.end(),
-                                                  [](Frame* frame) { return frame && !frame->fullscreen; });
-                    for (Frame* frame : members)
-                        if (wm().set_fullscreen_frame) wm().set_fullscreen_frame(frame, want);
-                    break;
-                }
-                case TaskGroupPopup::Action::CloseAll:
-                    for (Frame* frame : members)
-                        if (wm().close_frame) wm().close_frame(frame);
-                    break;
-                case TaskGroupPopup::Action::ForceQuitAll:
-                    for (Frame* frame : members)
-                        if (wm().force_quit_frame) wm().force_quit_frame(frame);
-                    break;
-            }
-            if (cv) cv->invalidate_all();
-        };
         group_popup.open_at(anchor_x, anchor_y, side, title, key, item.members);
     }
 
