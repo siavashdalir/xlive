@@ -17,6 +17,8 @@ class BluetoothBootstrapTests(unittest.TestCase):
         target = bluetooth_target()
         self.assertIn("command -v bluetoothctl", target)
         self.assertIn("command -v bluetoothd", target)
+        self.assertIn("|| missing=1", target)
+        self.assertNotIn("|| $missing=1", target)
         self.assertIn("BlueZ client/daemon are still unavailable", target)
 
     def test_uses_supported_distribution_package_names(self):
@@ -61,6 +63,8 @@ class BluetoothBootstrapTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("bluetoothctl", result.stdout)
         self.assertIn("bluetoothd", result.stdout)
+        shell_check = subprocess.run(["sh", "-n"], input=result.stdout, text=True, check=False)
+        self.assertEqual(shell_check.returncode, 0, result.stdout)
 
 
 if __name__ == "__main__":
