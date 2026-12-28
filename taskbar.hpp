@@ -1873,7 +1873,8 @@ private:
         double time_sz = std::clamp(r_start.h * 0.28, 10.5, 16.0);
         double batt_sz = std::clamp(r_start.h * 0.22, 8.5, 13.0);
 
-        c.text_centered_raw({r_start.x, r_start.y + 1, r_start.w, r_start.h * 0.62},
+        c.text_centered_raw({r_start.x, r_start.y + 1, r_start.w,
+                             static_cast<int>(std::lround(r_start.h * 0.62))},
                             time_str, time_sz, theme::text_active, true);
 
         ui::Color bcol = (batt_pct >= 0 && batt_pct <= 20 && !batt_charging) ? theme::btn_close : theme::text_inactive;
