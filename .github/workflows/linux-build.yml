@@ -34,6 +34,9 @@ jobs:
       - name: Test network popup provider routing
         run: python3 -m unittest discover -s tests -p 'test_network_popup_providers.py' -v
 
+      - name: Test Time, Region & Language settings
+        run: python3 -m unittest discover -s tests -p 'test_time_region_settings.py' -v
+
       - name: Test networking credential flow
         run: python3 -m unittest discover -s tests -p 'test_network_password_flow.py' -v
 
