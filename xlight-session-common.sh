@@ -24,7 +24,7 @@ xlight_session_run() {
 
     # Preset Qt 5 / Qt 6 to use the XDG Desktop Portal platform theme when the
     # plugin is installed, unless explicitly disabled or already configured.
-    if [ "${XLIGHT_QT_PORTAL_THEME:-1}" != "0" ] &&
+    if [ "${XLIGHT_QT_PORTAL_THEME:-0}" = "1" ] &&
        [ -z "${QT_QPA_PLATFORMTHEME:-}" ]; then
         for _qt_plugin in \
             /usr/lib/*/qt5/plugins/platformthemes/libqxdgdesktopportal.so \
@@ -71,18 +71,22 @@ xlight_session_run() {
     fi
 
     _xlight_private_bus=0
+    if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -S "$_xlight_runtime_dir/bus" ]; then
+        DBUS_SESSION_BUS_ADDRESS="unix:path=$_xlight_runtime_dir/bus"
+        export DBUS_SESSION_BUS_ADDRESS
+    fi
+
+    # Xlight itself must remain launchable exactly like the xlight binary.
+    # A private bus changes the process environment and is optional for a
+    # normal WM session; enable it explicitly only when developing/testing
+    # D-Bus-dependent integrations without a display-manager session bus.
     if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
-        if [ -S "$_xlight_runtime_dir/bus" ]; then
-            DBUS_SESSION_BUS_ADDRESS="unix:path=$_xlight_runtime_dir/bus"
-            export DBUS_SESSION_BUS_ADDRESS
-        elif command -v dbus-run-session >/dev/null 2>&1; then
-            # Run only the window manager under the private bus. Re-entering the
-            # launcher would repeat all setup and hide the actual WM command
-            # behind a second shell-script execution.
+        if [ "${XLIGHT_PRIVATE_DBUS:-0}" = "1" ] &&
+           command -v dbus-run-session >/dev/null 2>&1; then
             _xlight_private_bus=1
-            printf '%s\n' "xlight-session: no shared session bus; using a private D-Bus session for Xlight." >&2
+            printf '%s\n' "xlight-session: explicitly using a private D-Bus session." >&2
         else
-            printf '%s\n' "xlight-session: no D-Bus session bus and dbus-run-session is unavailable; portal integration will be unavailable." >&2
+            printf '%s\n' "xlight-session: no session bus; starting Xlight directly (D-Bus integrations may be unavailable)." >&2
         fi
     fi
 
@@ -117,8 +121,12 @@ xlight_session_run() {
         if [ -z "${XDG_DESKTOP_PORTAL_DIR:-}" ]; then
             systemctl --user unset-environment XDG_DESKTOP_PORTAL_DIR >/dev/null 2>&1 || true
         fi
-        # This is harmless if the user manager or the portal unit is absent.
-        systemctl --user try-restart xdg-desktop-portal.service >/dev/null 2>&1 || true
+        # Do not restart the portal daemon on every desktop login. It is
+        # D-Bus activated on demand; an unconditional restart can interrupt
+        # other applications during session startup.
+        if [ "${XLIGHT_RESTART_PORTAL_ON_LOGIN:-0}" = "1" ]; then
+            systemctl --user try-restart xdg-desktop-portal.service >/dev/null 2>&1 || true
+        fi
     fi
 
     # Keep a durable log even when the display manager does not preserve stderr.
