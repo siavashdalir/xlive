@@ -8,7 +8,7 @@ MAKEFILE = (ROOT / "Makefile").read_text(encoding="utf-8")
 
 def bluetooth_target():
     start = MAKEFILE.index("\nensure-bluetooth:\n") + 1
-    end = MAKEFILE.index("\n\nensure-sqlite:", start)
+    end = MAKEFILE.index("\n\nensure-networking:", start)
     return MAKEFILE[start:end]
 
 
