@@ -643,10 +643,14 @@ private:
     }
 
     static std::string read_cur_locale() {
-        // Debian/Ubuntu use /etc/default/locale; other systemd distributions
-        // commonly use /etc/locale.conf. Read both instead of assuming one.
+        // Debian/Ubuntu and newer systemd distributions may use different
+        // files. If both exist, the most recently updated LANG wins.
         const char* paths[] = {"/etc/default/locale", "/etc/locale.conf"};
+        std::string configured;
+        time_t configured_mtime = 0;
         for (const char* path : paths) {
+            struct stat st{};
+            if (stat(path, &st) != 0) continue;
             std::ifstream f(path);
             std::string line;
             while (f && std::getline(f, line)) {
@@ -654,10 +658,15 @@ private:
                 if (line.rfind("LANG=", 0) == 0) {
                     std::string v = sysutil::trim(line.substr(5));
                     if (v.size() >= 2 && (v.front() == '"' || v.front() == '\'')) v = v.substr(1, v.size() - 2);
-                    if (!v.empty()) return v;
+                    if (!v.empty() && (configured.empty() || st.st_mtime >= configured_mtime)) {
+                        configured = v;
+                        configured_mtime = st.st_mtime;
+                    }
+                    break;
                 }
             }
         }
+        if (!configured.empty()) return configured;
         const char* lc = getenv("LANG");
         if (!lc || !*lc) lc = getenv("LC_TIME");
         return (lc && *lc) ? std::string(lc) : "en_US.UTF-8";
@@ -950,7 +959,14 @@ private:
             // On other systemd distributions, localectl remains the native path.
             std::string cmd =
                 "locale=" + qv + "; "
-                "if command -v locale-gen >/dev/null 2>&1; then locale-gen \"$locale\" || exit $?; fi; "
+                "locale_source=$(printf '%s' \"$locale\" | cut -d. -f1); "
+                "if command -v locale-gen >/dev/null 2>&1 && [ -f /etc/locale.gen ] && "
+                "[ -f \"/usr/share/i18n/locales/$locale_source\" ]; then "
+                "  if grep -Fq \"$locale UTF-8\" /etc/locale.gen; then "
+                "    sed -i -E \"s/^[[:space:]]*#[[:space:]]*($locale[[:space:]]+UTF-8)/\\\\1/\" /etc/locale.gen; "
+                "  else printf '%s UTF-8\\\\n' \"$locale\" >> /etc/locale.gen; fi && "
+                "  locale-gen || exit $?; "
+                "fi; "
                 "if command -v update-locale >/dev/null 2>&1; then "
                 "  update-locale LANG=\"$locale\"; "
                 "elif command -v localectl >/dev/null 2>&1; then "
