@@ -80,7 +80,7 @@ static struct {
     Atom wm_protocols, wm_delete, wm_take_focus, wm_state, wm_change_state, utf8, net_wm_name, net_wm_icon;
     Atom net_supported, net_check, net_client_list, net_active, net_close, net_wm_state, net_fullscreen,
         net_max_v, net_max_h, net_skip_taskbar, net_wtype, net_wt_dock, net_wt_desktop, net_wt_splash, net_wt_notif, net_wt_dialog,
-        net_ndesk, net_cdesk, net_geom, net_workarea, gtk_frame_extents, motif_hints;
+        net_ndesk, net_cdesk, net_geom, net_workarea, gtk_frame_extents, motif_hints, net_wm_moveresize;
 } A;
 
 static AltTabSwitcher alt_tab;
@@ -397,8 +397,7 @@ static void send_protocol(Window w, Atom proto) {
     ev.xclient.type = ClientMessage; ev.xclient.window = w;
     ev.xclient.message_type = A.wm_protocols; ev.xclient.format = 32;
     ev.xclient.data.l[0] = proto; ev.xclient.data.l[1] = CurrentTime;
-    XSendEvent(dpy, w, False, NoEventMask, &ev);
-}
+    XSendEvent(dpy, w, False, NoEventMask, &ev);}
 
 static void set_wm_state(Window w, long state) {
     long data[2] = {state, None};
@@ -797,8 +796,7 @@ static void set_fullscreen(Frame* f, bool on) {
         f->fullscreen = true;
         taskbar.set_collapsed(true);
         ui::Rect wa = compute_workarea(true);
-        f->x = wa.x; f->y = wa.y; f->w = wa.w; f->h = wa.h;
-        raise_frame(f);
+        f->x = wa.x; f->y = wa.y; f->w = wa.w; f->h = wa.h;        raise_frame(f);
     } else {
         f->fullscreen = false;
         if (f->maximized) {
@@ -1152,12 +1150,17 @@ static void set_edge_cursor(Frame* f, unsigned edges) {
     XDefineCursor(dpy, f->frame, edges ? cur_edge[edges] : cur_arrow);
 }
 
-static void begin_drag(Frame* f, bool resize, unsigned edges, int rx, int ry, unsigned button) {
-    if (f->maximized || f->fullscreen) return;
-    drag = {true, f, resize, edges, rx, ry, {f->x, f->y, f->w, f->h}, button};
+static bool begin_drag(Frame* f, bool resize, unsigned edges, int rx, int ry, unsigned button) {
+    if (!f || f->maximized || f->fullscreen) return false;
     Cursor cursor = resize && edges ? cur_edge[edges] : cur_arrow;
-    XGrabPointer(dpy, root, False, PointerMotionMask | ButtonReleaseMask,
-                 GrabModeAsync, GrabModeAsync, None, cursor, CurrentTime);
+    const int grab = XGrabPointer(dpy, root, False, PointerMotionMask | ButtonReleaseMask,
+                                  GrabModeAsync, GrabModeAsync, None, cursor, CurrentTime);
+    if (grab != GrabSuccess) {
+        if (debug_on) std::fprintf(stderr, "xlight: pointer grab for move/resize failed (%d)\\n", grab);
+        return false;
+    }
+    drag = {true, f, resize, edges, rx, ry, {f->x, f->y, f->w, f->h}, button};
+    return true;
 }
 
 static void do_drag(int rx, int ry) {
@@ -1197,7 +1200,6 @@ static void end_drag() {
     }
     drag.active = false;
 }
-
 // ------------------------------------------------------------------ event handlers
 static void on_button_press(XButtonEvent& e) {
     if (wm().active_popup) wm().close_popup();
@@ -1296,7 +1298,34 @@ static void on_client_message(XClientMessageEvent& e) {
     auto it = by_client.find(e.window);
     if (it == by_client.end()) return;
     Frame* f = it->second;
-    if (e.message_type == A.net_active) focus_frame(f);
+    if (e.message_type == A.net_wm_moveresize) {
+        // EWMH clients (GTK, Qt, Electron and others) request interactive
+        // movement/resizing by sending this message to the root window.
+        // data[0:1] are root coordinates, data[2] is the direction,
+        // data[3] is the initiating mouse button, and data[4] is the source.
+        const long direction = e.data.l[2];
+        const unsigned button = static_cast<unsigned>(e.data.l[3]);
+        if (direction == 11) { // _NET_WM_MOVERESIZE_CANCEL
+            if (drag.active && drag.f == f) end_drag();
+            return;
+        }
+        if (button == 0 || direction < 0 || direction > 8) return;
+        unsigned edges = 0;
+        switch (direction) {
+            case 0: edges = E_T | E_L; break; // top-left
+            case 1: edges = E_T; break;
+            case 2: edges = E_T | E_R; break; // top-right
+            case 3: edges = E_R; break;
+            case 4: edges = E_B | E_R; break; // bottom-right
+            case 5: edges = E_B; break;
+            case 6: edges = E_B | E_L; break; // bottom-left
+            case 7: edges = E_L; break;
+            case 8: edges = 0; break;         // move
+        }
+        focus_frame(f);
+        begin_drag(f, direction != 8, edges,
+                   static_cast<int>(e.data.l[0]), static_cast<int>(e.data.l[1]), button);
+    } else if (e.message_type == A.net_active) focus_frame(f);
     else if (e.message_type == A.net_close) close_frame(f);
     else if (e.message_type == A.wm_change_state && e.data.l[0] == IconicState) iconify(f);
     else if (e.message_type == A.net_wm_state) {
@@ -1452,6 +1481,7 @@ static void setup_atoms() {
     A.net_wt_dialog = I("_NET_WM_WINDOW_TYPE_DIALOG");
     A.net_ndesk = I("_NET_NUMBER_OF_DESKTOPS"); A.net_cdesk = I("_NET_CURRENT_DESKTOP");
     A.net_geom = I("_NET_DESKTOP_GEOMETRY"); A.net_workarea = I("_NET_WORKAREA");
+    A.net_wm_moveresize = I("_NET_WM_MOVERESIZE");
     A.gtk_frame_extents = I("_GTK_FRAME_EXTENTS"); A.motif_hints = I("_MOTIF_WM_HINTS");
 }
 
@@ -1465,7 +1495,7 @@ static void setup_ewmh() {
     XChangeProperty(dpy, wm_check_win, A.net_wm_name, A.utf8, 8, PropModeReplace, (const unsigned char*)"Xlight", 6);
     Atom sup[] = {A.net_supported, A.net_check, A.net_client_list, A.net_active, A.net_close, A.net_wm_state,
                   A.net_fullscreen, A.net_max_v, A.net_max_h, A.net_skip_taskbar, A.net_wtype, A.net_ndesk, A.net_cdesk,
-                  A.net_geom, A.net_workarea};
+                  A.net_geom, A.net_workarea, A.net_wm_moveresize};
     XChangeProperty(dpy, root, A.net_supported, XA_ATOM, 32, PropModeReplace, (unsigned char*)sup, sizeof sup / sizeof *sup);
     long one = 1, zero = 0, geom[2] = {scr_w, scr_h};
     XChangeProperty(dpy, root, A.net_ndesk, XA_CARDINAL, 32, PropModeReplace, (unsigned char*)&one, 1);
@@ -1597,8 +1627,7 @@ static void scan_existing() {
             bool should_manage =
                 (wa.map_state == IsViewable) ||
                 (wa.map_state == IsUnviewable) ||
-                iconic ||
-                normal;
+                iconic ||                normal;
 
             if (should_manage) {
                 manage(w, true, nullptr, iconic);
