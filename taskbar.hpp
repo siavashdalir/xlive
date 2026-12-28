@@ -303,7 +303,7 @@ public:
         TaskItem candidate;
         candidate.frame = f;
         candidate.members.push_back(f);
-        candidate.title = f->title.empty() ? (f->wm_class.empty() ? "App" : f->wm_class) : f->title;
+        candidate.title = "Application";
         candidate.wm_class = f->wm_class;
         resolve_app_info(candidate, f);
         candidate.group_key = app_side_preference_key(candidate);
@@ -633,8 +633,12 @@ private:
     void refresh_group(TaskItem& item) {
         item.frame = best_member(item);
         if (item.win_icon) { cairo_surface_destroy(item.win_icon); item.win_icon = nullptr; }
-        if (item.frame)
-            item.win_icon = sysutil::get_window_icon(wm().dpy, item.frame->client, app_icon_sz());
+        // The app-group icon is anchored to the first/main member, not the
+        // currently focused window. A desktop-entry icon in item.icon wins
+        // during drawing, keeping app identity stable across window changes.
+        Frame* app_frame = item.members.empty() ? nullptr : item.members.front();
+        if (app_frame)
+            item.win_icon = sysutil::get_window_icon(wm().dpy, app_frame->client, app_icon_sz());
     }
 
     TaskItem* find_item_for_frame(Frame* frame) {
@@ -1018,6 +1022,8 @@ private:
             if (!identity.empty()) {
                 it.title = identity;
                 it.title[0] = (char)std::toupper((unsigned char)it.title[0]);
+            } else {
+                it.title = "Application";
             }
         }
     }
@@ -1932,10 +1938,11 @@ private:
             c.fill_circle(r.x + r.w / 2.0, by + bar_t * 0.5, 1.5, theme::text_inactive, 0.45);
         }
 
-        Frame* representative = best_member(it);
-        cairo_surface_t* ic = (representative && it.win_icon)
-                                  ? it.win_icon
-                                  : ((representative && representative->icon) ? representative->icon : it.icon);
+        cairo_surface_t* ic = it.icon;
+        if (!ic && !it.members.empty()) {
+            Frame* app_frame = it.members.front();
+            if (app_frame) ic = app_frame->icon ? app_frame->icon : it.win_icon;
+        }
         const std::string label = it.title.empty() ? (it.wm_class.empty() ? "App" : it.wm_class) : it.title;
         const double icon_sz = (double)app_icon_sz();
 
