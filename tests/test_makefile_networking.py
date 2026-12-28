@@ -39,6 +39,22 @@ class NetworkingBootstrapTests(unittest.TestCase):
         self.assertIn("NetworkManager iproute2 wpa_supplicant", target)
         self.assertIn("networkmanager networkmanager-cli networkmanager-wifi networkmanager-openrc", target)
 
+    def test_installs_iwd_when_wifi_hardware_has_no_wifi_provider(self):
+        target = networking_target()
+        for marker in (
+            "/sys/class/net/*",
+            "wifi_hw=0",
+            '[ -d "$d/wireless" ]',
+            "wifi_provider=none",
+            "need_iwd=0",
+            '[ "$need_iwd" -eq 0 ] || need_install=1',
+            "$packages iwd",
+            "systemctl enable iwd.service",
+            "systemctl start iwd.service",
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, target)
+
     def test_ensures_iproute_utility_even_when_another_manager_exists(self):
         target = networking_target()
         self.assertIn('command -v ip >/dev/null 2>&1 || need_install=1', target)
