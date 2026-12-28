@@ -201,6 +201,7 @@ Phase B adds provider modules and a poll-loop adapter. The current XDG FileChoos
 
 #### `polkit_agent.hpp` and `privilege.hpp`
 - `services::PolkitAgentSupervisor` inspects only the current user's processes for known desktop authentication agents and can start an installed supported external agent when none is found and a session D-Bus address exists.
+- `make` runs the `ensure-polkit` prerequisite before building Xlive. It installs `pkexec`/PolicyKit and a supported graphical authentication agent using the detected package manager (Debian-family: `polkitd pkexec policykit-1-gnome`; Arch: `polkit polkit-gnome`; Fedora/openSUSE/Alpine: `polkit polkit-gnome`) and verifies that `pkexec` is available.
 - Process detection and successful `exec` are advisory only: neither proves registration with the polkit authority. The supervisor does not implement the authentication protocol, grant privileges, or replace the system authorization service. It only stops a process it launched itself.
 - `services::ensure_session_polkit_agent()` checks for `pkexec` and a supported session authentication agent, attempting to start an installed agent when necessary. The final authorization decision is always made by PolicyKit when `pkexec` runs.
 - `services::privileged_shell_command()` is the shared elevation boundary used by Settings time/region operations and Devices & Drivers package/module actions. It invokes `pkexec`; it never falls back to `sudo -n`, never reads a password itself, and refuses to run when PolicyKit or a usable session agent is unavailable.
