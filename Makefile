@@ -125,8 +125,8 @@ ensure-7zip:
 # is missing, then enable/start the host service when the init system supports it.
 ensure-bluetooth:
 	@missing=0; \
-	command -v bluetoothctl >/dev/null 2>&1 || $$missing=1; \
-	command -v bluetoothd >/dev/null 2>&1 || $$missing=1; \
+	command -v bluetoothctl >/dev/null 2>&1 || missing=1; \
+	command -v bluetoothd >/dev/null 2>&1 || missing=1; \
 	if [ "$$missing" -eq 1 ]; then \
 		echo "BlueZ Bluetooth client/daemon not found; installing..."; \
 		if command -v apt-get >/dev/null 2>&1; then \
