@@ -24,19 +24,26 @@ if [ -x "$_SCRIPT_DIR/xlight-files" ] &&
    [ -r "$_SCRIPT_DIR/portal/xlight-portals.conf" ]; then
     _PORTAL_DIR="$_DATA_HOME/xlight/portals"
     _DBUS_DIR="$_DATA_HOME/dbus-1/services"
+    _portal_setup_ok=1
     if mkdir -p "$_PORTAL_DIR" "$_DBUS_DIR" 2>/dev/null; then
-        ln -sf "$_SCRIPT_DIR/portal/xlight.portal" "$_PORTAL_DIR/xlight.portal"
-        ln -sf "$_SCRIPT_DIR/portal/xlight-portals.conf" "$_PORTAL_DIR/xlight-portals.conf"
+        ln -sf "$_SCRIPT_DIR/portal/xlight.portal" "$_PORTAL_DIR/xlight.portal" || _portal_setup_ok=0
+        ln -sf "$_SCRIPT_DIR/portal/xlight-portals.conf" "$_PORTAL_DIR/xlight-portals.conf" || _portal_setup_ok=0
         for _sys_portal in /usr/share/xdg-desktop-portal/portals/*.portal; do
             [ -r "$_sys_portal" ] || continue
             _base=$(basename "$_sys_portal")
             [ "$_base" = "xlight.portal" ] && continue
-            ln -sf "$_sys_portal" "$_PORTAL_DIR/$_base"
+            ln -sf "$_sys_portal" "$_PORTAL_DIR/$_base" || _portal_setup_ok=0
         done
         printf '[D-BUS Service]\nName=org.freedesktop.impl.portal.desktop.xlight\nExec=%s --portal\n' \
-            "$_SCRIPT_DIR/xlight-files" > "$_DBUS_DIR/org.freedesktop.impl.portal.desktop.xlight.service"
+            "$_SCRIPT_DIR/xlight-files" > "$_DBUS_DIR/org.freedesktop.impl.portal.desktop.xlight.service" || _portal_setup_ok=0
+    else
+        _portal_setup_ok=0
+    fi
+    if [ "$_portal_setup_ok" -eq 1 ]; then
         XDG_DESKTOP_PORTAL_DIR=$_PORTAL_DIR
         export XDG_DESKTOP_PORTAL_DIR
+    else
+        printf '%s\\n' "xlight-session-dev: could not register the source-tree portal; continuing without its picker integration." >&2
     fi
 fi
 
