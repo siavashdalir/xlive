@@ -48,7 +48,7 @@ This handout gives AI assistants sufficient project context to modify Xlight wit
 
 ### Architectural Constraints
 - C++17 + Xlib + Cairo; optional `librsvg-2.0`, `dbus-1`, and `xrandr`; SQLite required
-- No GTK, Qt, Electron, or external daemon dependency
+- The core window manager does not depend on GTK, Qt, or Electron; host networking, Bluetooth, audio, compositor, and portal integrations use OS-managed services where available
 - Single-threaded event loops using `poll()`
 - Idle CPU target: 0%; `poll(-1)` when no work is scheduled
 - Animation cadence: approximately 60 FPS (16.6 ms) only while active
@@ -82,11 +82,14 @@ C++17: `-O2 -std=c++17 -Wall -Wextra`
 | `picom` | Makefile-managed | Compositor/animations |
 | `7zip` (provides `7z`) | Required runtime utility; Makefile ensures availability (`ensure-7zip`) | Explorer archive listing, testing, compression and extraction |
 | BlueZ (`bluez`; Arch also `bluez-utils`; Alpine also `bluez-openrc`) | Required runtime stack for the Bluetooth popup; Makefile ensures `bluetoothctl` and `bluetoothd` (`ensure-bluetooth`) and configures the service | Bluetooth discovery, pairing, connection and controller access |
+| Network provider (`NetworkManager`, `iwd`, `ConnMan`, `systemd-networkd`, Wicked, or configured `ifupdown`) | Existing supported host manager is preserved; if none is found, Makefile installs NetworkManager with Wi-Fi support (`ensure-networking`) | Wired/Wi-Fi provider detection and host network control |
+| `iproute2` (`iproute` on Fedora) | Required runtime utility; Makefile ensures the `ip` command (`ensure-networking`) | Interface discovery, status, IP display and generic wired-link controls |
+| WPA supplicant / Wi-Fi backend | Installed with the fallback NetworkManager stack where needed (`wpasupplicant`, `wpa_supplicant`, or distro Wi-Fi plugin) | WPA/WPA2 Wi-Fi authentication |
 
 Without `librsvg`, PNG loading and Cairo vector icon fallbacks remain available.
 
 ### Build Commands
-- `make`: builds `./xlight` and `./xlight-files`; ensures SQLite, 7-Zip (`7z`), BlueZ (`bluetoothctl` and `bluetoothd`), D-Bus, and picom; enables/starts the Bluetooth service when the host init system supports it; detects optional XRandR; generates `languages.sqlite3`; installs user configuration, desktop/MIME defaults, and FileManager1 service registration
+- `make`: builds `./xlight` and `./xlight-files`; ensures SQLite, 7-Zip (`7z`), BlueZ (`bluetoothctl` and `bluetoothd`), a supported host network provider, `iproute2` (`ip`), D-Bus, and picom; preserves active NetworkManager/iwd/ConnMan/systemd-networkd/Wicked/ifupdown setups and installs/configures NetworkManager only when none is detected; enables/starts Bluetooth and newly selected network services when the host init system supports it; detects optional XRandR; generates `languages.sqlite3`; installs user configuration, desktop/MIME defaults, and FileManager1 service registration
 - Install `libxrandr-dev` (or the distribution equivalent) to enable display controls; without it the display provider returns `Unsupported` rather than presenting working controls
 - `sudo make install`: installs binaries under `/usr/local/bin`, desktop entry under `/usr/local/share/applications`, D-Bus service, and picom configuration under `/etc/xdg/picom.conf`
 - `make clean`: cleans build outputs
@@ -193,6 +196,12 @@ Phase B adds provider modules and a poll-loop adapter. The current XDG FileChoos
 - `begin_preview(layout, timeout_seconds)` applies output/CRTC changes, including primary selection and enabling/disabling by omission; it snapshots the prior layout and screen geometry first. `keep_preview()` writes `display-layout.json`; `revert_preview()` and the event-loop timeout restore the snapshot.
 - A layout must retain at least one active output and exactly one primary output. Unsupported XRandR builds/servers return an explicit capability result.
 - `detect_brightness_capabilities()` reports kernel backlight entries and whether a usable RandR gamma ramp is exposed. `ddcutil_installed` means only that the executable is installed; it does not prove a monitor supports DDC/CI. Software gamma is explicitly not panel backlight control and is restored on teardown/layout changes.
+
+#### `popup_network.hpp` and host network bootstrap
+- `NetworkPopup` detects NetworkManager, iwd, ConnMan and systemd-networkd; it also identifies Wicked and configured ifupdown hosts and uses the generic `ip`-based interface path for those providers.
+- `ensure-networking` checks for an existing supported network manager before installing anything. It preserves the detected provider; if none exists, it installs NetworkManager plus the distribution's Wi-Fi backend and `iproute2` using apt, pacman, dnf, zypper or apk.
+- When a provider is present but inactive, the Makefile enables/starts its service where the host init system is supported. It does not start a second provider when an existing manager is already active. A missing non-loopback interface is reported as a hardware/driver/firmware warning rather than a package-install failure.
+- `XLIVE_SKIP_NETWORK_BOOTSTRAP=1` is a CI/container escape hatch for builds where host networking must not be installed, enabled or started; normal user builds leave it unset.
 
 #### `network_manager.hpp`
 - `network::NetworkManagerProvider` detects `nmcli`, asynchronously scans access points, connects/disconnects, and returns typed status messages. It passes SSIDs/BSSIDs as argv elements and never sends a Wi-Fi password through argv, shell text, temporary files, or normal Xlight preferences.
@@ -406,7 +415,7 @@ Shared utilities:
 | `settings_drivers.hpp` | Device scanning, driver/packages/updates/actions |
 | `popup_volume.hpp` | Volume and mute via `wpctl`/`pactl`/`amixer` |
 | `popup_lang.hpp` | Keyboard layout switcher/picker via `setxkbmap`; search uses `fw::InputBox` |
-| `popup_network.hpp` | Wired/Wi-Fi management; Wi-Fi password prompt uses masked `fw::InputBox` |
+| `popup_network.hpp` | Wired/Wi-Fi management across detected host providers; Wi-Fi password prompt uses masked `fw::InputBox` |
 | `popup_bluetooth.hpp` | Bluetooth scan, pairing and connections through BlueZ `bluetoothctl` |
 | `theme.hpp` | Runtime semantic theme tokens, palette/mode resolution, validation, listeners, persistence; invalidates all registered canvases on change |
 | `widgets_controls.hpp` | Shared themed controls and capability/async state presentations |
