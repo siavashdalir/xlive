@@ -100,4 +100,24 @@ esac
     exit 1
 }
 
+# An unwritable state directory/log must not abort startup. /proc is
+# intentionally unwritable for an unprivileged test runner.
+UNLOGGED_OUTPUT=$(env -i \
+    PATH="$TMP/bin:/usr/bin:/bin" \
+    HOME="$TMP/home" \
+    XDG_STATE_HOME="/proc/xlight-session-test-state" \
+    XDG_RUNTIME_DIR="$TMP/no-runtime-dir" \
+    DBUS_RUN_SESSION_MARKER="$TMP/bin/dbus-run-session.called" \
+    DISPLAY=:99 \
+    sh -c '. "$1"; xlight_session_run "$2" "logless startup"' \
+       sh "$ROOT/xlight-session-common.sh" "$TMP/bin/fake-success" 2>&1)
+case "$UNLOGGED_OUTPUT" in
+    *"session log is not writable"*) ;;
+    *) printf 'unwritable log fallback was not reported:\n%s\n' "$UNLOGGED_OUTPUT" >&2; exit 1 ;;
+esac
+case "$UNLOGGED_OUTPUT" in
+    *"SUCCESS_ARGS=logless startup|"*) ;;
+    *) printf 'unwritable log prevented Xlight startup:\n%s\n' "$UNLOGGED_OUTPUT" >&2; exit 1 ;;
+esac
+
 printf '%s\n' "session launcher regression test passed"
