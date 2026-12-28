@@ -43,7 +43,7 @@ if [ -x "$_SCRIPT_DIR/xlight-files" ] &&
         XDG_DESKTOP_PORTAL_DIR=$_PORTAL_DIR
         export XDG_DESKTOP_PORTAL_DIR
     else
-        printf '%s\\n' "xlight-session-dev: could not register the source-tree portal; continuing without its picker integration." >&2
+        printf '%s\n' "xlight-session-dev: could not register the source-tree portal; continuing without its picker integration." >&2
     fi
 fi
 
