@@ -10,7 +10,9 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    # Use the Oracle self-hosted runner for trusted repository branches.
+    # Never expose the persistent self-hosted machine to code from fork PRs.
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON('["self-hosted", "Linux"]') }}
     steps:
       - name: Check out source
         uses: actions/checkout@v4
