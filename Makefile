@@ -60,9 +60,9 @@ PORTAL_SESSION_FILE := $(PORTAL_SESSION_DIR)/xlight.desktop
 all: ensure-build-deps
 	$(MAKE) --no-print-directory all-build
 
-all-build: ensure-build-deps ensure-sqlite ensure-7zip ensure-bluetooth ensure-networking languages.sqlite3 xlight ensure-dbus xlight-files xlight-gtk-picker.so ensure-picom $(PICOM_GENERATED) install-picom-user-conf install-user-desktop
+all-build: ensure-build-deps ensure-sqlite ensure-7zip ensure-bluetooth ensure-networking ensure-connectivity languages.sqlite3 xlight ensure-dbus xlight-files xlight-gtk-picker.so ensure-picom $(PICOM_GENERATED) install-picom-user-conf install-user-desktop
 
-xlight: xlight.cpp $(HEADERS) languages.sqlite3 | ensure-build-deps ensure-sqlite ensure-dbus ensure-bluetooth ensure-networking
+xlight: xlight.cpp $(HEADERS) languages.sqlite3 | ensure-build-deps ensure-sqlite ensure-dbus ensure-bluetooth ensure-networking ensure-connectivity
 	$(MAKE) --no-print-directory xlight-build
 
 .PHONY: xlight-build
@@ -278,6 +278,37 @@ ensure-networking:
 	else \
 		echo "WARNING: network software is installed, but no non-loopback network interface is visible. Check the adapter, kernel driver and firmware."; \
 	fi; \
+	fi
+
+
+# VPN and remote-desktop runtime clients. These packages do not enable or
+# replace a host network manager. Standalone VPN engines are installed so
+# systemd-networkd/ConnMan/Wicked/ifupdown hosts remain usable; NetworkManager
+# VPN plugins are added only when nmcli already exists.
+ensure-connectivity:
+	@if [ "${XLIVE_SKIP_CONNECTIVITY_BOOTSTRAP:-0}" = "1" ]; then \
+		echo "VPN/remote-desktop dependency bootstrap skipped by XLIVE_SKIP_CONNECTIVITY_BOOTSTRAP=1."; \
+	else \
+		if command -v apt-get >/dev/null 2>&1; then \
+			packages="openvpn wireguard-tools strongswan xl2tpd openconnect remmina tigervnc-viewer"; \
+			if command -v nmcli >/dev/null 2>&1; then packages="$packages network-manager-l2tp network-manager-openvpn network-manager-openconnect network-manager-strongswan network-manager-pptp network-manager-sstp network-manager-fortisslvpn"; fi; \
+			$(SUDO) apt-get update && $(SUDO) apt-get install -y $packages; \
+		elif command -v pacman >/dev/null 2>&1; then \
+			$(SUDO) pacman -S --needed --noconfirm openvpn wireguard-tools strongswan xl2tpd openconnect remmina tigervnc; \
+		elif command -v dnf >/dev/null 2>&1; then \
+			packages="openvpn wireguard-tools strongswan xl2tpd openconnect remmina tigervnc"; \
+			if command -v nmcli >/dev/null 2>&1; then packages="$packages NetworkManager-l2tp NetworkManager-openvpn NetworkManager-openconnect NetworkManager-strongswan NetworkManager-pptp NetworkManager-sstp"; fi; \
+			$(SUDO) dnf install -y $packages; \
+		elif command -v zypper >/dev/null 2>&1; then \
+			$(SUDO) zypper install -y openvpn wireguard-tools strongswan xl2tpd openconnect remmina tigervnc; \
+		elif command -v apk >/dev/null 2>&1; then \
+			$(SUDO) apk add openvpn wireguard-tools strongswan xl2tpd openconnect remmina tigervnc || { echo "WARNING: some optional VPN/remote-desktop packages are unavailable in this Alpine repository."; }; \
+		else \
+			echo "ERROR: unsupported package manager. Install OpenVPN, WireGuard tools, strongSwan, xl2tpd, OpenConnect, Remmina and TigerVNC manually." >&2; exit 1; \
+		fi; \
+		for tool in openvpn wg-quick openconnect remmina; do \
+			command -v "$tool" >/dev/null 2>&1 || echo "WARNING: optional connectivity tool '$tool' is unavailable; its protocol/client will be disabled."; \
+		done; \
 	fi
 
 
@@ -582,7 +613,7 @@ diagnose-file-picker: install-file-picker
 clean:
 	rm -f xlight xlight-files xlight-gtk-picker.so gtk3-picker-smoke $(PICOM_GENERATED)
 
-.PHONY: all all-build ensure-build-deps ensure-7zip ensure-bluetooth ensure-networking ensure-sqlite ensure-dbus ensure-picom ensure-file-portal-runtime ensure-gtk3-picker-build-deps \
+.PHONY: all all-build ensure-build-deps ensure-7zip ensure-bluetooth ensure-networking ensure-connectivity ensure-sqlite ensure-dbus ensure-picom ensure-file-portal-runtime ensure-gtk3-picker-build-deps \
         install-picom-user-conf install-user-desktop build-as-user install-binaries \
         install-file-picker install-gtk3-picker install-firefox-portal-preference ensure-qt-portal-themes diagnose-file-picker install clean
 
