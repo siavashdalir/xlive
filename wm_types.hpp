@@ -129,6 +129,7 @@ struct WmApi {
     std::function<void(Frame*, bool)> set_maximized_frame;
     std::function<void(Frame*, bool)> set_fullscreen_frame;
     std::function<void(Frame*)> close_frame;
+    std::function<void(const std::vector<Frame*>&)> close_frames;
     std::function<void(Frame*)> force_quit_frame;
     std::function<void(const char*)> spawn;
     std::function<void()> update_workarea;
