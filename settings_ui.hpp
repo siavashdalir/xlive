@@ -622,12 +622,9 @@ private:
     void wake() { if (on_wake_anim) on_wake_anim(); }
 
     static std::string read_cur_timezone() {
-        std::ifstream f("/etc/timezone");
-        std::string s;
-        if (f && std::getline(f, s)) {
-            s = sysutil::trim(s);
-            if (!s.empty()) return s;
-        }
+        // /etc/localtime is the effective libc timezone source. Prefer its
+        // zoneinfo symlink over /etc/timezone, which can be stale on upgraded
+        // Ubuntu/Debian systems or when another tool changed the timezone.
         char buf[512];
         ssize_t n = readlink("/etc/localtime", buf, sizeof(buf) - 1);
         if (n > 0) {
@@ -636,22 +633,33 @@ private:
             auto pos = p.find(k);
             if (pos != std::string::npos) return p.substr(pos + k.size());
         }
+        std::ifstream f("/etc/timezone");
+        std::string s;
+        if (f && std::getline(f, s)) {
+            s = sysutil::trim(s);
+            if (!s.empty()) return s;
+        }
         return "UTC";
     }
 
     static std::string read_cur_locale() {
-        std::ifstream f("/etc/locale.conf");
-        std::string line;
-        while (f && std::getline(f, line)) {
-            line = sysutil::trim(line);
-            if (line.rfind("LANG=", 0) == 0) {
-                std::string v = sysutil::trim(line.substr(5));
-                if (v.size() >= 2 && (v.front() == '"' || v.front() == '\'')) v = v.substr(1, v.size() - 2);
-                if (!v.empty()) return v;
+        // Debian/Ubuntu use /etc/default/locale; other systemd distributions
+        // commonly use /etc/locale.conf. Read both instead of assuming one.
+        const char* paths[] = {"/etc/default/locale", "/etc/locale.conf"};
+        for (const char* path : paths) {
+            std::ifstream f(path);
+            std::string line;
+            while (f && std::getline(f, line)) {
+                line = sysutil::trim(line);
+                if (line.rfind("LANG=", 0) == 0) {
+                    std::string v = sysutil::trim(line.substr(5));
+                    if (v.size() >= 2 && (v.front() == '"' || v.front() == '\'')) v = v.substr(1, v.size() - 2);
+                    if (!v.empty()) return v;
+                }
             }
         }
-        const char* lc = getenv("LC_TIME");
-        if (!lc || !*lc) lc = getenv("LANG");
+        const char* lc = getenv("LANG");
+        if (!lc || !*lc) lc = getenv("LC_TIME");
         return (lc && *lc) ? std::string(lc) : "en_US.UTF-8";
     }
 
@@ -923,15 +931,34 @@ private:
     void apply_region_item(const std::string& val) {
         std::string qv = sysutil::shell_quote(val);
         if (!reg_is_locale) {
+            // timedatectl is preferred, but some Ubuntu installs have a
+            // working zoneinfo database and no usable timedated service.
+            // Fall back only after validating the requested zone file.
             std::string cmd =
-                "if command -v timedatectl >/dev/null 2>&1; then timedatectl set-timezone " + qv +
-                "; else ln -sf /usr/share/zoneinfo/" + qv + " /etc/localtime && "
-                "printf '%s\\n' " + qv + " > /etc/timezone; fi";
+                "zone=" + qv + "; "
+                "if command -v timedatectl >/dev/null 2>&1 && timedatectl set-timezone \"$zone\"; then "
+                "  :; "
+                "else "
+                "  test -f \"/usr/share/zoneinfo/$zone\" || { echo \"Unknown timezone: $zone\"; exit 1; }; "
+                "  ln -sfn \"/usr/share/zoneinfo/$zone\" /etc/localtime && "
+                "  printf '%s\\n' \"$zone\" > /etc/timezone; "
+                "fi";
             run_tr_priv_cmd(cmd, "Setting timezone...", "Timezone: " + val, [this, val]() { cur_tz = val; });
         } else {
+            // locale-gen makes selectable locales available on Debian/Ubuntu;
+            // update-locale writes their canonical /etc/default/locale file.
+            // On other systemd distributions, localectl remains the native path.
             std::string cmd =
-                "if command -v localectl >/dev/null 2>&1; then localectl set-locale LANG=" + qv +
-                "; else printf 'LANG=%s\\n' " + qv + " > /etc/locale.conf; fi";
+                "locale=" + qv + "; "
+                "if command -v locale-gen >/dev/null 2>&1; then locale-gen \"$locale\" || exit $?; fi; "
+                "if command -v update-locale >/dev/null 2>&1; then "
+                "  update-locale LANG=\"$locale\"; "
+                "elif command -v localectl >/dev/null 2>&1; then "
+                "  localectl set-locale \"LANG=$locale\"; "
+                "else "
+                "  printf 'LANG=%s\\n' \"$locale\" > /etc/locale.conf && "
+                "  if [ -d /etc/default ]; then printf 'LANG=%s\\n' \"$locale\" > /etc/default/locale; fi; "
+                "fi";
             run_tr_priv_cmd(cmd, "Setting region/locale...", "Region: " + val, [this, val]() { cur_locale = val; });
         }
     }
