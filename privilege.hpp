@@ -22,7 +22,10 @@ inline std::string find_executable_in_path(const std::string& name) {
         const size_t end = path.find(':', start);
         const std::string dir = path.substr(start, end == std::string::npos ? std::string::npos : end - start);
         const std::string candidate = (dir.empty() ? "." : dir) + "/" + name;
-        if (access(candidate.c_str(), X_OK) == 0) {\n            char resolved[PATH_MAX];\n            if (realpath(candidate.c_str(), resolved)) return resolved;\n        }
+        if (access(candidate.c_str(), X_OK) == 0) {
+            char resolved[PATH_MAX];
+            if (realpath(candidate.c_str(), resolved)) return resolved;
+        }
         if (end == std::string::npos) break;
         start = end + 1;
     }
