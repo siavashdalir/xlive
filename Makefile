@@ -144,8 +144,12 @@ languages.sqlite3: language_seed.sql | ensure-sqlite
 # PolicyKit provides pkexec; a desktop authentication agent supplies the
 # trusted password dialog for Xlight's privileged Settings / Start Menu actions.
 ensure-polkit:
-	@if ! command -v pkexec >/dev/null 2>&1; then \
-		echo "PolicyKit pkexec not found; installing PolicyKit and a desktop authentication agent..."; \
+	@agent_found=0; \
+	for agent in /usr/bin/polkit-gnome-authentication-agent-1 /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 /usr/libexec/polkit-gnome-authentication-agent-1 /usr/bin/lxqt-policykit-agent /usr/libexec/lxqt-policykit-agent /usr/bin/xfce-polkit /usr/lib/xfce-polkit/xfce-polkit /usr/libexec/xfce-polkit /usr/lib/x86_64-linux-gnu/libexec/polkit-kde-authentication-agent-1 /usr/libexec/polkit-kde-authentication-agent-1; do \
+		[ -x "$agent" ] && agent_found=1; \
+	done; \
+	if ! command -v pkexec >/dev/null 2>&1 || [ "$agent_found" -eq 0 ]; then \
+		echo "PolicyKit or a supported graphical authentication agent is missing; installing..."; \
 		if command -v apt-get >/dev/null 2>&1; then \
 			$(SUDO) apt-get update && $(SUDO) apt-get install -y polkitd pkexec policykit-1-gnome; \
 		elif command -v pacman >/dev/null 2>&1; then \
@@ -160,7 +164,12 @@ ensure-polkit:
 			echo "ERROR: unsupported package manager. Install PolicyKit (pkexec) and a graphical authentication agent manually." >&2; exit 1; \
 		fi; \
 	fi; \
-	command -v pkexec >/dev/null 2>&1 || { echo "ERROR: PolicyKit pkexec is still unavailable after installation." >&2; exit 1; }
+	command -v pkexec >/dev/null 2>&1 || { echo "ERROR: PolicyKit pkexec is still unavailable after installation." >&2; exit 1; }; \
+	agent_found=0; \
+	for agent in /usr/bin/polkit-gnome-authentication-agent-1 /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 /usr/libexec/polkit-gnome-authentication-agent-1 /usr/bin/lxqt-policykit-agent /usr/libexec/lxqt-policykit-agent /usr/bin/xfce-polkit /usr/lib/xfce-polkit/xfce-polkit /usr/libexec/xfce-polkit /usr/lib/x86_64-linux-gnu/libexec/polkit-kde-authentication-agent-1 /usr/libexec/polkit-kde-authentication-agent-1; do \
+		[ -x "$agent" ] && agent_found=1; \
+	done; \
+	[ "$agent_found" -eq 1 ] || { echo "ERROR: no supported graphical PolicyKit authentication agent was found after installation." >&2; exit 1; }
 
 
 ensure-dbus:
