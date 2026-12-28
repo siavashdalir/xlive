@@ -652,6 +652,13 @@ public:
             if (!enabled) return true;
 
             unsigned int btn = ev.xbutton.button;
+            // Logical widget focus does not change X11 keyboard focus. Focus the
+            // host window before accepting a click so subsequent KeyPress events
+            // are delivered here rather than to whichever application was active.
+            if ((btn == Button1 || btn == Button2) && dpy && win != None) {
+                XSetInputFocus(dpy, win, RevertToParent, ev.xbutton.time);
+                XFlush(dpy);
+            }
             if (btn == Button1 && has_reveal_toggle() && reveal_rect().contains(x, y)) {
                 focused = true;
                 password_revealed = !password_revealed;
