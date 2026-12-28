@@ -152,6 +152,14 @@ Base directory: `$XDG_CONFIG_HOME/xlight/` or `~/.config/xlight/`.
 - `app_side_preferences` stores a stable app identity and its preferred `left` or `right` side. A first-time app is placed on the less-populated side and that choice becomes its saved default; a completed cross-side drag replaces the preference and overrides future balancing.
 - Settings provides -/+/mouse-wheel height controls and Reset Defaults.
 
+### Window Decorations and Resizing
+
+- The WM detects client-side decorations using the GTK `_GTK_FRAME_EXTENTS` property and explicit Motif `_MOTIF_WM_HINTS` requests with decorations disabled. Such clients retain their own titlebar, controls, and in-client drag behavior; Xlight does not draw a second titlebar or button row.
+- Other clients receive the normal Xlight titlebar. The titlebar spans the complete client/frame width.
+- Managed frames and native X borders have zero visible border width. Eight separate, override-redirect `InputOnly` resize targets provide an 8-pixel invisible hit area inside the frame edge (four edges and four corners). These targets are raised with their owning frame and hidden for maximized, fullscreen, and minimized windows.
+- Resize drags use an explicit pointer grab, so motion and release continue to reach the WM after the pointer leaves the initial hit target. Client titlebar dragging and toolkit-initiated resizing use the EWMH `_NET_WM_MOVERESIZE` protocol (including all eight edge/corner directions, move, and cancel); Xlight advertises that capability in `_NET_SUPPORTED`. Alt+left-drag moves and Alt+right-drag resizes clients as a fallback, including client-decorated windows.
+- CSD detection uses X11 decoration hints rather than application-name lists. A client that supplies custom controls but publishes neither supported hint cannot be identified reliably and may need Alt+drag until it advertises a standard hint.
+
 ### Window Placement
 `placements.json` keys entries by lowercased `wm_class`, falling back to window title.
 

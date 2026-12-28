@@ -8,6 +8,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <functional>
 #include <memory>
@@ -23,7 +24,9 @@ struct Frame {
     ui::Label* label = nullptr;
     ui::IconButton *bmin = nullptr, *bmax = nullptr, *bclose = nullptr;
     int x = 0, y = 0, w = 0, h = 0;
-    int th = 30, bw = 4;
+    int th = 30, bw = 0;
+    bool client_decorated = false;
+    std::array<Window, 8> resize_handles{};
     bool maximized = false, fullscreen = false, iconic = false, focused = false;
     bool skip_taskbar = false;
     Window transient_for = None;
