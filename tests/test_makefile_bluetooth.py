@@ -46,7 +46,11 @@ class BluetoothBootstrapTests(unittest.TestCase):
     def test_bootstrap_is_used_by_default_and_direct_xlight_builds(self):
         all_build = next(line for line in MAKEFILE.splitlines() if line.startswith("all-build:"))
         xlight = next(line for line in MAKEFILE.splitlines() if line.startswith("xlight:"))
-        phony = next(line for line in MAKEFILE.splitlines() if line.startswith(".PHONY:"))
+        phony = " ".join(
+            line.split(":", 1)[1]
+            for line in MAKEFILE.splitlines()
+            if line.startswith(".PHONY:")
+        )
         self.assertIn("ensure-bluetooth", all_build)
         self.assertIn("ensure-bluetooth", xlight)
         self.assertIn("ensure-bluetooth", phony)
