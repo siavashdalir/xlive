@@ -11,6 +11,7 @@
 #include <X11/Xutil.h>
 #include <X11/cursorfont.h>
 #include <X11/keysym.h>
+#include <algorithm>
 #include <poll.h>
 #include <signal.h>
 #include <sys/wait.h>
