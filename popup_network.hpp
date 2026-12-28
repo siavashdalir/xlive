@@ -301,6 +301,105 @@ private:
         });
     }
 
+    static std::string trim_text(std::string value) {
+        const auto first = value.find_first_not_of(" \t\r\n");
+        if (first == std::string::npos) return {};
+        const auto last = value.find_last_not_of(" \t\r\n");
+        return value.substr(first, last - first + 1);
+    }
+
+    static std::string strip_ansi(std::string value) {
+        for (size_t pos = 0; (pos = value.find('\x1b', pos)) != std::string::npos;) {
+            if (pos + 1 < value.size() && value[pos + 1] == '[') {
+                size_t end = pos + 2;
+                while (end < value.size() && !(value[end] >= '@' && value[end] <= '~')) ++end;
+                if (end < value.size()) value.erase(pos, end - pos + 1);
+                else value.erase(pos);
+            } else value.erase(pos, 1);
+        }
+        return value;
+    }
+
+    static bool parse_iwd_network_line(const std::string& raw, WifiNet& net) {
+        std::string line = trim_text(strip_ansi(raw));
+        if (line.empty() || line.find("Network name") != std::string::npos ||
+            line.find("Available networks") != std::string::npos ||
+            line.find("----") != std::string::npos) return false;
+
+        bool in_use = false;
+        if (line[0] == '>' || line[0] == '*') {
+            in_use = true;
+            line = trim_text(line.substr(1));
+        }
+
+        std::string ssid, security, signal;
+        if (!line.empty() && line[0] == '"') {
+            const size_t close = line.find('"', 1);
+            if (close == std::string::npos) return false;
+            ssid = line.substr(1, close - 1);
+            std::istringstream tail(line.substr(close + 1));
+            if (!(tail >> security >> signal)) return false;
+        } else {
+            const size_t end = line.find_last_not_of(" \t");
+            if (end == std::string::npos) return false;
+            const size_t signal_sep = line.find_last_of(" \t", end);
+            if (signal_sep == std::string::npos) return false;
+            signal = line.substr(signal_sep + 1, end - signal_sep);
+            const size_t security_end = line.find_last_not_of(" \t", signal_sep);
+            if (security_end == std::string::npos) return false;
+            const size_t security_sep = line.find_last_of(" \t", security_end);
+            if (security_sep == std::string::npos) return false;
+            security = line.substr(security_sep + 1, security_end - security_sep);
+            ssid = trim_text(line.substr(0, security_sep));
+        }
+        ssid = trim_text(ssid);
+        if (ssid.empty()) return false;
+        int strength = signal.find('*') != std::string::npos
+            ? (int)std::count(signal.begin(), signal.end(), '*') * 20
+            : std::clamp(std::atoi(signal.c_str()), 0, 100);
+        std::string security_lower = security;
+        std::transform(security_lower.begin(), security_lower.end(), security_lower.begin(),
+                       [](unsigned char ch) { return (char)std::tolower(ch); });
+        if (security_lower == "open" || security_lower == "none") security.clear();
+        net = WifiNet{ssid, strength, security, in_use, "", false};
+        net.details = "Security: " + (security.empty() ? "Open" : security);
+        return true;
+    }
+
+    static bool parse_connman_service_line(const std::string& raw, WifiNet& net) {
+        const std::string line = trim_text(raw);
+        if (line.empty()) return false;
+        std::istringstream words(line);
+        std::vector<std::string> columns;
+        std::string word;
+        while (words >> word) columns.push_back(word);
+        if (columns.size() < 2) return false;
+        const std::string service = columns.back();
+        if (service.rfind("wifi_", 0) != 0 && service.find("/wifi_") == std::string::npos) return false;
+
+        const size_t service_pos = line.rfind(service);
+        if (service_pos == std::string::npos) return false;
+        std::string label = trim_text(line.substr(0, service_pos));
+        const size_t first_space = label.find_first_of(" \t");
+        bool in_use = false;
+        if (first_space != std::string::npos) {
+            const std::string flags = label.substr(0, first_space);
+            const bool marker = !flags.empty() &&
+                std::all_of(flags.begin(), flags.end(), [](char ch) { return ch == '*' || ch == 'A' || ch == 'O' || ch == 'C' || ch == 'R'; });
+            if (marker) {
+                in_use = flags.find('C') != std::string::npos;
+                label = trim_text(label.substr(first_space + 1));
+            }
+        }
+        if (label.empty()) return false;
+        const bool open = service.find("_managed_none") != std::string::npos ||
+                          service.find("_adhoc_none") != std::string::npos;
+        net = WifiNet{label, 0, open ? "" : "secured", in_use, "", false};
+        net.service_id = service;
+        net.details = "ConnMan service: " + service + (open ? "  Security: Open" : "  Security: secured");
+        return true;
+    }
+
     static std::vector<std::string> split_escaped(const std::string& s, char sep) {
         std::vector<std::string> out;
         std::string cur;
@@ -351,18 +450,54 @@ private:
                 }
             } else if (sec == "===SYSNET===") {
                 auto cols = split_escaped(line, ':');
-                if (cols.size() >= 2 && cols[0] != "lo") {
-                    if (cols[0].rfind("wl", 0) == 0) {
+                if (cols.size() >= 3 && cols[0] != "lo") {
+                    if (cols[2] == "wifi") {
                         wifi_iface = cols[0];
-                    } else if (cols[0].rfind("en", 0) == 0 || cols[0].rfind("eth", 0) == 0) {
+                    } else {
                         WiredIf w;
                         w.iface = cols[0];
                         w.connected = (cols[1] == "up");
                         w.enabled = (cols[1] == "up");
                         w.show_settings = old_wired_set[w.iface];
-                        w.details = "State: " + cols[1] + (cols.size() > 2 ? "  MAC: " + cols[2] : "");
+                        w.can_toggle = (nm != NMType::ConnMan);
+                        w.details = "State: " + cols[1];
                         wired.push_back(std::move(w));
                     }
+                }
+            } else if (sec == "===NETWORKD===") {
+                std::istringstream ls(line);
+                std::string index, iface, type, operational, setup;
+                if (ls >> index >> iface >> type >> operational >> setup) {
+                    for (auto& w : wired) {
+                        if (w.iface != iface) continue;
+                        w.connected = operational == "routable" || operational == "degraded" ||
+                                      operational == "carrier" || operational == "enslaved";
+                        w.enabled = operational != "off";
+                        w.details = "systemd-networkd: " + operational + " / " + setup;
+                        break;
+                    }
+                }
+            } else if (sec == "===IWCTL===") {
+                if (line.rfind("IFACE:", 0) == 0) {
+                    wifi_iface = line.substr(6);
+                } else {
+                    WifiNet net;
+                    if (parse_iwd_network_line(line, net)) {
+                        auto it = std::find_if(wifis.begin(), wifis.end(), [&](const WifiNet& n) { return n.ssid == net.ssid; });
+                        if (it == wifis.end()) wifis.push_back(std::move(net));
+                        else {
+                            it->in_use = it->in_use || net.in_use;
+                            it->signal = std::max(it->signal, net.signal);
+                            if (!net.security.empty()) it->security = net.security;
+                        }
+                    }
+                }
+            } else if (sec == "===CONNMAN===") {
+                WifiNet net;
+                if (parse_connman_service_line(line, net)) {
+                    auto it = std::find_if(wifis.begin(), wifis.end(), [&](const WifiNet& n) { return n.service_id == net.service_id; });
+                    if (it == wifis.end()) wifis.push_back(std::move(net));
+                    else it->in_use = it->in_use || net.in_use;
                 }
             } else if (sec == "===WIFI===") {
                 auto cols = split_escaped(line, ':');
