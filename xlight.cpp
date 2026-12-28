@@ -1526,14 +1526,22 @@ int main(int argc, char** argv) {
         std::vector<pollfd> pfds;
         pfds.push_back({xfd, POLLIN, 0});
         wm().async.append_pollfds(pfds);
+        taskbar.append_pollfds(pfds);
 
-        int ret = poll(pfds.data(), (nfds_t)pfds.size(), ui::ctx().sched.timeout_ms(anim::now_ms()));
+        int timeout = ui::ctx().sched.timeout_ms(anim::now_ms());
+        const int network_timeout = taskbar.async_timeout_ms();
+        if (network_timeout >= 0)
+            timeout = timeout < 0 ? network_timeout : std::min(timeout, network_timeout);
+
+        int ret = poll(pfds.data(), (nfds_t)pfds.size(), timeout);
         if (ret > 0) {
             bool async_ready = false;
             for (size_t i = 1; i < pfds.size(); ++i)
                 async_ready = async_ready || pfds[i].revents != 0;
             if (async_ready) wm().async.handle_poll();
+            taskbar.handle_async_poll();
         }
+        taskbar.tick_async();
     }
 
     alt_tab.cancel();
