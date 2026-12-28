@@ -1,7 +1,9 @@
 // privilege.hpp - Shared PolicyKit elevation for privileged Start Menu / Settings actions.
 #pragma once
 
+#include <cerrno>
 #include <cstdlib>
+#include <limits.h>
 #include <poll.h>
 #include <string>
 #include <unistd.h>
@@ -20,7 +22,7 @@ inline std::string find_executable_in_path(const std::string& name) {
         const size_t end = path.find(':', start);
         const std::string dir = path.substr(start, end == std::string::npos ? std::string::npos : end - start);
         const std::string candidate = (dir.empty() ? "." : dir) + "/" + name;
-        if (access(candidate.c_str(), X_OK) == 0) return candidate;
+        if (access(candidate.c_str(), X_OK) == 0) {\n            char resolved[PATH_MAX];\n            if (realpath(candidate.c_str(), resolved)) return resolved;\n        }
         if (end == std::string::npos) break;
         start = end + 1;
     }
