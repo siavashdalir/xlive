@@ -45,6 +45,14 @@ class ConnectivityBootstrapTests(unittest.TestCase):
         self.assertIn("must not be placed in command-line arguments", HANDOUT)
         self.assertIn("Remmina", HANDOUT)
 
+    def test_networking_recipe_escapes_shell_variables_for_make(self):
+        start = MAKEFILE.index("\\nensure-networking:\\n") + 1
+        end = MAKEFILE.index("\\n\\nensure-connectivity:", start)
+        target = MAKEFILE[start:end]
+        self.assertIn('$wifi_active', target)
+        self.assertIn('$active', target)
+        self.assertNotRegex(target, r'(?<!\\$)\\$(?:wifi_active|active)\\b')
+
     def test_makefile_recipe_parses_and_shell_syntax_is_valid(self):
         result = subprocess.run(
             ["make", "-n", "ensure-connectivity"],
