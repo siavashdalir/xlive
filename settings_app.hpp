@@ -28,7 +28,7 @@ class SettingsApp {
     struct Nav { const char* title; const char* keywords; int view_page; };
     static const std::array<Nav,14>& nav() {
         static const std::array<Nav,14> v{{
-            {"System", "overview date time region language startup default apps about", 3},
+            {"Time, Region & Language", "time date clock timezone time zone region locale language startup defaults", 3},
             {"Displays", "monitor resolution refresh rate brightness night light", -1},
             {"Appearance & Personalization", "theme light dark automatic high contrast accent wallpaper icons cursor fonts", 1},
             {"Network & Internet", "wifi wired vpn proxy hotspot", -1},
