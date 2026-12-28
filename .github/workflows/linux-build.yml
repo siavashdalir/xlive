@@ -31,6 +31,9 @@ jobs:
       - name: Test networking dependency bootstrap
         run: python3 -m unittest discover -s tests -p 'test_makefile_networking.py' -v
 
+      - name: Test network popup provider routing
+        run: python3 -m unittest discover -s tests -p 'test_network_popup_providers.py' -v
+
       - name: Test networking credential flow
         run: python3 -m unittest discover -s tests -p 'test_network_password_flow.py' -v
 
