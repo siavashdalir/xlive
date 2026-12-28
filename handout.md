@@ -38,7 +38,7 @@ This handout gives AI assistants sufficient project context to modify Xlight wit
 - Interruptible animation scheduler with a global reduced-motion preference
 - Runtime semantic theme registry with Dark, Light, Automatic, High-Contrast, Neutral/Cool/Warm palettes, and custom accent support
 - Shared retained control library for settings rows, toggles, sliders, segmented selectors, pickers, checkboxes/radios, device rows, and capability/error states
-- Centered Windows-style taskbar with one app-group entry per application, persistent per-app left/right placement, expanded/collapsed indicators, system controls, group popups, and context actions
+- Centered Windows-style taskbar with stable application identity labels (desktop-entry name/executable identity, independent of the focused window title), one app-group entry per application, persistent per-app left/right placement, expanded/collapsed indicators, system controls, a flat headerless 360px-max scrollable group picker with focused/hover row states and dividers, and context actions including batched close-all and fullscreen-aware wording
 - MRU Alt+Tab window switcher
 - Configurable global keyboard, media, modifier-tap, and mouse shortcut engine
 - Native standalone, single-instance, multi-tab File Explorer (`xlight-files`) with 7-Zip integration and XDND v5 drag-and-drop
@@ -59,6 +59,9 @@ This handout gives AI assistants sufficient project context to modify Xlight wit
 - Each popup or major feature should remain in its own header
 - All editable single-line UI controls use `fw::InputBox`; mouse activation explicitly assigns X11 keyboard focus to the owning client window, rather than relying only on the widget's logical focus flag
 - All Cairo text, arc, circle, and rounded-rectangle drawing uses `fw::Cairo`
+- Taskbar group labels represent the application identity (desktop-entry display name when available, otherwise executable/WM_CLASS identity); individual window titles remain inside the group picker and never replace the app label when focus changes.
+- The task-group popup is headerless and flat: 420px wide, 360px maximum height, 48px rows, wheel scrolling, a focused-row selection fill/accent, a separate hover fill, and bottom dividers except after the final group member. It displays only each member's icon and window title.
+- Group Close All queues graceful `WM_DELETE_WINDOW` requests for every distinct member client and flushes the X connection as one batch; clients without the protocol are terminated through the WM's fallback path.
 - `fw::Cairo` renders text with PangoCairo for UTF-8, complex-script shaping, bidirectional layout, glyph-aware measurement/ellipsis, and system font fallback
 - Normal UI phrases pass through SQLite localization; dynamic titles, filenames, and tooltip content use raw shaped text and are never translated
 - Theme changes invalidate every registered `ui::Canvas` and refresh its X11 background/border immediately
