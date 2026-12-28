@@ -60,7 +60,7 @@ PORTAL_SESSION_FILE := $(PORTAL_SESSION_DIR)/xlight.desktop
 all: ensure-build-deps
 	$(MAKE) --no-print-directory all-build
 
-all-build: ensure-sqlite languages.sqlite3 xlight ensure-dbus xlight-files xlight-gtk-picker.so ensure-picom $(PICOM_GENERATED) install-picom-user-conf install-user-desktop
+all-build: ensure-sqlite ensure-7zip languages.sqlite3 xlight ensure-dbus xlight-files xlight-gtk-picker.so ensure-picom $(PICOM_GENERATED) install-picom-user-conf install-user-desktop
 
 xlight: xlight.cpp $(HEADERS) languages.sqlite3 | ensure-sqlite ensure-dbus
 	@DBUS_FLAGS=""; DBUS_LIBS=""; \
@@ -97,6 +97,28 @@ ensure-build-deps:
 	  fi; \
 	fi; \
 	command -v $(CXX) >/dev/null 2>&1 && command -v $(CC) >/dev/null 2>&1 && command -v pkg-config >/dev/null 2>&1 && pkg-config --exists x11 cairo || { echo "ERROR: core build dependencies are still unavailable after installation." >&2; exit 1; }
+
+
+# 7-Zip powers Explorer archive listing, testing, compression and extraction.
+ensure-7zip:
+	@if ! command -v 7z >/dev/null 2>&1; then \
+		echo "7-Zip command (7z) not found, installing..."; \
+		if command -v apt-get >/dev/null 2>&1; then \
+			$(SUDO) apt-get update && $(SUDO) apt-get install -y 7zip; \
+		elif command -v pacman >/dev/null 2>&1; then \
+			$(SUDO) pacman -S --needed --noconfirm 7zip; \
+		elif command -v dnf >/dev/null 2>&1; then \
+			$(SUDO) dnf install -y 7zip; \
+		elif command -v zypper >/dev/null 2>&1; then \
+			$(SUDO) zypper install -y 7zip; \
+		elif command -v apk >/dev/null 2>&1; then \
+			$(SUDO) apk add 7zip; \
+		else \
+			echo "ERROR: unsupported package manager. Install the 7-Zip command (7z) manually." >&2; exit 1; \
+		fi; \
+	fi; \
+	command -v 7z >/dev/null 2>&1 || { echo "ERROR: 7-Zip installation did not provide the '7z' command." >&2; exit 1; }
+
 
 ensure-sqlite:
 	@if ! command -v sqlite3 >/dev/null 2>&1 || ! pkg-config --exists sqlite3 2>/dev/null; then \
@@ -394,7 +416,7 @@ diagnose-file-picker: install-file-picker
 clean:
 	rm -f xlight xlight-files xlight-gtk-picker.so gtk3-picker-smoke $(PICOM_GENERATED)
 
-.PHONY: all all-build ensure-build-deps ensure-sqlite ensure-dbus ensure-picom ensure-file-portal-runtime ensure-gtk3-picker-build-deps \
+.PHONY: all all-build ensure-build-deps ensure-7zip ensure-sqlite ensure-dbus ensure-picom ensure-file-portal-runtime ensure-gtk3-picker-build-deps \
         install-picom-user-conf install-user-desktop build-as-user install-binaries \
         install-file-picker install-gtk3-picker install-firefox-portal-preference ensure-qt-portal-themes diagnose-file-picker install clean
 
