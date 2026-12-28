@@ -43,7 +43,7 @@ This handout gives AI assistants sufficient project context to modify Xlight wit
 - Configurable global keyboard, media, modifier-tap, and mouse shortcut engine
 - Native standalone, single-instance, multi-tab File Explorer (`xlight-files`) with 7-Zip integration and XDND v5 drag-and-drop
 - SQLite-backed multilingual UI system
-- Settings interface for Appearance, taskbar, time/region/language, shortcuts, devices/drivers, and WM reload
+- Settings interface for Appearance, taskbar, Time, Region & Language, shortcuts, devices/drivers, and WM reload
 - Phase B service modules for RandR display discovery/preview rollback, NetworkManager Wi-Fi with a D-Bus SecretAgent, and conservative polkit-agent handoff
 
 ### Architectural Constraints
@@ -423,7 +423,7 @@ Shared utilities:
 | `popup_task_group.hpp` | Application-group popup, child-window selection, group actions, outside-click dismissal |
 | `popup_task_actions.hpp` | Per-app/group context menu: minimize, maximize, fullscreen, close, force quit, pin/unpin |
 | `start_menu.hpp` | Searchable installed applications, Settings host |
-| `settings_ui.hpp` | Appearance, taskbar/time/region/language, shortcuts/devices navigation and reload |
+| `settings_ui.hpp` | Appearance, taskbar/time/region/language, shortcuts/devices navigation and reload; cross-distribution locale/timezone application |
 | `settings_shortcuts.hpp` | Shortcut editor and recording |
 | `settings_drivers.hpp` | Device scanning, driver/packages/updates/actions |
 | `popup_volume.hpp` | Volume and mute via `wpctl`/`pactl`/`amixer` |
@@ -602,6 +602,14 @@ See `LANGUAGES.md` for schema and locale addition procedures.
 
 **Important distinction:** Keyboard layout selection (`popup_lang.hpp`) and application UI locale selection (`language.hpp`) are separate systems.
 
+### Time, Region & Language Settings
+- The sidebar entry is named **Time, Region & Language** and opens the shared time/region/language settings page.
+- Read the effective timezone from the `/etc/localtime` zoneinfo symlink first; use `/etc/timezone` only as a fallback because it can be stale.
+- Apply timezones through `timedatectl set-timezone` when it succeeds. If `timedated` is unavailable or unusable, validate the selected zone under `/usr/share/zoneinfo`, then update `/etc/localtime` and `/etc/timezone` as a root-authorized fallback.
+- Read the system `LANG` from both Debian/Ubuntu `/etc/default/locale` and systemd-style `/etc/locale.conf`.
+- On Debian/Ubuntu, generate the selected locale with `locale-gen` when available and persist it with `update-locale` (which maintains `/etc/default/locale`). On other systemd distributions, use `localectl set-locale`; retain a file-based fallback only when neither tool exists.
+- All privileged changes continue through the native Xlive authentication modal. Command failures must remain visible in the settings status rather than being reported as successful.
+
 ---
 
 ## 7. Critical Development Rules & Gotchas
@@ -667,6 +675,7 @@ Historical changes are incorporated into the main sections. This log retains con
 | #32 | `Makefile`, `settings_drivers.hpp`, `handout.md` | Fixed shell variable escaping (`$$agent`, `$$agent_found`) in `Makefile` `ensure-polkit` target and added PolicyKit authentication agent detection (`policykit-1-gnome` / `polkit-gnome`) to `DevicesPanel` Missing Components. |
 | #33 | `Makefile`, `polkit_agent.hpp`, `settings_drivers.hpp`, `handout.md` | Added Debian/Ubuntu path `/usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1` to `known_executables()` in `polkit_agent.hpp`, `Makefile`, and `settings_drivers.hpp`, and wired `ensure-polkit` as an order prerequisite for the `xlight` target. |
 | #34 | `privilege.hpp`, `settings_drivers.hpp`, `settings_ui.hpp`, `settings_app.hpp`, `start_menu.hpp`, `Makefile`, `handout.md` | Replaced PolicyKit (`pkexec` / `ensure-polkit`) in Settings & Drivers with Xlive's native `AuthModal` (`sudo -S` / `su` with masked `fw::InputBox`), removed `ensure-polkit` and PolicyKit agent detection from `Makefile` and `DevicesPanel`, and guarded outside-click/key handling so Settings remains open when the sudo prompt is displayed and resolved. |
+| #35 | `settings_app.hpp`, `settings_ui.hpp`, `tests/test_time_region_settings.py`, `.github/workflows/linux-build.yml`, `handout.md` | Restored the Time, Region & Language sidebar identity; made timezone reads prefer the effective `/etc/localtime` zoneinfo link; added a validated zoneinfo fallback when `timedatectl` cannot apply a timezone; added Debian/Ubuntu `locale-gen` + `update-locale` handling and support for reading both `/etc/default/locale` and `/etc/locale.conf`. |
 ### Future Updates
 For every architectural or documented behavior change:
 1. Update the affected main section(s)
