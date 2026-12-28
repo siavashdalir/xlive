@@ -72,6 +72,11 @@ class NetworkingBootstrapTests(unittest.TestCase):
     def test_ci_can_skip_host_network_mutations(self):
         self.assertIn("XLIVE_SKIP_NETWORK_BOOTSTRAP", networking_target())
 
+    def test_make_escaped_shell_expansions_survive_make(self):
+        target = networking_target()
+        for marker in ('$manager', '$need_install', '${XLIVE_SKIP_NETWORK_BOOTSTRAP:-0}', '$(ip -o link show', '$2 != "lo"'):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, target)
     def test_makefile_recipe_parses_and_shell_syntax_is_valid(self):
         result = subprocess.run(
             ["make", "-n", "ensure-networking"],
@@ -84,6 +89,9 @@ class NetworkingBootstrapTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("NetworkManager", result.stdout)
         self.assertIn("wickedd", result.stdout)
+        self.assertIn("$(ip -o link show", result.stdout)
+        self.assertIn("$2 != \"lo\"", result.stdout)
+        self.assertIn("${XLIVE_SKIP_NETWORK_BOOTSTRAP:-0}", result.stdout)
         shell_check = subprocess.run(["sh", "-n"], input=result.stdout, text=True, check=False)
         self.assertEqual(shell_check.returncode, 0, result.stdout)
 
