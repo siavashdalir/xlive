@@ -75,6 +75,7 @@ public:
     void reset() {
         close_wallpaper_picker();
         auth_modal.reset();
+        auth_modal.set_host_window(None);
         page = Page::Main;
         hover_idx = -1;
         ntp_input.set_focused(false);
@@ -237,6 +238,7 @@ public:
 
     bool handle_xevent(Window win, XEvent& ev) {
         host_window_ = win;
+        auth_modal.set_host_window(win);
         if (auth_modal.is_open()) {
             return auth_modal.handle_xevent(win, ev);
         }
