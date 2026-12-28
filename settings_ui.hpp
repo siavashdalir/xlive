@@ -24,6 +24,7 @@
 #include "settings_shortcuts.hpp"
 #include "settings_appearance.hpp"
 #include "sys_utils.hpp"
+#include "privilege.hpp"
 #include "wm_types.hpp"
 
 enum class TaskbarSide { Bottom, Top };
@@ -604,9 +605,7 @@ private:
     void wake() { if (on_wake_anim) on_wake_anim(); }
 
     static std::string shell_cmd_priv(const std::string& inner) {
-        if (geteuid() == 0) return inner;
-        return "if command -v pkexec >/dev/null 2>&1; then pkexec sh -c " + sysutil::shell_quote(inner) +
-               "; else sudo -n sh -c " + sysutil::shell_quote(inner) + "; fi";
+        return xlight::services::privileged_shell_command(inner);
     }
 
     static std::string read_cur_timezone() {
