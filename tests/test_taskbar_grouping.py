@@ -61,6 +61,7 @@ class TaskbarGroupingTests(unittest.TestCase):
         self.assertIn("cairo_set_source_surface(cr, frame->icon", GROUP_POPUP)
         self.assertIn("wm().close_popup(this)", GROUP_POPUP)
         self.assertIn("frames.size() <= 1", GROUP_POPUP)
+        self.assertNotIn("group_popup.on_action", TASKBAR)
 
     def test_context_menu_has_single_and_group_actions(self):
         for action in ("Minimize", "ToggleMaximize", "ToggleFullscreen", "Close", "ForceQuit", "TogglePin", "More"):
