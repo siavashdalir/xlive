@@ -563,12 +563,13 @@ static void send_configure(Frame* f) {
 }
 
 static void layout(Frame* f) {
-    f->cv->resize(std::max(1, f->w), std::max(1, f->th));
     if (f->th == 0) {
+        f->cv->resize(1, 1);
         for (auto* wd : {(ui::Widget*)f->bmin, (ui::Widget*)f->bmax, (ui::Widget*)f->bclose, (ui::Widget*)f->label})
             wd->r = {};
         return;
     }
+    f->cv->resize(std::max(1, f->w), f->th);
     int y = (TH - BTN) / 2, x = f->w - 8 - BTN;
     f->bclose->r = {x, y, BTN, BTN}; x -= BTN + 4;
     f->bmax->r   = {x, y, BTN, BTN}; x -= BTN + 4;
