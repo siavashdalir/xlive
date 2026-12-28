@@ -431,12 +431,13 @@ The taskbar consumes `theme::active_tokens()` at draw time. The shared `theme::n
 `settings_drivers.hpp` implements `DevicesPanel`:
 - Asynchronous PCI scanning via `lspci -vmm -nn -k`
 - USB discovery via `/sys/bus/usb/devices/*`
+- System & GPU performance component detection (`SYS` entries): checks CPU microcode (`intel-microcode`/`amd64-microcode`), `linux-firmware`, Intel `thermald`, Intel VA-API drivers (`i965-va-driver-shaders` for Gen 4–7.5 or `intel-media-va-driver-non-free`/`intel-media-va-driver` for Gen 8+), Mesa VA-API/VDPAU/DRI (`mesa-va-drivers`, `mesa-vdpau-drivers`, `libgl1-mesa-dri`), `vainfo`, `gstreamer1.0-vaapi`, and `switcheroo-control` on multi-GPU systems
 - Kernel driver analysis via `modinfo`
 - Package ownership via `dpkg-query`/`pacman`/`rpm`
 - Recommended drivers via `ubuntu-drivers`
 - Update checks via `apt`/`pacman`/`dnf`/`zypper`
-- All/Issues/PCI/USB filters and `fw::InputBox` search
-- Scan, Check Updates, Install/Update/Load, Update All
+- All/Issues/PCI/USB/Components filters and `fw::InputBox` search
+- Scan, Check Updates, Install/Update/Load, Install Missing, Update All
 - Animated busy indicator
 - Privileged actions through the shared PolicyKit elevation boundary and asynchronous execution; the desktop authentication agent presents the password dialog, with no `sudo -n` fallback
 
@@ -638,6 +639,7 @@ Historical changes are incorporated into the main sections. This log retains con
 | #29 | `Makefile`, `handout.md` | Added mandatory dependency-change auditing: every new source/header/test/integration dependency must be classified, integrated into package-manager bootstrap or optional feature detection, tested, and documented in the same change. |
 | #30 | `Makefile`, `handout.md` | Added an `ensure-7zip` bootstrap target to install and verify the `7z` command across supported package managers; wired it into the normal build and documented the Explorer archive runtime dependency. |
 
+| #31 | `settings_drivers.hpp`, `handout.md` | Added Missing Components (`SYS`) scanning to `DevicesPanel` for CPU microcode, firmware, thermal management, Intel/Mesa VA-API & VDPAU hardware video acceleration, OpenGL DRI, `vainfo`, GStreamer VA-API, and `switcheroo-control`, plus `Components` filter chip and `Install Missing (N)` batch action. |
 ### Future Updates
 For every architectural or documented behavior change:
 1. Update the affected main section(s)

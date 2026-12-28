@@ -81,6 +81,10 @@ xlight_session_run() {
             XDG_DATA_DIRS PATH DISPLAY XAUTHORITY XDG_RUNTIME_DIR \
             GTK_USE_PORTAL=1 \
             GTK3_MODULES="${GTK3_MODULES:-}" >/dev/null 2>&1 || true
+        if [ -n "${XDG_DESKTOP_PORTAL_DIR:-}" ]; then
+            dbus-update-activation-environment --systemd \
+                XDG_DESKTOP_PORTAL_DIR="$XDG_DESKTOP_PORTAL_DIR" >/dev/null 2>&1 || true
+        fi
     fi
 
     if [ "$_xlight_private_bus" -eq 0 ] &&
@@ -89,6 +93,9 @@ xlight_session_run() {
         # GIO_USE_PORTALS is a GLib testing/debug override, not a production
         # desktop policy. Remove stale systemd-user overrides and do not set it.
         systemctl --user unset-environment GIO_USE_PORTALS >/dev/null 2>&1 || true
+        if [ -z "${XDG_DESKTOP_PORTAL_DIR:-}" ]; then
+            systemctl --user unset-environment XDG_DESKTOP_PORTAL_DIR >/dev/null 2>&1 || true
+        fi
         # This is harmless if the user manager or the portal unit is absent.
         systemctl --user try-restart xdg-desktop-portal.service >/dev/null 2>&1 || true
     fi

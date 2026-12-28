@@ -132,15 +132,16 @@ public:
         // Top filter chips + Scan / Check Updates buttons
         int issues = count_issues();
         int updates = count_updates();
-        std::string f_labels[4] = {
+        std::string f_labels[5] = {
             "All",
             issues > 0 ? ("Issues (" + std::to_string(issues) + ")") : "Issues",
             "PCI",
-            "USB"
+            "USB",
+            "Components"
         };
-        int f_widths[4] = {38, issues > 0 ? 74 : 52, 36, 38};
+        int f_widths[5] = {38, issues > 0 ? 74 : 52, 36, 38, 76};
         int cx = 14, cy = 54;
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < 5; i++) {
             r_filters[i] = {cx, cy, f_widths[i], 24};
             bool act = (filter_idx == i);
             bool hov = (hover_code == 10 + i);
@@ -253,7 +254,14 @@ public:
             c.text(tx, rr.y + 18, d.name, 11.5, theme::text_active, true);
 
             std::string sub1;
-            if (!d.driver.empty()) {
+            if (d.bus_type == "SYS") {
+                if (d.state == DriverState::MissingDriver || d.state == DriverState::DriverAvailable) {
+                    sub1 = "Recommended system component missing";
+                } else {
+                    sub1 = "Component: " + d.pkg;
+                    if (!d.version.empty()) sub1 += " (" + d.version + ")";
+                }
+            } else if (!d.driver.empty()) {
                 sub1 = "Driver: " + d.driver;
                 if (!d.version.empty()) sub1 += " (" + d.version + ")";
             } else if (!d.modules.empty()) {
@@ -303,12 +311,22 @@ public:
         c.text(16, bar_y + 16, sum, 10.5,
                issues > 0 ? ui::Color::hex(0xF5B841) : theme::text_inactive, issues > 0);
 
-        r_upd_all = {w - 14 - 102, bar_y, 102, 24};
+        int missing_pkgs = count_missing_pkgs();
+        int right_x = w - 14;
         if (updates > 0) {
+            r_upd_all = {right_x - 102, bar_y, 102, 24};
             std::string ulbl = "Update All (" + std::to_string(updates) + ")";
             draw_small_btn(cr, r_upd_all, ulbl.c_str(), true, hover_code == 22, busy);
+            right_x -= 108;
         } else {
             r_upd_all = {};
+        }
+        if (missing_pkgs > 0) {
+            r_install_all = {right_x - 122, bar_y, 122, 24};
+            std::string ilbl = "Install Missing (" + std::to_string(missing_pkgs) + ")";
+            draw_small_btn(cr, r_install_all, ilbl.c_str(), true, hover_code == 23, busy);
+        } else {
+            r_install_all = {};
         }
 
         // Bottom status bar with optional spinner
@@ -334,7 +352,7 @@ private:
     std::vector<ui::Rect> row_btn_rects;
 
     fw::InputBox search_box;
-    int filter_idx = 0; // 0: All, 1: Issues, 2: PCI, 3: USB
+    int filter_idx = 0; // 0: All, 1: Issues, 2: PCI, 3: USB, 4: Components
     int hover_code = -1;
     int selected_idx = -1;
     int scroll_y = 0;
@@ -345,7 +363,7 @@ private:
     std::string pkg_mgr;
     std::string status_msg = "Scanning devices & drivers...";
 
-    ui::Rect r_filters[4]{}, r_scan_btn{}, r_sync_btn{}, r_list{}, r_upd_all{};
+    ui::Rect r_filters[5]{}, r_scan_btn{}, r_sync_btn{}, r_list{}, r_upd_all{}, r_install_all{};
 
     void redraw() { if (on_redraw) on_redraw(); }
     void wake() { if (on_wake_anim) on_wake_anim(); }
@@ -368,6 +386,17 @@ private:
         int n = 0;
         for (const auto& d : devices) {
             if (d.state == DriverState::UpdateAvailable && !d.pkg.empty()) n++;
+        }
+        return n;
+    }
+
+    int count_missing_pkgs() const {
+        int n = 0;
+        for (const auto& d : devices) {
+            if ((d.state == DriverState::MissingDriver || d.state == DriverState::DriverAvailable) &&
+                !d.candidate.empty() && d.candidate.rfind("modprobe:", 0) != 0) {
+                n++;
+            }
         }
         return n;
     }
@@ -396,6 +425,8 @@ private:
                 continue;
             } else if (filter_idx == 3 && d.bus_type != "USB") {
                 continue;
+            } else if (filter_idx == 4 && d.bus_type != "SYS") {
+                continue;
             }
             if (!q.empty()) {
                 if (sysutil::lower_str(d.name).find(q) == std::string::npos &&
@@ -413,10 +444,11 @@ private:
     }
 
     int hit_test(int x, int y) const {
-        for (int i = 0; i < 4; i++) if (r_filters[i].contains(x, y)) return 10 + i;
+        for (int i = 0; i < 5; i++) if (r_filters[i].contains(x, y)) return 10 + i;
         if (r_scan_btn.contains(x, y)) return 20;
         if (r_sync_btn.contains(x, y)) return 21;
         if (r_upd_all.w > 0 && r_upd_all.contains(x, y)) return 22;
+        if (r_install_all.w > 0 && r_install_all.contains(x, y)) return 23;
         if (r_list.contains(x, y)) {
             for (size_t fi = 0; fi < row_rects.size(); fi++) {
                 if (row_btn_rects[fi].w > 0 && row_btn_rects[fi].contains(x, y)) return 2000 + (int)fi;
@@ -428,7 +460,7 @@ private:
 
     bool on_click(int x, int y) {
         int h = hit_test(x, y);
-        if (h >= 10 && h <= 13) {
+        if (h >= 10 && h <= 14) {
             filter_idx = h - 10;
             scroll_y = 0;
             rebuild_filter();
@@ -438,6 +470,7 @@ private:
         if (h == 20 && !busy) { start_scan(false); return true; }
         if (h == 21 && !busy) { start_scan(true); return true; }
         if (h == 22 && !busy) { update_all(); return true; }
+        if (h == 23 && !busy) { install_missing(); return true; }
         if (h >= 2000 && h < 3000 && !busy) {
             int fi = h - 2000;
             if (fi >= 0 && fi < (int)filtered.size()) {
@@ -543,6 +576,49 @@ is_pkg_installed() {
         zypper) rpm -q "$1" >/dev/null 2>&1 ;;
         *) return 1 ;;
     esac
+}
+
+pkg_exists() {
+    case "$PM" in
+        apt) apt-cache show "$1" >/dev/null 2>&1 ;;
+        pacman) pacman -Si "$1" >/dev/null 2>&1 ;;
+        dnf) dnf info -q "$1" >/dev/null 2>&1 ;;
+        zypper) zypper -q info "$1" >/dev/null 2>&1 ;;
+        *) return 1 ;;
+    esac
+}
+
+pkg_installed_ver() {
+    case "$PM" in
+        apt) dpkg-query -W -f='${Version}' "$1" 2>/dev/null ;;
+        pacman) pacman -Q "$1" 2>/dev/null | awk '{print $2}' ;;
+        dnf|zypper) rpm -q --qf '%{VERSION}-%{RELEASE}' "$1" 2>/dev/null ;;
+    esac
+}
+
+emit_component() {
+    bid="$1"; cat="$2"; name="$3"; pkg="$4"
+    [ -z "$pkg" ] && return
+    [ -z "$PM" ] && return
+    ver=""; st="MISSING"; cand=""
+    if is_pkg_installed "$pkg"; then
+        ver=$(pkg_installed_ver "$pkg")
+        st="INSTALLED"
+        uv=$(pkg_upgrade_ver "$pkg")
+        if [ -n "$uv" ]; then
+            st="UPDATE"
+            cand="$uv"
+        fi
+    else
+        if pkg_exists "$pkg"; then
+            st="MISSING"
+            cand="$pkg"
+        else
+            return
+        fi
+    fi
+    printf 'SYS\t%s\t%s\t%s\t\t%s\t\t%s\t%s\t%s\n' \
+        "$bid" "$cat" "$name" "$ver" "$pkg" "$st" "$cand"
 }
 
 pkg_upgrade_ver() {
@@ -741,6 +817,138 @@ for udir in /sys/bus/usb/devices/[0-9]*; do
     if [ "$has_if" -eq 0 ] && [ "$bcls" = "09" ]; then first_drv="hub"; fi
     emit_device "USB" "$uname_b [$uvid:$udid]" "$ucat" "$dname" "$first_drv" "" "$umod"
 done
+
+if [ -n "$PM" ]; then
+    cpu_vendor=$(awk -F: '/^vendor_id/{gsub(/^[ \t]+|[ \t]+$/,"",$2); print $2; exit}' /proc/cpuinfo 2>/dev/null)
+    case "$cpu_vendor" in
+        GenuineIntel)
+            case "$PM" in
+                apt|dnf) emit_component "CPU Microcode" "System" "Intel CPU Microcode" "intel-microcode" ;;
+                pacman)  emit_component "CPU Microcode" "System" "Intel CPU Microcode" "intel-ucode" ;;
+                zypper)  emit_component "CPU Microcode" "System" "Intel CPU Microcode" "ucode-intel" ;;
+            esac
+            emit_component "Thermal Control" "System" "Intel Thermal Management Daemon" "thermald"
+            ;;
+        AuthenticAMD)
+            case "$PM" in
+                apt)    emit_component "CPU Microcode" "System" "AMD CPU Microcode" "amd64-microcode" ;;
+                pacman) emit_component "CPU Microcode" "System" "AMD CPU Microcode" "amd-ucode" ;;
+                dnf)    emit_component "CPU Microcode" "System" "AMD CPU Microcode" "amd-ucode-firmware" ;;
+                zypper) emit_component "CPU Microcode" "System" "AMD CPU Microcode" "ucode-amd" ;;
+            esac
+            ;;
+    esac
+
+    case "$PM" in
+        apt|pacman|dnf) emit_component "Firmware Blobs" "System" "Kernel Hardware Firmware" "linux-firmware" ;;
+        zypper)         emit_component "Firmware Blobs" "System" "Kernel Hardware Firmware" "kernel-firmware" ;;
+    esac
+
+    has_intel_gpu=0; intel_legacy_gpu=0; has_amd_gpu=0; has_nvidia_nouveau=0; gpu_count=0
+    for pdir in /sys/bus/pci/devices/*; do
+        [ -d "$pdir" ] || continue
+        pcls=$(cat "$pdir/class" 2>/dev/null)
+        case "$pcls" in
+            0x03*)
+                gpu_count=$((gpu_count + 1))
+                pvid=$(cat "$pdir/vendor" 2>/dev/null)
+                pdid=$(sed 's/^0x//' "$pdir/device" 2>/dev/null | tr 'A-F' 'a-f')
+                if [ "$pvid" = "0x8086" ]; then
+                    has_intel_gpu=1
+                    case "$pdid" in
+                        0042|0046|0102|0106|010a|0112|0116|0122|0126|0152|0156|015a|0162|0166|016a|0402|0406|040a|0412|0416|041a|041e|0422|0426|042a|0a02|0a06|0a0a|0a12|0a16|0a1a|0a1e|0a22|0a26|0a2a|0a2e|0c02|0c06|0c0a|0c12|0c16|0c1a|0c22|0c26|0c2a|0d02|0d06|0d0a|0d12|0d16|0d1a|0d22|0d26|0d2a|2a02|2a12|2a42|2e02|2e12|2e22|2e32|2e42|2e92)
+                            intel_legacy_gpu=1 ;;
+                    esac
+                elif [ "$pvid" = "0x1002" ]; then
+                    has_amd_gpu=1
+                elif [ "$pvid" = "0x10de" ]; then
+                    if [ -L "$pdir/driver" ] && [ "$(basename "$(readlink "$pdir/driver" 2>/dev/null)")" = "nouveau" ]; then
+                        has_nvidia_nouveau=1
+                    fi
+                fi
+                ;;
+        esac
+    done
+
+    if [ "$has_intel_gpu" -eq 1 ]; then
+        if [ "$intel_legacy_gpu" -eq 1 ]; then
+            case "$PM" in
+                apt)
+                    ipkg="i965-va-driver"
+                    if is_pkg_installed "i965-va-driver-shaders" || pkg_exists "i965-va-driver-shaders"; then
+                        ipkg="i965-va-driver-shaders"
+                    fi
+                    emit_component "Onboard GPU VA-API" "GPU" "Intel GPU Video Acceleration (VA-API i965)" "$ipkg"
+                    ;;
+                pacman|dnf|zypper)
+                    emit_component "Onboard GPU VA-API" "GPU" "Intel GPU Video Acceleration (VA-API i965)" "libva-intel-driver"
+                    ;;
+            esac
+        else
+            case "$PM" in
+                apt)
+                    ipkg="intel-media-va-driver"
+                    if is_pkg_installed "intel-media-va-driver-non-free" || pkg_exists "intel-media-va-driver-non-free"; then
+                        ipkg="intel-media-va-driver-non-free"
+                    fi
+                    emit_component "Onboard GPU VA-API" "GPU" "Intel GPU Video Acceleration (VA-API iHD)" "$ipkg"
+                    ;;
+                pacman|dnf)
+                    emit_component "Onboard GPU VA-API" "GPU" "Intel GPU Video Acceleration (VA-API iHD)" "intel-media-driver"
+                    ;;
+                zypper)
+                    emit_component "Onboard GPU VA-API" "GPU" "Intel GPU Video Acceleration (VA-API iHD)" "libva-intel-media-driver"
+                    ;;
+            esac
+        fi
+    fi
+
+    if [ "$has_amd_gpu" -eq 1 ] || [ "$has_nvidia_nouveau" -eq 1 ]; then
+        case "$PM" in
+            apt|dnf)
+                emit_component "GPU VA-API" "GPU" "Mesa Video Acceleration (VA-API)" "mesa-va-drivers"
+                emit_component "GPU VDPAU" "GPU" "Mesa Video Acceleration (VDPAU)" "mesa-vdpau-drivers"
+                ;;
+            pacman)
+                emit_component "GPU VA-API" "GPU" "Mesa Video Acceleration (VA-API)" "libva-mesa-driver"
+                emit_component "GPU VDPAU" "GPU" "Mesa Video Acceleration (VDPAU)" "mesa-vdpau"
+                ;;
+            zypper)
+                emit_component "GPU VA-API" "GPU" "Mesa Video Acceleration (VA-API)" "Mesa-libva"
+                emit_component "GPU VDPAU" "GPU" "Mesa Video Acceleration (VDPAU)" "Mesa-libvdpau"
+                ;;
+        esac
+    fi
+
+    if [ "$gpu_count" -ge 1 ]; then
+        case "$PM" in
+            apt)
+                emit_component "GPU OpenGL" "GPU" "Mesa OpenGL Hardware Rendering (DRI)" "libgl1-mesa-dri"
+                emit_component "GPU Diagnostics" "GPU" "VA-API Acceleration Info (vainfo)" "vainfo"
+                emit_component "Media Pipeline" "GPU" "GStreamer Hardware Video Acceleration" "gstreamer1.0-vaapi"
+                ;;
+            pacman)
+                emit_component "GPU OpenGL" "GPU" "Mesa OpenGL Hardware Rendering (DRI)" "mesa"
+                emit_component "GPU Diagnostics" "GPU" "VA-API Acceleration Info (vainfo)" "libva-utils"
+                emit_component "Media Pipeline" "GPU" "GStreamer Hardware Video Acceleration" "gstreamer-vaapi"
+                ;;
+            dnf)
+                emit_component "GPU OpenGL" "GPU" "Mesa OpenGL Hardware Rendering (DRI)" "mesa-dri-drivers"
+                emit_component "GPU Diagnostics" "GPU" "VA-API Acceleration Info (vainfo)" "libva-utils"
+                emit_component "Media Pipeline" "GPU" "GStreamer Hardware Video Acceleration" "gstreamer1-vaapi"
+                ;;
+            zypper)
+                emit_component "GPU OpenGL" "GPU" "Mesa OpenGL Hardware Rendering (DRI)" "Mesa-dri"
+                emit_component "GPU Diagnostics" "GPU" "VA-API Acceleration Info (vainfo)" "libva-utils"
+                emit_component "Media Pipeline" "GPU" "GStreamer Hardware Video Acceleration" "gstreamer-plugins-vaapi"
+                ;;
+        esac
+    fi
+
+    if [ "$gpu_count" -ge 2 ]; then
+        emit_component "Dual-GPU Power" "GPU" "Hybrid GPU Power & Switching Control" "switcheroo-control"
+    fi
+fi
 )SH";
         return path;
     }
@@ -805,7 +1013,7 @@ done
                 start = tab + 1;
             }
             if (cols.size() < 10) continue;
-            if (cols[0] != "PCI" && cols[0] != "USB") continue;
+            if (cols[0] != "PCI" && cols[0] != "USB" && cols[0] != "SYS") continue;
 
             DeviceItem item;
             item.bus_type  = cols[0];
@@ -895,6 +1103,27 @@ done
             return;
         }
         run_priv_action(inner, "Updating " + std::to_string(pkgs.size()) + " driver package(s)...");
+    }
+
+    void install_missing() {
+        if (busy) return;
+        std::set<std::string> uniq;
+        std::vector<std::string> pkgs;
+        for (const auto& d : devices) {
+            if ((d.state == DriverState::MissingDriver || d.state == DriverState::DriverAvailable) &&
+                !d.candidate.empty() && d.candidate.rfind("modprobe:", 0) != 0 &&
+                uniq.insert(d.candidate).second) {
+                pkgs.push_back(d.candidate);
+            }
+        }
+        if (pkgs.empty()) return;
+        std::string inner = build_pkg_install_cmd(pkgs, false);
+        if (inner.empty()) {
+            status_msg = "No supported package manager detected";
+            redraw();
+            return;
+        }
+        run_priv_action(inner, "Installing " + std::to_string(pkgs.size()) + " missing component(s)...");
     }
 
     void run_priv_action(const std::string& inner, const std::string& busy_txt) {
