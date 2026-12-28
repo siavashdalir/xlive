@@ -25,7 +25,8 @@ class ConnectivityBootstrapTests(unittest.TestCase):
     def test_standalone_vpn_and_remote_desktop_packages_are_declared(self):
         target = connectivity_target()
         for package in ("openvpn", "wireguard-tools", "strongswan", "xl2tpd",
-                        "openconnect", "remmina", "tigervnc"):
+                        "openconnect", "remmina", "remmina-plugin-rdp",
+                        "remmina-plugin-vnc", "remmina-plugin-spice", "tigervnc"):
             with self.subTest(package=package):
                 self.assertIn(package, target)
 
