@@ -60,9 +60,9 @@ PORTAL_SESSION_FILE := $(PORTAL_SESSION_DIR)/xlight.desktop
 all: ensure-build-deps
 	$(MAKE) --no-print-directory all-build
 
-all-build: ensure-build-deps ensure-sqlite ensure-7zip ensure-bluetooth languages.sqlite3 xlight ensure-dbus xlight-files xlight-gtk-picker.so ensure-picom $(PICOM_GENERATED) install-picom-user-conf install-user-desktop
+all-build: ensure-build-deps ensure-sqlite ensure-7zip ensure-bluetooth ensure-networking languages.sqlite3 xlight ensure-dbus xlight-files xlight-gtk-picker.so ensure-picom $(PICOM_GENERATED) install-picom-user-conf install-user-desktop
 
-xlight: xlight.cpp $(HEADERS) languages.sqlite3 | ensure-build-deps ensure-sqlite ensure-dbus ensure-bluetooth
+xlight: xlight.cpp $(HEADERS) languages.sqlite3 | ensure-build-deps ensure-sqlite ensure-dbus ensure-bluetooth ensure-networking
 	@DBUS_FLAGS=""; DBUS_LIBS=""; \
 	if pkg-config --exists dbus-1 2>/dev/null; then \
 		case " $(PKG_LIBS) " in *" dbus-1 "*) ;; *) DBUS_FLAGS="-DHAVE_DBUS $$(pkg-config --cflags dbus-1)"; DBUS_LIBS="$$(pkg-config --libs dbus-1)" ;; esac; \
@@ -166,6 +166,90 @@ ensure-bluetooth:
 	else \
 		echo "WARNING: BlueZ is installed, but no Bluetooth controller is currently visible. Check adapter hardware, kernel driver/firmware, rfkill, and the system D-Bus."; \
 	fi
+
+# The network popup supports NetworkManager, iwd, ConnMan, systemd-networkd,
+# and Wicked. Preserve an existing provider; install NetworkManager only when
+# none of those managers is present. The popup also uses iproute2's "ip" tool.
+ensure-networking:
+	@manager=none; active=0; \
+	if command -v nmcli >/dev/null 2>&1 && { pgrep -x NetworkManager >/dev/null 2>&1 || (command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet NetworkManager.service); }; then \
+		manager=NetworkManager; active=1; \
+	elif command -v iwctl >/dev/null 2>&1 && { pgrep -x iwd >/dev/null 2>&1 || (command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet iwd.service); }; then \
+		manager=iwd; active=1; \
+	elif command -v connmanctl >/dev/null 2>&1 && { pgrep -x connmand >/dev/null 2>&1 || (command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet connman.service); }; then \
+		manager=ConnMan; active=1; \
+	elif { pgrep -x wickedd >/dev/null 2>&1 || (command -v systemctl >/dev/null 2>&1 && { systemctl is-active --quiet wicked.service || systemctl is-active --quiet wickedd.service; }); }; then \
+		manager=Wicked; active=1; \
+	elif command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet systemd-networkd.service; then \
+		manager=systemd-networkd; active=1; \
+	elif [ -x /etc/init.d/networking ] && command -v ifquery >/dev/null 2>&1 && { (command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet networking.service) || (command -v service >/dev/null 2>&1 && service networking status >/dev/null 2>&1); }; then \
+		manager=ifupdown; active=1; \
+	elif command -v nmcli >/dev/null 2>&1; then \
+		manager=NetworkManager; \
+	elif command -v iwctl >/dev/null 2>&1; then \
+		manager=iwd; \
+	elif command -v connmanctl >/dev/null 2>&1; then \
+		manager=ConnMan; \
+	elif command -v wicked >/dev/null 2>&1; then \
+		manager=Wicked; \
+	elif [ -x /etc/init.d/networking ] && command -v ifquery >/dev/null 2>&1; then \
+		manager=ifupdown; \
+	fi; \
+	need_install=0; \
+	[ "$manager" != "none" ] || need_install=1; \
+	command -v ip >/dev/null 2>&1 || need_install=1; \
+	if [ "$need_install" -eq 1 ]; then \
+		echo "Network provider: $manager; installing missing network runtime components..."; \
+		if command -v apt-get >/dev/null 2>&1; then \
+			packages="iproute2"; [ "$manager" != "none" ] || packages="network-manager iproute2 wpasupplicant"; \
+			$(SUDO) apt-get update && $(SUDO) apt-get install -y $packages; \
+		elif command -v pacman >/dev/null 2>&1; then \
+			packages="iproute2"; [ "$manager" != "none" ] || packages="networkmanager iproute2 wpa_supplicant"; \
+			$(SUDO) pacman -S --needed --noconfirm $packages; \
+		elif command -v dnf >/dev/null 2>&1; then \
+			packages="iproute"; [ "$manager" != "none" ] || packages="NetworkManager NetworkManager-wifi iproute wpa_supplicant"; \
+			$(SUDO) dnf install -y $packages; \
+		elif command -v zypper >/dev/null 2>&1; then \
+			packages="iproute2"; [ "$manager" != "none" ] || packages="NetworkManager iproute2 wpa_supplicant"; \
+			$(SUDO) zypper install -y $packages; \
+		elif command -v apk >/dev/null 2>&1; then \
+			packages="iproute2"; [ "$manager" != "none" ] || packages="networkmanager networkmanager-cli networkmanager-wifi networkmanager-openrc iproute2 wpa_supplicant"; \
+			$(SUDO) apk add $packages; \
+		else \
+			echo "ERROR: unsupported package manager. Install a supported network manager and iproute2 manually." >&2; exit 1; \
+		fi; \
+	fi; \
+	command -v ip >/dev/null 2>&1 || { echo "ERROR: the 'ip' command is still unavailable; install iproute2." >&2; exit 1; }; \
+	if [ "$manager" = "none" ]; then manager=NetworkManager; active=0; fi; \
+	if [ "$manager" = "NetworkManager" ] && ! command -v nmcli >/dev/null 2>&1; then \
+		echo "ERROR: NetworkManager was selected but nmcli is unavailable after installation." >&2; exit 1; \
+	fi; \
+	service_unit=""; service_rc=""; \
+	case "$manager" in \
+		NetworkManager) service_unit="NetworkManager.service"; service_rc="networkmanager" ;; \
+		iwd) service_unit="iwd.service"; service_rc="iwd" ;; \
+		ConnMan) service_unit="connman.service"; service_rc="connman" ;; \
+		Wicked) service_unit="wicked.service"; service_rc="wicked" ;; \
+		ifupdown) service_unit="networking.service"; service_rc="networking" ;; \
+	esac; \
+	if [ "$active" -eq 0 ] && [ -n "$service_unit" ]; then \
+		if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then \
+			$(SUDO) systemctl enable "$service_unit" >/dev/null 2>&1 || echo "WARNING: could not enable $service_unit for startup."; \
+			$(SUDO) systemctl start "$service_unit" >/dev/null 2>&1 || echo "WARNING: could not start $service_unit in this session."; \
+		elif command -v rc-update >/dev/null 2>&1 && command -v rc-service >/dev/null 2>&1 && [ -x "/etc/init.d/$service_rc" ]; then \
+			$(SUDO) rc-update add "$service_rc" default >/dev/null 2>&1 || true; \
+			$(SUDO) rc-service "$service_rc" start >/dev/null 2>&1 || echo "WARNING: could not start the OpenRC $service_rc service."; \
+		elif command -v service >/dev/null 2>&1; then \
+			$(SUDO) service "$service_rc" start >/dev/null 2>&1 || echo "WARNING: could not start the $service_rc service."; \
+		fi; \
+	fi; \
+	interfaces="$(ip -o link show 2>/dev/null | awk -F': ' '$2 != "lo" {print $2}')"; \
+	if [ -n "$interfaces" ]; then \
+		echo "Network provider '$manager' detected; iproute2 is ready and host interfaces are visible."; \
+	else \
+		echo "WARNING: network software is installed, but no non-loopback network interface is visible. Check the adapter, kernel driver and firmware."; \
+	fi
+
 
 ensure-sqlite:
 	@if ! command -v sqlite3 >/dev/null 2>&1 || ! pkg-config --exists sqlite3 2>/dev/null; then \
@@ -464,7 +548,7 @@ diagnose-file-picker: install-file-picker
 clean:
 	rm -f xlight xlight-files xlight-gtk-picker.so gtk3-picker-smoke $(PICOM_GENERATED)
 
-.PHONY: all all-build ensure-build-deps ensure-7zip ensure-bluetooth ensure-sqlite ensure-dbus ensure-picom ensure-file-portal-runtime ensure-gtk3-picker-build-deps \
+.PHONY: all all-build ensure-build-deps ensure-7zip ensure-bluetooth ensure-networking ensure-sqlite ensure-dbus ensure-picom ensure-file-portal-runtime ensure-gtk3-picker-build-deps \
         install-picom-user-conf install-user-desktop build-as-user install-binaries \
         install-file-picker install-gtk3-picker install-firefox-portal-preference ensure-qt-portal-themes diagnose-file-picker install clean
 
