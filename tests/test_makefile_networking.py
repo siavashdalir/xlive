@@ -1,0 +1,92 @@
+import subprocess
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+MAKEFILE = (ROOT / "Makefile").read_text(encoding="utf-8")
+POPUP = (ROOT / "popup_network.hpp").read_text(encoding="utf-8")
+
+
+def networking_target():
+    start = MAKEFILE.index("\nensure-networking:\n") + 1
+    end = MAKEFILE.index("\n\nensure-sqlite:", start)
+    return MAKEFILE[start:end]
+
+
+class NetworkingBootstrapTests(unittest.TestCase):
+    def test_preserves_existing_supported_network_managers(self):
+        target = networking_target()
+        for marker in (
+            "command -v nmcli",
+            "command -v iwctl",
+            "command -v connmanctl",
+            "wickedd",
+            "systemd-networkd.service",
+            "ifquery --list",
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, target)
+        self.assertIn('nm_label = "Wicked"', POPUP)
+        self.assertIn('nm_label = "ifupdown"', POPUP)
+
+    def test_installs_networkmanager_only_when_no_provider_is_found(self):
+        target = networking_target()
+        self.assertIn('[ "$$manager" != "none" ] || need_install=1', target)
+        self.assertIn('if [ "$$manager" = "none" ]; then manager=NetworkManager', target)
+        self.assertIn("network-manager iproute2 wpasupplicant", target)
+        self.assertIn("networkmanager iproute2 wpa_supplicant", target)
+        self.assertIn("NetworkManager NetworkManager-wifi iproute wpa_supplicant", target)
+        self.assertIn("NetworkManager iproute2 wpa_supplicant", target)
+        self.assertIn("networkmanager networkmanager-cli networkmanager-wifi networkmanager-openrc", target)
+
+    def test_ensures_iproute_utility_even_when_another_manager_exists(self):
+        target = networking_target()
+        self.assertIn('command -v ip >/dev/null 2>&1 || need_install=1', target)
+        self.assertIn("command -v ip >/dev/null 2>&1 || { echo", target)
+        self.assertIn("ip -o link show", target)
+
+    def test_configures_the_selected_manager_service(self):
+        target = networking_target()
+        for marker in (
+            "NetworkManager.service",
+            "iwd.service",
+            "connman.service",
+            "wicked.service",
+            "systemctl enable",
+            "systemctl start",
+            "rc-update add",
+            "rc-service",
+            "service",
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, target)
+
+    def test_default_and_direct_builds_include_network_bootstrap(self):
+        all_build = next(line for line in MAKEFILE.splitlines() if line.startswith("all-build:"))
+        xlight = next(line for line in MAKEFILE.splitlines() if line.startswith("xlight:"))
+        phony = next(line for line in MAKEFILE.splitlines() if line.startswith(".PHONY:"))
+        self.assertIn("ensure-networking", all_build)
+        self.assertIn("ensure-networking", xlight)
+        self.assertIn("ensure-networking", phony)
+
+    def test_ci_can_skip_host_network_mutations(self):
+        self.assertIn("XLIVE_SKIP_NETWORK_BOOTSTRAP", networking_target())
+
+    def test_makefile_recipe_parses_and_shell_syntax_is_valid(self):
+        result = subprocess.run(
+            ["make", "-n", "ensure-networking"],
+            cwd=ROOT,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("NetworkManager", result.stdout)
+        self.assertIn("wickedd", result.stdout)
+        shell_check = subprocess.run(["sh", "-n"], input=result.stdout, text=True, check=False)
+        self.assertEqual(shell_check.returncode, 0, result.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
