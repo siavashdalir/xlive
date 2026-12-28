@@ -16,11 +16,13 @@ namespace xlight::services {
 inline std::string find_executable_in_path(const std::string& name) {
     const char* raw = std::getenv("PATH");
     if (!raw || !*raw) return {};
+
     const std::string path(raw);
     size_t start = 0;
     while (start <= path.size()) {
         const size_t end = path.find(':', start);
-        const std::string dir = path.substr(start, end == std::string::npos ? std::string::npos : end - start);
+        const std::string dir = path.substr(
+            start, end == std::string::npos ? std::string::npos : end - start);
         const std::string candidate = (dir.empty() ? "." : dir) + "/" + name;
         if (access(candidate.c_str(), X_OK) == 0) {
             char resolved[PATH_MAX];
@@ -52,11 +54,14 @@ inline bool ensure_session_polkit_agent(std::string* error = nullptr) {
             if (error) *error = supervisor.status().detail;
             return false;
         }
+
         const int fd = supervisor.exec_status_fd();
         if (fd >= 0) {
             pollfd pfd{fd, (short)(POLLIN | POLLHUP | POLLERR), 0};
             int rc;
-            do { rc = poll(&pfd, 1, 2000); } while (rc < 0 && errno == EINTR);
+            do {
+                rc = poll(&pfd, 1, 2000);
+            } while (rc < 0 && errno == EINTR);
             if (rc > 0) supervisor.dispatch_exec_status();
         }
     }
@@ -64,9 +69,12 @@ inline bool ensure_session_polkit_agent(std::string* error = nullptr) {
     status = supervisor.status();
     if (status.state == PolkitAgentSupervisor::State::LaunchedProcessUnverified)
         return true;
-    if (error) *error = status.detail.empty()
-        ? "No usable PolicyKit authentication agent is available in this desktop session."
-        : status.detail;
+
+    if (error) {
+        *error = status.detail.empty()
+            ? "No usable PolicyKit authentication agent is available in this desktop session."
+            : status.detail;
+    }
     return false;
 }
 
@@ -74,11 +82,13 @@ inline bool ensure_session_polkit_agent(std::string* error = nullptr) {
 // Xlight never collects, stores, or forwards the user's administrator password.
 inline std::string privileged_shell_command(const std::string& command) {
     if (geteuid() == 0) return command;
+
     std::string error;
     if (command.empty() || !ensure_session_polkit_agent(&error)) {
         if (error.empty()) error = "Refusing to execute an empty privileged operation.";
         return "printf '%s\\n' " + sysutil::shell_quote(error) + " >&2; exit 126";
     }
+
     const std::string pkexec = find_executable_in_path("pkexec");
     return sysutil::shell_quote(pkexec) + " /bin/sh -c " + sysutil::shell_quote(command);
 }
