@@ -60,6 +60,7 @@ This handout gives AI assistants sufficient project context to modify Xlight wit
 - All editable single-line UI controls use `fw::InputBox`; mouse activation explicitly assigns X11 keyboard focus to the owning client window, rather than relying only on the widget's logical focus flag
 - All Cairo text, arc, circle, and rounded-rectangle drawing uses `fw::Cairo`
 - Taskbar group labels represent the application identity (desktop-entry display name when available, otherwise executable/WM_CLASS identity); individual window titles remain inside the group picker and never replace the app label when focus changes.
+- The taskbar's application icon follows the app identity: a desktop-entry icon is preferred, with the first/main group member as fallback; it does not switch to whichever window is focused.
 - The task-group popup is headerless and flat: 420px wide, 360px maximum height, 48px rows, wheel scrolling, a focused-row selection fill/accent, a separate hover fill, and bottom dividers except after the final group member. It displays only each member's icon and window title.
 - Group Close All queues graceful `WM_DELETE_WINDOW` requests for every distinct member client and flushes the X connection as one batch; clients without the protocol are terminated through the WM's fallback path.
 - `fw::Cairo` renders text with PangoCairo for UTF-8, complex-script shaping, bidirectional layout, glyph-aware measurement/ellipsis, and system font fallback
