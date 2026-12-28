@@ -1,4 +1,4 @@
-// popup_network.hpp - OS Network Manager detector + wired / connected Wi-Fi / Wi-Fi scanner popup.
+// popup_network.hpp - independent Linux wired-network and Wi-Fi provider popup.
 #pragma once
 #include <X11/Xlib.h>
 #include <X11/keysym.h>
@@ -571,7 +571,7 @@ private:
         wm().async.run(cmd, [this](const std::string& output) {
             scanning = false;
             const std::string detail = trim_text(output);
-            if (!detail.empty()) status_message_ = detail.substr(0, 120);
+            status_message_ = detail.empty() ? "Network interface command completed." : detail.substr(0, 120);
             if (open_) refresh_async(false);
             if (cv) cv->invalidate_all();
         });
@@ -594,7 +594,7 @@ private:
         wm().async.run(cmd, [this](const std::string& output) {
             scanning = false;
             const std::string detail = trim_text(output);
-            if (!detail.empty()) status_message_ = detail.substr(0, 120);
+            status_message_ = detail.empty() ? "Wi-Fi disconnect request completed." : detail.substr(0, 120);
             if (open_) refresh_async(false);
             if (cv) cv->invalidate_all();
         });
@@ -735,9 +735,12 @@ private:
             if (cv) cv->invalidate_all();
             const std::string cmd = "iwctl station " + sysutil::shell_quote(wifi_iface) +
                                     " connect " + sysutil::shell_quote(ssid);
-            wm().async.run(cmd, [this](const std::string&) {
+            wm().async.run(cmd, [this](const std::string& output) {
                 scanning = false;
+                const std::string detail = trim_text(output);
+                status_message_ = detail.empty() ? "iwd connection request completed." : detail.substr(0, 120);
                 if (open_) refresh_async(false);
+                if (cv) cv->invalidate_all();
             });
             return;
         }
