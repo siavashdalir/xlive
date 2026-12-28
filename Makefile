@@ -199,56 +199,56 @@ ensure-networking:
 		manager=ifupdown; \
 	fi; \
 	need_install=0; \
-	[ "$manager" != "none" ] || need_install=1; \
+	[ "$$manager" != "none" ] || need_install=1; \
 	command -v ip >/dev/null 2>&1 || need_install=1; \
-	if [ "$need_install" -eq 1 ]; then \
-		echo "Network provider: $manager; installing missing network runtime components..."; \
+	if [ "$$need_install" -eq 1 ]; then \
+		echo "Network provider: $$manager; installing missing network runtime components..."; \
 		if command -v apt-get >/dev/null 2>&1; then \
-			packages="iproute2"; [ "$manager" != "none" ] || packages="network-manager iproute2 wpasupplicant"; \
-			$(SUDO) apt-get update && $(SUDO) apt-get install -y $packages; \
+			packages="iproute2"; [ "$$manager" != "none" ] || packages="network-manager iproute2 wpasupplicant"; \
+			$(SUDO) apt-get update && $(SUDO) apt-get install -y $$packages; \
 		elif command -v pacman >/dev/null 2>&1; then \
-			packages="iproute2"; [ "$manager" != "none" ] || packages="networkmanager iproute2 wpa_supplicant"; \
-			$(SUDO) pacman -S --needed --noconfirm $packages; \
+			packages="iproute2"; [ "$$manager" != "none" ] || packages="networkmanager iproute2 wpa_supplicant"; \
+			$(SUDO) pacman -S --needed --noconfirm $$packages; \
 		elif command -v dnf >/dev/null 2>&1; then \
-			packages="iproute"; [ "$manager" != "none" ] || packages="NetworkManager NetworkManager-wifi iproute wpa_supplicant"; \
-			$(SUDO) dnf install -y $packages; \
+			packages="iproute"; [ "$$manager" != "none" ] || packages="NetworkManager NetworkManager-wifi iproute wpa_supplicant"; \
+			$(SUDO) dnf install -y $$packages; \
 		elif command -v zypper >/dev/null 2>&1; then \
-			packages="iproute2"; [ "$manager" != "none" ] || packages="NetworkManager iproute2 wpa_supplicant"; \
-			$(SUDO) zypper install -y $packages; \
+			packages="iproute2"; [ "$$manager" != "none" ] || packages="NetworkManager iproute2 wpa_supplicant"; \
+			$(SUDO) zypper install -y $$packages; \
 		elif command -v apk >/dev/null 2>&1; then \
-			packages="iproute2"; [ "$manager" != "none" ] || packages="networkmanager networkmanager-cli networkmanager-wifi networkmanager-openrc iproute2 wpa_supplicant"; \
-			$(SUDO) apk add $packages; \
+			packages="iproute2"; [ "$$manager" != "none" ] || packages="networkmanager networkmanager-cli networkmanager-wifi networkmanager-openrc iproute2 wpa_supplicant"; \
+			$(SUDO) apk add $$packages; \
 		else \
 			echo "ERROR: unsupported package manager. Install a supported network manager and iproute2 manually." >&2; exit 1; \
 		fi; \
 	fi; \
 	command -v ip >/dev/null 2>&1 || { echo "ERROR: the 'ip' command is still unavailable; install iproute2." >&2; exit 1; }; \
-	if [ "$manager" = "none" ]; then manager=NetworkManager; active=0; fi; \
-	if [ "$manager" = "NetworkManager" ] && ! command -v nmcli >/dev/null 2>&1; then \
+	if [ "$$manager" = "none" ]; then manager=NetworkManager; active=0; fi; \
+	if [ "$$manager" = "NetworkManager" ] && ! command -v nmcli >/dev/null 2>&1; then \
 		echo "ERROR: NetworkManager was selected but nmcli is unavailable after installation." >&2; exit 1; \
 	fi; \
 	service_unit=""; service_rc=""; \
-	case "$manager" in \
+	case "$$manager" in \
 		NetworkManager) service_unit="NetworkManager.service"; service_rc="networkmanager" ;; \
 		iwd) service_unit="iwd.service"; service_rc="iwd" ;; \
 		ConnMan) service_unit="connman.service"; service_rc="connman" ;; \
 		Wicked) service_unit="wicked.service"; service_rc="wicked" ;; \
 		ifupdown) service_unit="networking.service"; service_rc="networking" ;; \
 	esac; \
-	if [ "$active" -eq 0 ] && [ -n "$service_unit" ]; then \
+	if [ "$$active" -eq 0 ] && [ -n "$$service_unit" ]; then \
 		if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then \
-			$(SUDO) systemctl enable "$service_unit" >/dev/null 2>&1 || echo "WARNING: could not enable $service_unit for startup."; \
-			$(SUDO) systemctl start "$service_unit" >/dev/null 2>&1 || echo "WARNING: could not start $service_unit in this session."; \
-		elif command -v rc-update >/dev/null 2>&1 && command -v rc-service >/dev/null 2>&1 && [ -x "/etc/init.d/$service_rc" ]; then \
-			$(SUDO) rc-update add "$service_rc" default >/dev/null 2>&1 || true; \
-			$(SUDO) rc-service "$service_rc" start >/dev/null 2>&1 || echo "WARNING: could not start the OpenRC $service_rc service."; \
+			$(SUDO) systemctl enable "$$service_unit" >/dev/null 2>&1 || echo "WARNING: could not enable $$service_unit for startup."; \
+			$(SUDO) systemctl start "$$service_unit" >/dev/null 2>&1 || echo "WARNING: could not start $$service_unit in this session."; \
+		elif command -v rc-update >/dev/null 2>&1 && command -v rc-service >/dev/null 2>&1 && [ -x "/etc/init.d/$$service_rc" ]; then \
+			$(SUDO) rc-update add "$$service_rc" default >/dev/null 2>&1 || true; \
+			$(SUDO) rc-service "$$service_rc" start >/dev/null 2>&1 || echo "WARNING: could not start the OpenRC $$service_rc service."; \
 		elif command -v service >/dev/null 2>&1; then \
-			$(SUDO) service "$service_rc" start >/dev/null 2>&1 || echo "WARNING: could not start the $service_rc service."; \
+			$(SUDO) service "$$service_rc" start >/dev/null 2>&1 || echo "WARNING: could not start the $$service_rc service."; \
 		fi; \
 	fi; \
 	interfaces="$(ip -o link show 2>/dev/null | awk -F': ' '$2 != "lo" {print $2}')"; \
-	if [ -n "$interfaces" ]; then \
-		echo "Network provider '$manager' detected; iproute2 is ready and host interfaces are visible."; \
+	if [ -n "$$interfaces" ]; then \
+		echo "Network provider '$$manager' detected; iproute2 is ready and host interfaces are visible."; \
 	else \
 		echo "WARNING: network software is installed, but no non-loopback network interface is visible. Check the adapter, kernel driver and firmware."; \
 	fi; \
