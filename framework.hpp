@@ -39,9 +39,19 @@ class Cairo {
                              const char* family, cairo_font_slant_t slant) const {
         PangoLayout* layout = pango_cairo_create_layout(cr);
         if (!layout) return nullptr;
+        // Respect the global appearance text scale and use full font hinting.
+        // This keeps small and bold UI labels aligned to the pixel grid.
+        const double scale = theme::active_tokens().text_scale;
+        const double effective_size = std::max(10.0, std::round(size * scale));
+        cairo_font_options_t* font_options = cairo_font_options_create();
+        cairo_font_options_set_antialias(font_options, CAIRO_ANTIALIAS_GRAY);
+        cairo_font_options_set_hint_style(font_options, CAIRO_HINT_STYLE_FULL);
+        cairo_font_options_set_hint_metrics(font_options, CAIRO_HINT_METRICS_ON);
+        pango_cairo_context_set_font_options(pango_layout_get_context(layout), font_options);
+        cairo_font_options_destroy(font_options);
         PangoFontDescription* desc = pango_font_description_new();
         pango_font_description_set_family(desc, (family && *family) ? family : "Sans");
-        pango_font_description_set_absolute_size(desc, std::max(1.0, size) * PANGO_SCALE);
+        pango_font_description_set_absolute_size(desc, effective_size * PANGO_SCALE);
         pango_font_description_set_weight(desc, bold ? PANGO_WEIGHT_BOLD : PANGO_WEIGHT_NORMAL);
         pango_font_description_set_style(desc, slant == CAIRO_FONT_SLANT_ITALIC ? PANGO_STYLE_ITALIC
                                            : slant == CAIRO_FONT_SLANT_OBLIQUE ? PANGO_STYLE_OBLIQUE
@@ -59,7 +69,8 @@ class Cairo {
     void render_layout(PangoLayout* layout, double x, double top) const {
         if (!layout) return;
         pango_cairo_update_layout(cr, layout);
-        cairo_move_to(cr, x, top);
+        // Fractional origins soften otherwise hinted glyphs; snap to device pixels.
+        cairo_move_to(cr, std::round(x), std::round(top));
         pango_cairo_show_layout(cr, layout);
         cairo_new_path(cr);
         g_object_unref(layout);
