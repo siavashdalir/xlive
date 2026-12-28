@@ -540,25 +540,64 @@ private:
     }
 
     void toggle_wired(const WiredIf& w) {
-        std::string cmd;
-        if (nm == NMType::NetworkManager) {
-            cmd = std::string("nmcli device ") + (w.connected ? "disconnect " : "connect ") + sysutil::shell_quote(w.iface);
-        } else {
-            cmd = std::string("ip link set ") + sysutil::shell_quote(w.iface) + (w.connected ? " down" : " up");
+        if (!w.can_toggle) {
+            status_message_ = "ConnMan controls Ethernet automatically; use its technology controls to change Ethernet power.";
+            if (cv) cv->invalidate_all();
+            return;
         }
-        wm().async.run(cmd, [this](const std::string&) { if (open_) refresh_async(false); });
+        const std::string iface = sysutil::shell_quote(w.iface);
+        std::string cmd;
+        switch (nm) {
+            case NMType::NetworkManager:
+                cmd = std::string("nmcli device ") + (w.connected ? "disconnect " : "connect ") + iface;
+                break;
+            case NMType::SystemdNetworkd:
+                cmd = std::string("networkctl ") + (w.connected ? "down " : "up ") + iface;
+                break;
+            case NMType::Wicked:
+            case NMType::Ifupdown:
+                cmd = std::string(w.connected ? "ifdown " : "ifup ") + iface;
+                break;
+            case NMType::Raw:
+                cmd = "ip link set " + iface + (w.connected ? " down" : " up");
+                break;
+            case NMType::ConnMan:
+                break;
+        }
+        if (cmd.empty()) return;
+        scanning = true;
+        status_message_ = "Updating " + w.iface + "...";
+        if (cv) cv->invalidate_all();
+        wm().async.run(cmd, [this](const std::string& output) {
+            scanning = false;
+            const std::string detail = trim_text(output);
+            if (!detail.empty()) status_message_ = detail.substr(0, 120);
+            if (open_) refresh_async(false);
+            if (cv) cv->invalidate_all();
+        });
     }
 
     void disconnect_wifi() {
         std::string cmd;
-        if (nm == NMType::NetworkManager && !wifi_iface.empty()) {
+        if (wifi_manager == WifiType::NetworkManager && !wifi_iface.empty()) {
             cmd = "nmcli device disconnect " + sysutil::shell_quote(wifi_iface);
-        } else if (nm == NMType::Iwd && !wifi_iface.empty()) {
+        } else if (wifi_manager == WifiType::Iwd && !wifi_iface.empty()) {
             cmd = "iwctl station " + sysutil::shell_quote(wifi_iface) + " disconnect";
+        } else if (wifi_manager == WifiType::ConnMan) {
+            auto it = std::find_if(wifis.begin(), wifis.end(), [](const WifiNet& net) {
+                return net.in_use && !net.service_id.empty();
+            });
+            if (it != wifis.end()) cmd = "connmanctl disconnect " + sysutil::shell_quote(it->service_id);
         }
-        if (!cmd.empty()) {
-            wm().async.run(cmd, [this](const std::string&) { if (open_) refresh_async(false); });
-        }
+        if (cmd.empty()) return;
+        scanning = true;
+        wm().async.run(cmd, [this](const std::string& output) {
+            scanning = false;
+            const std::string detail = trim_text(output);
+            if (!detail.empty()) status_message_ = detail.substr(0, 120);
+            if (open_) refresh_async(false);
+            if (cv) cv->invalidate_all();
+        });
     }
 
     void submit_wifi_password() {
@@ -645,9 +684,9 @@ private:
         }
     }
 
-    void connect_wifi(const std::string& ssid, const std::string& security = "") {
+    void connect_wifi(const std::string& ssid, const std::string& security = "", const std::string& service_id = "") {
         if (ssid.empty()) return;
-        if (nm == NMType::NetworkManager) {
+        if (wifi_manager == WifiType::NetworkManager) {
             if (!initialize_network_manager()) {
                 status_message_ = network_manager_.detail().empty()
                     ? "NetworkManager is unavailable." : network_manager_.detail();
@@ -686,7 +725,7 @@ private:
             }
             return;
         }
-        if (nm == NMType::Iwd && !wifi_iface.empty()) {
+        if (wifi_manager == WifiType::Iwd && !wifi_iface.empty()) {
             if (!security.empty()) {
                 status_message_ = "Password-protected iwd connections are not supported by this secure connection path yet.";
                 if (cv) cv->invalidate_all();
@@ -702,7 +741,31 @@ private:
             });
             return;
         }
-        status_message_ = "This network manager does not expose Wi-Fi connection support in Xlive.";
+        if (wifi_manager == WifiType::ConnMan) {
+            if (service_id.empty()) {
+                status_message_ = "ConnMan did not provide a service identifier for this Wi-Fi network.";
+                if (cv) cv->invalidate_all();
+                return;
+            }
+            if (!security.empty()) {
+                status_message_ = "This ConnMan network requires an interactive ConnMan agent. Xlive currently connects to open/saved services only.";
+                if (cv) cv->invalidate_all();
+                return;
+            }
+            scanning = true;
+            status_message_ = "Connecting to " + ssid + "...";
+            if (cv) cv->invalidate_all();
+            wm().async.run("connmanctl connect " + sysutil::shell_quote(service_id),
+                [this](const std::string& output) {
+                    scanning = false;
+                    const std::string detail = trim_text(output);
+                    status_message_ = detail.empty() ? "ConnMan connection request finished." : detail.substr(0, 120);
+                    if (open_) refresh_async(false);
+                    if (cv) cv->invalidate_all();
+                });
+            return;
+        }
+        status_message_ = "No supported Wi-Fi service is active on this system.";
         if (cv) cv->invalidate_all();
     }
 
@@ -770,9 +833,13 @@ private:
                 c.text(18, y + 23, w.iface + (w.connected ? "  (Connected)" : ""),
                        12.0, w.connected ? theme::text_active : theme::text_inactive, true);
 
-                draw_btn(cr, {pw - 118, y + 7, 68, 24}, w.connected ? "Disable" : "Enable",
-                         w.connected ? theme::btn_close : theme::accent,
-                         [this, w]() { toggle_wired(w); });
+                if (w.can_toggle) {
+                    draw_btn(cr, {pw - 118, y + 7, 68, 24}, w.connected ? "Disable" : "Enable",
+                             w.connected ? theme::btn_close : theme::accent,
+                             [this, w]() { toggle_wired(w); });
+                } else {
+                    c.text(pw - 116, y + 23, "Auto", 10.0, theme::text_inactive, true);
+                }
 
                 ui::Rect r_set{pw - 44, y + 7, 26, 24};
                 buttons.push_back({r_set, [this, i]() {
@@ -799,7 +866,7 @@ private:
             const auto& net = wifis[i];
             c.fill_rounded_rect(10, y, pw - 20, 38, 6, ui::Color::hex(0x1E2634));
 
-            c.text(18, y + 23, net.ssid + " (" + std::to_string(net.signal) + "%)",
+            c.text(18, y + 23, net.ssid + (net.signal > 0 ? " (" + std::to_string(net.signal) + "%)" : ""),
                    12.0, theme::text_active, true);
 
             draw_btn(cr, {pw - 126, y + 7, 76, 24}, "Disconnect", theme::btn_close,
@@ -834,18 +901,21 @@ private:
                 c.fill_rounded_rect(10, y, pw - 20, 34, 6, theme::title_inactive);
 
                 c.text(18, y + 21, net.ssid, 12.0, theme::text_active, false);
+                if (net.signal > 0)
                 c.text(pw - 118, y + 21, std::to_string(net.signal) + "%", 10.5, theme::text_inactive, false);
 
                 std::string ssid = net.ssid;
                 std::string security = net.security;
+                std::string service_id = net.service_id;
                 draw_btn(cr, {pw - 82, y + 5, 64, 24}, "Connect", theme::accent,
-                         [this, ssid, security]() { connect_wifi(ssid, security); });
+                         [this, ssid, security, service_id]() { connect_wifi(ssid, security, service_id); });
             }
             y += 38;
         }
         if (!any_avail) {
-            c.text(16, y + 16, scanning ? "Searching for networks..." : "No Wi-Fi networks found",
-                   12.0, theme::text_inactive, false);
+            const char* empty_wifi = scanning ? "Searching for networks..." :
+                (wifi_manager == WifiType::None ? "No Wi-Fi service detected" : "No Wi-Fi networks found");
+            c.text(16, y + 16, empty_wifi, 12.0, theme::text_inactive, false);
             y += 28;
         }
         total_h = (y + scroll_y) - HDR_H + 12;
