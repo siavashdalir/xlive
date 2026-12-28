@@ -235,7 +235,7 @@ public:
         if (ev.type == ButtonPress && ev.xbutton.window == w_) {
             int x = ev.xbutton.x, y = ev.xbutton.y;
             if (x < 0 || y < 0 || x >= pw || y >= ph) {
-                if (in_settings && settings.is_recording_shortcut()) {
+                if (in_settings && (settings.is_recording_shortcut() || settings.has_auth_prompt())) {
                     settings.handle_xevent(w_, ev);
                     return true;
                 }

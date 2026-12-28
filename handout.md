@@ -199,14 +199,11 @@ Phase B adds provider modules and a poll-loop adapter. The current XDG FileChoos
 - The UI supplies a `SecretPrompt` callback. Its completion must return accepted/cancelled status and a secret; implementations should use a masked InputBox and clear the prompt buffer on every exit. The provider distinguishes unavailable/no-agent/authorization/credential/IP-configuration failures when NetworkManager reports a recognizable cause; a generic supplicant failure cannot be proven to mean an incorrect password.
 - Without `libdbus-1`, scanning and operations that do not require interactive credentials may still be available, but Xlight's SecretAgent reports `Unsupported`; secured Wi-Fi requiring interaction must not be presented as ready.
 
-#### `polkit_agent.hpp` and `privilege.hpp`
-- `services::PolkitAgentSupervisor` inspects only the current user's processes for known desktop authentication agents and can start an installed supported external agent when none is found and a session D-Bus address exists.
-- `make` runs the `ensure-polkit` prerequisite before building Xlive. It checks for both `pkexec` and a supported graphical authentication-agent executable; if either is missing, it installs PolicyKit plus an agent using the detected package manager (Debian-family: `polkitd pkexec policykit-1-gnome`; Arch: `polkit polkit-gnome`; Fedora/openSUSE/Alpine: `polkit polkit-gnome`) and verifies both are available.
-- Process detection and successful `exec` are advisory only: neither proves registration with the polkit authority. The supervisor does not implement the authentication protocol, grant privileges, or replace the system authorization service. It only stops a process it launched itself.
-- `services::ensure_session_polkit_agent()` checks for `pkexec` and a supported session authentication agent, attempting to start an installed agent when necessary. The final authorization decision is always made by PolicyKit when `pkexec` runs.
-- `services::privileged_shell_command()` is the shared elevation boundary used by Settings time/region operations and Devices & Drivers package/module actions. It invokes `pkexec`; it never falls back to `sudo -n`, never reads a password itself, and refuses to run when PolicyKit or a usable session agent is unavailable.
-- The password dialog is presented by the registered desktop PolicyKit authentication agent. This deliberately avoids a second password-entry implementation inside Xlight: passwords must not be collected into an ordinary Xlight input field, placed in argv/environment/shell text, or stored by Xlight. Cancellation or failed authorization leaves the operation unexecuted and is reported by the existing asynchronous action status.
-- Any new privileged action initiated by the Start Menu or Settings must use this shared boundary (or a direct system API that performs its own PolicyKit authorization). Do not add direct `sudo`, `sudo -n`, root shell fallbacks, or unprivileged-looking controls that silently fail for lack of authorization.
+#### `privilege.hpp`
+- `xlight::services::AuthModal` provides Xlive's native in-window sudo/su password prompt modal using `fw::InputBox` (masked password mode with reveal toggle and buffer zeroization), matching Explorer's `AuthPrompt` elevation pattern.
+- `run_privileged_with_password()` executes privileged shell commands asynchronously via `sudo -S -k -p '' /bin/sh -c` (or `su` via `python3` PTY when the user is not in `sudo`/`wheel`/`admin`).
+- When `AuthModal::run_privileged()` is invoked, it checks `geteuid() == 0` and `sudo -n true` first; if interactive authentication is required, it opens the in-window `AuthModal` overlay inside `SettingsView` without dismissing `SettingsApp` or `StartMenu`, keeping Settings open while authenticating and after the command resolves.
+- PolicyKit (`pkexec`, `ensure-polkit`, external session authentication agents) is not used or required by Settings / Devices & Drivers.
 
 #### `phase_b_runtime.hpp`
 - `xlight::phase_b::Runtime` is an adapter for the existing single-threaded X11/`poll()` loop. It contributes provider poll descriptors and timeout, routes chooser/RandR X events, dispatches scans/D-Bus/process readiness, and ticks preview/child lifetimes.
@@ -440,7 +437,7 @@ The taskbar consumes `theme::active_tokens()` at draw time. The shared `theme::n
 - All/Issues/PCI/USB/Components filters and `fw::InputBox` search
 - Scan, Check Updates, Install/Update/Load, Install Missing, Update All
 - Animated busy indicator
-- Privileged actions through the shared PolicyKit elevation boundary and asynchronous execution; the desktop authentication agent presents the password dialog, with no `sudo -n` fallback
+- Privileged actions through Xlive's native `AuthModal` (`sudo -S` / `su`) elevation boundary and asynchronous execution, keeping the Settings window open during and after authentication
 
 ### Native File Explorer
 
@@ -643,6 +640,7 @@ Historical changes are incorporated into the main sections. This log retains con
 | #31 | `settings_drivers.hpp`, `handout.md` | Added Missing Components (`SYS`) scanning to `DevicesPanel` for CPU microcode, firmware, thermal management, Intel/Mesa VA-API & VDPAU hardware video acceleration, OpenGL DRI, `vainfo`, GStreamer VA-API, and `switcheroo-control`, plus `Components` filter chip and `Install Missing (N)` batch action. |
 | #32 | `Makefile`, `settings_drivers.hpp`, `handout.md` | Fixed shell variable escaping (`$$agent`, `$$agent_found`) in `Makefile` `ensure-polkit` target and added PolicyKit authentication agent detection (`policykit-1-gnome` / `polkit-gnome`) to `DevicesPanel` Missing Components. |
 | #33 | `Makefile`, `polkit_agent.hpp`, `settings_drivers.hpp`, `handout.md` | Added Debian/Ubuntu path `/usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1` to `known_executables()` in `polkit_agent.hpp`, `Makefile`, and `settings_drivers.hpp`, and wired `ensure-polkit` as an order prerequisite for the `xlight` target. |
+| #34 | `privilege.hpp`, `settings_drivers.hpp`, `settings_ui.hpp`, `settings_app.hpp`, `start_menu.hpp`, `Makefile`, `handout.md` | Replaced PolicyKit (`pkexec` / `ensure-polkit`) in Settings & Drivers with Xlive's native `AuthModal` (`sudo -S` / `su` with masked `fw::InputBox`), removed `ensure-polkit` and PolicyKit agent detection from `Makefile` and `DevicesPanel`, and guarded outside-click/key handling so Settings remains open when the sudo prompt is displayed and resolved. |
 ### Future Updates
 For every architectural or documented behavior change:
 1. Update the affected main section(s)

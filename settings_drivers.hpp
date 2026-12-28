@@ -45,6 +45,8 @@ public:
 
     std::function<void()> on_redraw;
     std::function<void()> on_wake_anim;
+    std::function<void(const std::string& desc, const std::string& inner_cmd,
+                       std::function<void(int exit_code, const std::string& out)>)> on_run_privileged;
 
     DevicesPanel() {
         search_box.set_placeholder("Filter devices, drivers, or packages...");
@@ -367,10 +369,6 @@ private:
 
     void redraw() { if (on_redraw) on_redraw(); }
     void wake() { if (on_wake_anim) on_wake_anim(); }
-
-    static std::string shell_cmd_priv(const std::string& inner) {
-        return xlight::services::privileged_shell_command(inner);
-    }
 
     int count_issues() const {
         int n = 0;
@@ -948,17 +946,6 @@ if [ -n "$PM" ]; then
     if [ "$gpu_count" -ge 2 ]; then
         emit_component "Dual-GPU Power" "GPU" "Hybrid GPU Power & Switching Control" "switcheroo-control"
     fi
-
-    polkit_agent_found=0
-    for pa in /usr/bin/polkit-gnome-authentication-agent-1 /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1 /usr/libexec/polkit-gnome-authentication-agent-1 /usr/bin/lxqt-policykit-agent /usr/libexec/lxqt-policykit-agent /usr/bin/xfce-polkit /usr/lib/xfce-polkit/xfce-polkit /usr/libexec/xfce-polkit /usr/lib/x86_64-linux-gnu/libexec/polkit-kde-authentication-agent-1 /usr/libexec/polkit-kde-authentication-agent-1 /usr/bin/polkit-mate-authentication-agent-1 /usr/libexec/polkit-mate-authentication-agent-1 /usr/bin/hyprpolkitagent /usr/libexec/hyprpolkitagent; do
-        if [ -x "$pa" ]; then polkit_agent_found=1; break; fi
-    done
-    if [ "$polkit_agent_found" -eq 0 ]; then
-        case "$PM" in
-            apt) emit_component "Auth Agent" "System" "PolicyKit Authentication Agent (GUI)" "policykit-1-gnome" ;;
-            pacman|dnf|zypper) emit_component "Auth Agent" "System" "PolicyKit Authentication Agent (GUI)" "polkit-gnome" ;;
-        esac
-    fi
 fi
 )SH";
         return path;
@@ -977,29 +964,50 @@ fi
         wake();
         redraw();
 
-        std::string cmd;
+        auto run_scan_script = [this, script_path]() {
+            std::string cmd = "sh " + sysutil::shell_quote(script_path);
+            wm().async.run(cmd, [this, script_path](const std::string& out) {
+                unlink(script_path.c_str());
+                busy = false;
+                has_scanned = true;
+                parse_scan_output(out);
+                rebuild_filter();
+                int iss = count_issues();
+                status_msg = "Scan complete: " + std::to_string(devices.size()) + " devices" +
+                             (iss > 0 ? (" (" + std::to_string(iss) + " need attention)") : " (all OK)");
+                redraw();
+            });
+        };
+
         if (refresh_db) {
+            if (!on_run_privileged) {
+                unlink(script_path.c_str());
+                busy = false;
+                status_msg = "Privileged runner unavailable";
+                redraw();
+                return;
+            }
             std::string sync_inner =
                 "if command -v apt-get >/dev/null 2>&1; then apt-get update -qq; "
                 "elif command -v pacman >/dev/null 2>&1; then pacman -Sy --noconfirm; "
                 "elif command -v dnf >/dev/null 2>&1; then dnf makecache -q; "
                 "elif command -v zypper >/dev/null 2>&1; then zypper -q refresh; fi";
-            cmd = shell_cmd_priv(sync_inner) + "; sh " + sysutil::shell_quote(script_path);
+            on_run_privileged("Refreshing package database...", sync_inner,
+                [this, script_path, run_scan_script](int code, const std::string&) {
+                    if (code == 125) {
+                        unlink(script_path.c_str());
+                        busy = false;
+                        status_msg = "Authentication cancelled";
+                        redraw();
+                        return;
+                    }
+                    status_msg = "Scanning devices & drivers...";
+                    redraw();
+                    run_scan_script();
+                });
         } else {
-            cmd = "sh " + sysutil::shell_quote(script_path);
+            run_scan_script();
         }
-
-        wm().async.run(cmd, [this, script_path](const std::string& out) {
-            unlink(script_path.c_str());
-            busy = false;
-            has_scanned = true;
-            parse_scan_output(out);
-            rebuild_filter();
-            int iss = count_issues();
-            status_msg = "Scan complete: " + std::to_string(devices.size()) + " devices" +
-                         (iss > 0 ? (" (" + std::to_string(iss) + " need attention)") : " (all OK)");
-            redraw();
-        });
     }
 
     void parse_scan_output(const std::string& out) {
@@ -1138,22 +1146,26 @@ fi
     }
 
     void run_priv_action(const std::string& inner, const std::string& busy_txt) {
+        if (!on_run_privileged) {
+            status_msg = "Privileged runner unavailable";
+            redraw();
+            return;
+        }
         busy = true;
         status_msg = busy_txt;
         wake();
         redraw();
-        std::string cmd = shell_cmd_priv(inner) + " 2>&1; echo __EXIT:$?";
-        wm().async.run(cmd, [this](const std::string& out) {
+        on_run_privileged(busy_txt, inner, [this](int code, const std::string& out) {
             busy = false;
-            int code = 1;
-            auto pos = out.rfind("__EXIT:");
-            if (pos != std::string::npos) code = std::atoi(out.c_str() + pos + 7);
             if (code == 0) {
                 status_msg = "Success! Re-scanning devices...";
                 redraw();
                 start_scan(false);
+            } else if (code == 125) {
+                status_msg = "Authentication cancelled";
+                redraw();
             } else {
-                std::string err = sysutil::trim(pos != std::string::npos ? out.substr(0, pos) : out);
+                std::string err = sysutil::trim(out);
                 auto nl = err.find_last_of('\n');
                 if (nl != std::string::npos) err = sysutil::trim(err.substr(nl + 1));
                 status_msg = err.empty() ? "Action failed (check permissions)" : err;

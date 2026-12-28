@@ -131,7 +131,7 @@ public:
     // outside click, but do not consume or replay the event: the normal target
     // (application, taskbar, or root desktop) must still receive it.
     bool dismiss_if_outside(const XEvent& ev) {
-        if (!open_ || view_.has_wallpaper_picker() || ev.type != ButtonPress || ev.xbutton.window == win_)
+        if (!open_ || view_.has_wallpaper_picker() || view_.has_auth_prompt() || ev.type != ButtonPress || ev.xbutton.window == win_)
             return false;
         close();
         return true;
@@ -182,6 +182,20 @@ public:
             width_=std::max(640,ev.xconfigure.width); height_=std::max(440,ev.xconfigure.height); canvas_->resize(width_,height_); invalidate(); return true;
         }
         if(ev.type==ClientMessage && ev.xclient.window==win_ && (Atom)ev.xclient.data.l[0]==XInternAtom(client_dpy_,"WM_DELETE_WINDOW",False)){close();return true;}
+        if (view_.has_auth_prompt()) {
+            search_.set_focused(false);
+            if (ev.type == MotionNotify || ev.type == ButtonPress || ev.type == ButtonRelease) {
+                int rw = width_ < 760 ? 64 : rail_w;
+                XEvent local = ev;
+                local.xbutton.x -= rw + 1;
+                local.xbutton.y -= 46;
+                return view_.handle_xevent(win_, local);
+            }
+            if (ev.type == KeyPress || ev.type == KeyRelease ||
+                ev.type == SelectionRequest || ev.type == SelectionNotify || ev.type == SelectionClear) {
+                return view_.handle_xevent(win_, ev);
+            }
+        }
         if(ev.type==SelectionRequest||ev.type==SelectionNotify||ev.type==SelectionClear) {
             if(search_.handle_xevent(wm().dpy,win_,ev)) return true;
             return view_.handle_xevent(win_,ev);

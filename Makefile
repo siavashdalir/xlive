@@ -32,7 +32,7 @@ HEADERS := anim.hpp ui.hpp widgets.hpp wm_types.hpp sys_utils.hpp \
            popup_lang.hpp popup_network.hpp popup_bluetooth.hpp popup_task_item.hpp \
            taskbar.hpp theme.hpp explorer_types.hpp explorer_ops.hpp popup_explorer_ctx.hpp \
            explorer_dnd.hpp file_explorer.hpp service_process.hpp display_manager.hpp \
-           network_manager.hpp polkit_agent.hpp privilege.hpp phase_b_runtime.hpp
+           network_manager.hpp privilege.hpp phase_b_runtime.hpp
 
 EXPLORER_HEADERS := anim.hpp ui.hpp widgets.hpp wm_types.hpp sys_utils.hpp \
                     language.hpp framework.hpp theme.hpp explorer_types.hpp explorer_ops.hpp \
@@ -60,9 +60,9 @@ PORTAL_SESSION_FILE := $(PORTAL_SESSION_DIR)/xlight.desktop
 all: ensure-build-deps
 	$(MAKE) --no-print-directory all-build
 
-all-build: ensure-build-deps ensure-sqlite ensure-7zip ensure-polkit languages.sqlite3 xlight ensure-dbus xlight-files xlight-gtk-picker.so ensure-picom $(PICOM_GENERATED) install-picom-user-conf install-user-desktop
+all-build: ensure-build-deps ensure-sqlite ensure-7zip languages.sqlite3 xlight ensure-dbus xlight-files xlight-gtk-picker.so ensure-picom $(PICOM_GENERATED) install-picom-user-conf install-user-desktop
 
-xlight: xlight.cpp $(HEADERS) languages.sqlite3 | ensure-build-deps ensure-sqlite ensure-polkit ensure-dbus
+xlight: xlight.cpp $(HEADERS) languages.sqlite3 | ensure-build-deps ensure-sqlite ensure-dbus
 	@DBUS_FLAGS=""; DBUS_LIBS=""; \
 	if pkg-config --exists dbus-1 2>/dev/null; then \
 		case " $(PKG_LIBS) " in *" dbus-1 "*) ;; *) DBUS_FLAGS="-DHAVE_DBUS $$(pkg-config --cflags dbus-1)"; DBUS_LIBS="$$(pkg-config --libs dbus-1)" ;; esac; \
@@ -140,36 +140,6 @@ ensure-sqlite:
 
 languages.sqlite3: language_seed.sql | ensure-sqlite
 	@tmp="$@.tmp"; rm -f "$$tmp"; sqlite3 "$$tmp" < language_seed.sql && mv "$$tmp" "$@"
-
-# PolicyKit provides pkexec; a desktop authentication agent supplies the
-# trusted password dialog for Xlight's privileged Settings / Start Menu actions.
-ensure-polkit:
-	@agent_found=0; \
-	for agent in /usr/bin/polkit-gnome-authentication-agent-1 /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1 /usr/libexec/polkit-gnome-authentication-agent-1 /usr/bin/lxqt-policykit-agent /usr/libexec/lxqt-policykit-agent /usr/bin/xfce-polkit /usr/lib/xfce-polkit/xfce-polkit /usr/libexec/xfce-polkit /usr/lib/x86_64-linux-gnu/libexec/polkit-kde-authentication-agent-1 /usr/libexec/polkit-kde-authentication-agent-1; do \
-		[ -x "$$agent" ] && agent_found=1; \
-	done; \
-	if ! command -v pkexec >/dev/null 2>&1 || [ "$$agent_found" -eq 0 ]; then \
-		echo "PolicyKit or a supported graphical authentication agent is missing; installing..."; \
-		if command -v apt-get >/dev/null 2>&1; then \
-			$(SUDO) apt-get update && $(SUDO) apt-get install -y polkitd pkexec policykit-1-gnome; \
-		elif command -v pacman >/dev/null 2>&1; then \
-			$(SUDO) pacman -S --needed --noconfirm polkit polkit-gnome; \
-		elif command -v dnf >/dev/null 2>&1; then \
-			$(SUDO) dnf install -y polkit polkit-gnome; \
-		elif command -v zypper >/dev/null 2>&1; then \
-			$(SUDO) zypper install -y polkit polkit-gnome; \
-		elif command -v apk >/dev/null 2>&1; then \
-			$(SUDO) apk add polkit polkit-gnome; \
-		else \
-			echo "ERROR: unsupported package manager. Install PolicyKit (pkexec) and a graphical authentication agent manually." >&2; exit 1; \
-		fi; \
-	fi; \
-	command -v pkexec >/dev/null 2>&1 || { echo "ERROR: PolicyKit pkexec is still unavailable after installation." >&2; exit 1; }; \
-	agent_found=0; \
-	for agent in /usr/bin/polkit-gnome-authentication-agent-1 /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1 /usr/libexec/polkit-gnome-authentication-agent-1 /usr/bin/lxqt-policykit-agent /usr/libexec/lxqt-policykit-agent /usr/bin/xfce-polkit /usr/lib/xfce-polkit/xfce-polkit /usr/libexec/xfce-polkit /usr/lib/x86_64-linux-gnu/libexec/polkit-kde-authentication-agent-1 /usr/libexec/polkit-kde-authentication-agent-1; do \
-		[ -x "$$agent" ] && agent_found=1; \
-	done; \
-	[ "$$agent_found" -eq 1 ] || { echo "ERROR: no supported graphical PolicyKit authentication agent was found after installation." >&2; exit 1; }
 
 
 ensure-dbus:
@@ -447,7 +417,7 @@ diagnose-file-picker: install-file-picker
 clean:
 	rm -f xlight xlight-files xlight-gtk-picker.so gtk3-picker-smoke $(PICOM_GENERATED)
 
-.PHONY: all all-build ensure-build-deps ensure-7zip ensure-sqlite ensure-dbus ensure-polkit ensure-picom ensure-file-portal-runtime ensure-gtk3-picker-build-deps \
+.PHONY: all all-build ensure-build-deps ensure-7zip ensure-sqlite ensure-dbus ensure-picom ensure-file-portal-runtime ensure-gtk3-picker-build-deps \
         install-picom-user-conf install-user-desktop build-as-user install-binaries \
         install-file-picker install-gtk3-picker install-firefox-portal-preference ensure-qt-portal-themes diagnose-file-picker install clean
 

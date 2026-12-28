@@ -65,10 +65,16 @@ public:
         shortcuts_panel.on_redraw = [this]() { redraw(); };
         devices_panel.on_redraw = [this]() { redraw(); };
         devices_panel.on_wake_anim = [this]() { wake(); };
+        auth_modal.on_redraw = [this]() { redraw(); };
+        devices_panel.on_run_privileged = [this](const std::string& desc, const std::string& inner,
+                                                 std::function<void(int, const std::string&)> cb) {
+            auth_modal.run_privileged(desc, inner, std::move(cb));
+        };
     }
 
     void reset() {
         close_wallpaper_picker();
+        auth_modal.reset();
         page = Page::Main;
         hover_idx = -1;
         ntp_input.set_focused(false);
@@ -89,6 +95,10 @@ public:
 
     bool has_wallpaper_picker() const {
         return wallpaper_picker_ && wallpaper_picker_->is_open();
+    }
+
+    bool has_auth_prompt() const {
+        return auth_modal.is_open();
     }
 
     void close_wallpaper_picker() {
@@ -222,10 +232,14 @@ public:
         else if (page == Page::TimeRegion) draw_time_region_page(cr, w, h);
         else if (page == Page::Shortcuts) shortcuts_panel.draw(cr, w, h);
         else devices_panel.draw(cr, w, h);
+        if (auth_modal.is_open()) auth_modal.draw(cr, w, h);
     }
 
     bool handle_xevent(Window win, XEvent& ev) {
         host_window_ = win;
+        if (auth_modal.is_open()) {
+            return auth_modal.handle_xevent(win, ev);
+        }
         if (page == Page::Shortcuts) {
             if (!shortcuts_panel.is_recording() && ev.type == ButtonPress && ev.xbutton.button == Button1) {
                 if (r_back.contains(ev.xbutton.x, ev.xbutton.y) || r_reload.contains(ev.xbutton.x, ev.xbutton.y))
@@ -572,6 +586,7 @@ private:
 
     ShortcutsPanel shortcuts_panel;
     DevicesPanel devices_panel;
+    xlight::services::AuthModal auth_modal;
     fw::InputBox appearance_accent_input;
     fw::InputBox wallpaper_input;
     xfiles::ExplorerWindow* wallpaper_picker_ = nullptr;
@@ -603,10 +618,6 @@ private:
 
     void redraw() { if (on_redraw) on_redraw(); }
     void wake() { if (on_wake_anim) on_wake_anim(); }
-
-    static std::string shell_cmd_priv(const std::string& inner) {
-        return xlight::services::privileged_shell_command(inner);
-    }
 
     static std::string read_cur_timezone() {
         std::ifstream f("/etc/timezone");
@@ -803,13 +814,37 @@ private:
         });
     }
 
+    void run_tr_priv_cmd(const std::string& inner_cmd, const std::string& busy_msg,
+                         const std::string& ok_msg, std::function<void()> on_ok = nullptr) {
+        if (tr_busy) return;
+        tr_busy = true;
+        tr_status = busy_msg;
+        wake(); redraw();
+        auth_modal.run_privileged(busy_msg, inner_cmd, [this, ok_msg, on_ok](int code, const std::string& out) {
+            tr_busy = false;
+            if (code == 0) {
+                tr_status = ok_msg;
+                if (on_ok) on_ok();
+                if (on_time_changed) on_time_changed();
+            } else if (code == 125) {
+                tr_status = "Authentication cancelled";
+            } else {
+                std::string err = sysutil::trim(out);
+                auto nl = err.find_last_of('\n');
+                if (nl != std::string::npos) err = sysutil::trim(err.substr(nl + 1));
+                tr_status = err.empty() ? "Action failed (check permissions)" : err;
+            }
+            redraw();
+        });
+    }
+
     void toggle_ntp() {
         bool target = !ntp_enabled;
         ntp_enabled = target;
         ntp_toggle_anim.go(target ? 1.0 : 0.0, 200, anim::Ease::OutCubic);
         std::string cmd = std::string("timedatectl set-ntp ") + (target ? "true" : "false");
-        run_tr_cmd(cmd, target ? "Enabling NTP..." : "Disabling NTP...",
-                   target ? "Automatic NTP sync enabled" : "Automatic NTP sync disabled");
+        run_tr_priv_cmd(cmd, target ? "Enabling NTP..." : "Disabling NTP...",
+                        target ? "Automatic NTP sync enabled" : "Automatic NTP sync disabled");
     }
 
     void apply_ntp_server() {
@@ -825,7 +860,7 @@ private:
             "printf 'server %s iburst\\n' " + qs + " >> /etc/chrony/chrony.conf && "
             "(systemctl restart chronyd 2>/dev/null || systemctl restart chrony 2>/dev/null || true); "
             "else exit 1; fi";
-        run_tr_cmd(shell_cmd_priv(inner), "Updating NTP server...", "Saved NTP server: " + srv);
+        run_tr_priv_cmd(inner, "Updating NTP server...", "Saved NTP server: " + srv);
     }
 
     void sync_now() {
@@ -834,12 +869,11 @@ private:
         std::string qs = sysutil::shell_quote(srv);
         std::string cmd =
             "if command -v chronyc >/dev/null 2>&1 && chronyc tracking >/dev/null 2>&1; then "
-            + shell_cmd_priv("chronyc makestep") +
-            "; elif command -v ntpdate >/dev/null 2>&1; then "
-            + shell_cmd_priv("ntpdate -u " + qs) +
-            "; else timedatectl set-ntp true && "
-            + shell_cmd_priv("systemctl restart systemd-timesyncd 2>/dev/null || true") + "; fi";
-        run_tr_cmd(cmd, "Syncing clock...", "Time synchronized with " + srv, [this]() {
+            "chronyc makestep; "
+            "elif command -v ntpdate >/dev/null 2>&1; then "
+            "ntpdate -u " + qs + "; "
+            "else timedatectl set-ntp true && (systemctl restart systemd-timesyncd 2>/dev/null || true); fi";
+        run_tr_priv_cmd(cmd, "Syncing clock...", "Time synchronized with " + srv, [this]() {
             ntp_synced = true;
             ntp_enabled = true;
             ntp_toggle_anim.go(1.0, 200, anim::Ease::OutCubic);
@@ -877,8 +911,8 @@ private:
         std::string cmd =
             "(timedatectl set-ntp false 2>/dev/null || true); "
             "if command -v timedatectl >/dev/null 2>&1; then timedatectl set-time " + qt +
-            "; else " + shell_cmd_priv("date -s " + qt + " && (hwclock --systohc 2>/dev/null || true)") + "; fi";
-        run_tr_cmd(cmd, "Applying date & time...", std::string("Clock set to ") + ts, [this]() {
+            "; else date -s " + qt + " && (hwclock --systohc 2>/dev/null || true); fi";
+        run_tr_priv_cmd(cmd, "Applying date & time...", std::string("Clock set to ") + ts, [this]() {
             ntp_enabled = false;
             ntp_toggle_anim.go(0.0, 200, anim::Ease::OutCubic);
         });
@@ -889,14 +923,14 @@ private:
         if (!reg_is_locale) {
             std::string cmd =
                 "if command -v timedatectl >/dev/null 2>&1; then timedatectl set-timezone " + qv +
-                "; else " + shell_cmd_priv("ln -sf /usr/share/zoneinfo/" + qv + " /etc/localtime && "
-                "printf '%s\\n' " + qv + " > /etc/timezone") + "; fi";
-            run_tr_cmd(cmd, "Setting timezone...", "Timezone: " + val, [this, val]() { cur_tz = val; });
+                "; else ln -sf /usr/share/zoneinfo/" + qv + " /etc/localtime && "
+                "printf '%s\\n' " + qv + " > /etc/timezone; fi";
+            run_tr_priv_cmd(cmd, "Setting timezone...", "Timezone: " + val, [this, val]() { cur_tz = val; });
         } else {
             std::string cmd =
                 "if command -v localectl >/dev/null 2>&1; then localectl set-locale LANG=" + qv +
-                "; else " + shell_cmd_priv("printf 'LANG=%s\\n' " + qv + " > /etc/locale.conf") + "; fi";
-            run_tr_cmd(cmd, "Setting region/locale...", "Region: " + val, [this, val]() { cur_locale = val; });
+                "; else printf 'LANG=%s\\n' " + qv + " > /etc/locale.conf; fi";
+            run_tr_priv_cmd(cmd, "Setting region/locale...", "Region: " + val, [this, val]() { cur_locale = val; });
         }
     }
 
