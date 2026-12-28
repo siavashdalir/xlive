@@ -47,7 +47,6 @@ using ui::Rect;
 // ------------------------------------------------------------------ tunables
 static constexpr int TH = 30;          // titlebar height
 static constexpr int BW = 0;           // no visible inner border
-static constexpr int BORDER_PX = 0;    // no visible X border
 static constexpr int RESIZE_HIT_PX = 8; // invisible resize target inside the window edge
 static constexpr int BTN = 22;         // titlebar button size
 static constexpr int SNAP = 10;        // edge snapping distance while dragging
@@ -1079,7 +1078,7 @@ static Time last_click_t = 0;
 static void unmanage(Frame* f, bool destroyed, bool for_reload = false) {
     bool was_focused = (focused == f);
 
-    if (drag.f == f) drag.active = false;
+    if (drag.f == f) { XUngrabPointer(dpy, CurrentTime); drag.active = false; }
     if (last_click_f == f) last_click_f = nullptr;
     if (was_focused) focused = nullptr;
 
@@ -1093,8 +1092,6 @@ static void unmanage(Frame* f, bool destroyed, bool for_reload = false) {
     by_frame.erase(f->frame);
 
     if (!destroyed) {
-        bool bare = f->maximized || f->fullscreen;
-
         XSelectInput(dpy, f->client, NoEventMask);
         XUngrabButton(dpy, AnyButton, AnyModifier, f->client);
 
