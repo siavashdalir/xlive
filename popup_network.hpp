@@ -118,7 +118,7 @@ public:
         open_ = true;
         api.open_popup(this, true);
         if (open_ && nm == NMType::NetworkManager) initialize_network_manager();
-        if (open_) refresh_async(false);
+        if (open_) refresh_async(true);
     }
 
     void close() override {
