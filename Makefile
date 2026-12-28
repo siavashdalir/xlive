@@ -204,13 +204,13 @@ ensure-networking:
 	elif [ -x /etc/init.d/networking ] && command -v ifquery >/dev/null 2>&1; then \
 		manager=ifupdown; \
 	fi; \
-	wifi_hw=0; for d in /sys/class/net/*; do [ -d "$d/wireless" ] && wifi_hw=1; done; \
+	wifi_hw=0; for d in /sys/class/net/*; do [ -d "$$d/wireless" ] && wifi_hw=1; done; \
 	wifi_provider=none; wifi_active=0; \
 	if command -v nmcli >/dev/null 2>&1 && { pgrep -x NetworkManager >/dev/null 2>&1 || (command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet NetworkManager.service); }; then wifi_provider=NetworkManager; wifi_active=1; \
 	elif command -v connmanctl >/dev/null 2>&1 && { pgrep -x connmand >/dev/null 2>&1 || (command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet connman.service); }; then wifi_provider=ConnMan; wifi_active=1; \
 	elif command -v iwctl >/dev/null 2>&1; then wifi_provider=iwd; { pgrep -x iwd >/dev/null 2>&1 || (command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet iwd.service); } && wifi_active=1 || true; \
 	fi; \
-	need_iwd=0; [ "$wifi_hw" -eq 1 ] && [ "$wifi_provider" = "none" ] && [ "$manager" != "none" ] && need_iwd=1; \
+	need_iwd=0; [ "$$wifi_hw" -eq 1 ] && [ "$$wifi_provider" = "none" ] && [ "$$manager" != "none" ] && need_iwd=1; \
 	need_install=0; \
 	[ "$manager" != "none" ] || need_install=1; \
 	[ "$need_iwd" -eq 0 ] || need_install=1; \
