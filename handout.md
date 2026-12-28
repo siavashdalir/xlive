@@ -79,7 +79,8 @@ C++17: `-O2 -std=c++17 -Wall -Wextra`
 | `librsvg-2.0` / `librsvg2-dev` | Optional; auto-detected | SVG icons (`HAVE_RSVG`) |
 | `dbus-1` / `libdbus-1-dev` | Optional; Makefile checks/ensures availability (`ensure-dbus`) | Explorer FileManager1 and NetworkManager SecretAgent (`HAVE_DBUS`) |
 | XRandR / `libxrandr-dev` | Optional; detected with `pkg-config` | Monitor discovery, modes, layout preview/rollback and software gamma (`HAVE_XRANDR`) |
-| `picom` | Makefile-managed | Compositor/animations |\n| `7zip` (provides `7z`) | Required runtime utility; Makefile ensures availability (`ensure-7zip`) | Explorer archive listing, testing, compression and extraction |
+| `picom` | Makefile-managed | Compositor/animations |
+| `7zip` (provides `7z`) | Required runtime utility; Makefile ensures availability (`ensure-7zip`) | Explorer archive listing, testing, compression and extraction |
 
 Without `librsvg`, PNG loading and Cairo vector icon fallbacks remain available.
 
@@ -631,7 +632,9 @@ Historical changes are incorporated into the main sections. This log retains con
 | #27 | `handout.md`, installed portal/session configuration (diagnostic record) | Corrected the picker integration status after live Debian testing. Confirmed source and installed `xlight` and `xlight-files` binaries have matching SHA-256 hashes; confirmed the portal frontend, GTK fallback process, and D-Bus-activated Xlight backend are running and both public/backend bus names have owners; confirmed the configured FileChooser preference is `xlight;gtk`. At the time of that diagnostic, the session had `GTK3_MODULES`, `GTK_USE_PORTAL`, and `GIO_USE_PORTALS` unset, and systemd user environment reports only `XDG_CURRENT_DESKTOP=xlight` among checked variables. Geany Ctrl+O/Ctrl+S produced no FileChooser portal call in the observed monitor session; Firefox is reported not working, while Chrome and Geany had earlier been reported working before Geany regressed. The GTK3 repair bundle/patch remain unapplied and unverified. |
 | #28 | `Makefile`, `scripts/configure-firefox-portal.py`, `tests/test_firefox_portal_policy.py`, `.github/workflows/linux-build.yml`, `FILE_PICKER_INTEGRATION.md`, `handout.md` | Aligned the handout with the current shared `ExplorerWindow` picker mode used by the XDG portal backend. Added a native Firefox/Firefox ESR system policy default (`widget.use-xdg-desktop-portal.file-picker=1`) that preserves unrelated policies, backs up existing policy files, leaves an already-explicit preference untouched, and remains user-overridable. Added unit tests for merge, backup, idempotence, conflict preservation, and invalid JSON, and wired them into CI. |
 | #29 | `Makefile`, `handout.md` | Added mandatory dependency-change auditing: every new source/header/test/integration dependency must be classified, integrated into package-manager bootstrap or optional feature detection, tested, and documented in the same change. |
-| #30 | `Makefile`, `handout.md` | Added an `ensure-7zip` bootstrap target to install and verify the `7z` command across supported package managers; wired it into the normal build and documented the Explorer archive runtime dependency. |\n\n### Future Updates
+| #30 | `Makefile`, `handout.md` | Added an `ensure-7zip` bootstrap target to install and verify the `7z` command across supported package managers; wired it into the normal build and documented the Explorer archive runtime dependency. |
+
+### Future Updates
 For every architectural or documented behavior change:
 1. Update the affected main section(s)
 2. Resolve obsolete or conflicting descriptions
