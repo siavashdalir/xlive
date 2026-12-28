@@ -795,7 +795,7 @@ private:
         c.fill_rect(0, 0, pw, HDR_H, theme::title_active);
         c.fill_rect(0, HDR_H - 1, pw, 1, theme::border_inactive);
 
-        c.text(14, 27, "Network  (" + nm_label + ")", 13.0, theme::text_active, true);
+        c.text(14, 17, "Network", 13.0, theme::text_active, true);\n        // Keep provider metadata in its own bounded line so it never runs\n        // underneath the Scan control on narrow taskbar popups.\n        c.text(14, 34, nm_label.substr(0, 34), 9.0, theme::text_inactive, false);
 
         r_rescan = {pw - 76, 10, 64, 24};
         c.fill_rounded_rect(r_rescan.x, r_rescan.y, r_rescan.w, r_rescan.h, 5,
