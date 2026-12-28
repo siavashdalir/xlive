@@ -34,7 +34,7 @@ class TimeRegionSettingsTests(unittest.TestCase):
         self.assertIn('locale-gen', SETTINGS)
         self.assertIn('/etc/locale.gen', SETTINGS)
         self.assertIn('locale-gen || exit $?', SETTINGS)
-        self.assertNotIn('locale-gen \\\"$locale\\\"', SETTINGS)
+        self.assertNotIn('locale-gen "$locale"', SETTINGS)
         self.assertIn('update-locale LANG=', SETTINGS)
         self.assertIn('localectl set-locale', SETTINGS)
 
