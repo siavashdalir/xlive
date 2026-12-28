@@ -43,3 +43,6 @@ jobs:
 
       - name: Test Firefox portal policy configuration
         run: python3 -m unittest discover -s tests -p 'test_firefox_portal_policy.py' -v
+
+      - name: Test Bluetooth dependency bootstrap
+        run: python3 -m unittest discover -s tests -p 'test_makefile_bluetooth.py' -v
