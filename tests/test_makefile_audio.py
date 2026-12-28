@@ -1,0 +1,100 @@
+import getpass
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+MAKEFILE = (ROOT / "Makefile").read_text(encoding="utf-8")
+SESSION = (ROOT / "xlight-session-common.sh").read_text(encoding="utf-8")
+SCRIPT = ROOT / "scripts" / "ensure-audio.sh"
+
+
+class AudioBootstrapTests(unittest.TestCase):
+    def test_bootstrap_is_wired_into_default_and_direct_builds(self):
+        all_build = next(line for line in MAKEFILE.splitlines() if line.startswith("all-build:"))
+        xlight = next(line for line in MAKEFILE.splitlines() if line.startswith("xlight:"))
+        phony = "\n".join(line for line in MAKEFILE.splitlines() if line.startswith(".PHONY:"))
+        self.assertIn("ensure-audio", all_build)
+        self.assertIn("ensure-audio", xlight)
+        self.assertIn("ensure-audio", phony)
+
+    def test_detects_active_pipewire_pulseaudio_and_jack(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+        for marker in ("wpctl status", "pactl info", "pulseaudio --check", "jack_lsp"):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, source)
+
+    def test_prefers_pipewire_and_has_cross_distro_fallbacks(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+        for marker in (
+            "pipewire-audio", "pipewire-pulse", "pipewire-pulseaudio",
+            "wireplumber", "pipewire-alsa", "apt-get install", "pacman -S",
+            "dnf install", "zypper install", "apk add", "pulseaudio-utils",
+            "XLIVE_SKIP_AUDIO_BOOTSTRAP",
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, source)
+
+    def test_session_launcher_supports_systemd_and_non_systemd_startup(self):
+        for marker in (
+            "XLIGHT_DISABLE_AUDIO_AUTOSTART",
+            "systemctl --user start pipewire.socket pipewire-pulse.socket wireplumber.service",
+            "nohup pipewire", "nohup wireplumber", "nohup pipewire-pulse",
+            "pulseaudio --start",
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, SESSION)
+
+    def test_active_pipewire_is_preserved_without_install_attempt(self):
+        with tempfile.TemporaryDirectory() as temp:
+            tool = Path(temp) / "wpctl"
+            tool.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            tool.chmod(0o755)
+            env = os.environ.copy()
+            env["PATH"] = f"{temp}:/usr/bin:/bin"
+            env["XLIVE_TARGET_USER"] = getpass.getuser()
+            result = subprocess.run(
+                ["sh", str(SCRIPT)], env=env, text=True,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout)
+            self.assertIn("detected active PipeWire", result.stdout)
+            self.assertNotIn("installing PipeWire", result.stdout)
+
+    def test_active_pulseaudio_is_preserved_without_install_attempt(self):
+        with tempfile.TemporaryDirectory() as temp:
+            wpctl = Path(temp) / "wpctl"
+            wpctl.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+            wpctl.chmod(0o755)
+            pactl = Path(temp) / "pactl"
+            pactl.write_text("#!/bin/sh\necho 'Server Name: PulseAudio'\n", encoding="utf-8")
+            pactl.chmod(0o755)
+            env = os.environ.copy()
+            env["PATH"] = f"{temp}:/usr/bin:/bin"
+            env["XLIVE_TARGET_USER"] = getpass.getuser()
+            result = subprocess.run(
+                ["sh", str(SCRIPT)], env=env, text=True,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout)
+            self.assertIn("detected active PulseAudio", result.stdout)
+            self.assertNotIn("installing PipeWire", result.stdout)
+
+    def test_makefile_and_shell_syntax(self):
+        dry_run = subprocess.run(
+            ["make", "-n", "ensure-audio"], cwd=ROOT, text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False,
+        )
+        self.assertEqual(dry_run.returncode, 0, dry_run.stdout)
+        self.assertIn("scripts/ensure-audio.sh", dry_run.stdout)
+        checked = subprocess.run(["sh", "-n"], input=dry_run.stdout, text=True, check=False)
+        self.assertEqual(checked.returncode, 0, dry_run.stdout)
+        for path in (SCRIPT, ROOT / "xlight-session-common.sh"):
+            checked = subprocess.run(["sh", "-n", str(path)], check=False)
+            self.assertEqual(checked.returncode, 0, str(path))
+
+
+if __name__ == "__main__":
+    unittest.main()

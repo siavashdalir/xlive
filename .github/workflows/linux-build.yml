@@ -34,6 +34,9 @@ jobs:
       - name: Test network popup provider routing
         run: python3 -m unittest discover -s tests -p 'test_network_popup_providers.py' -v
 
+      - name: Test audio stack bootstrap and session startup
+        run: python3 -m unittest discover -s tests -p 'test_makefile_audio.py' -v
+
       - name: Test Time, Region & Language settings
         run: python3 -m unittest discover -s tests -p 'test_time_region_settings.py' -v
 
@@ -47,7 +50,7 @@ jobs:
           python3 -m unittest discover -s tests -p 'test_taskbar_grouping.py' -v
 
       - name: Build Xlight targets
-        run: env XLIVE_SKIP_NETWORK_BOOTSTRAP=1 make -j2 xlight xlight-files xlight-gtk-picker.so
+        run: env XLIVE_SKIP_NETWORK_BOOTSTRAP=1 XLIVE_SKIP_AUDIO_BOOTSTRAP=1 make -j2 xlight xlight-files xlight-gtk-picker.so
 
       - name: Verify generated outputs
         run: |

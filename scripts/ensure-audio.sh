@@ -1,0 +1,144 @@
+#!/bin/sh
+# Detect and provision a user-session audio stack for Xlight.
+# Active PipeWire, PulseAudio and JACK servers are preserved.
+set -u
+log() { printf 'xlight-audio: %s\n' "$*"; }
+if [ "${XLIVE_SKIP_AUDIO_BOOTSTRAP:-0}" = "1" ]; then
+    log "host audio bootstrap skipped by XLIVE_SKIP_AUDIO_BOOTSTRAP=1."
+    exit 0
+fi
+
+target_user=${XLIVE_TARGET_USER:-${SUDO_USER:-$(id -un 2>/dev/null || printf root)}}
+target_uid=$(id -u "$target_user" 2>/dev/null || id -u)
+target_home=$(getent passwd "$target_user" 2>/dev/null | cut -d: -f6)
+[ -n "$target_home" ] || target_home=${HOME:-/root}
+target_runtime=${XDG_RUNTIME_DIR:-/run/user/$target_uid}
+
+run_root() {
+    if [ "$(id -u)" -eq 0 ]; then "$@"
+    elif command -v sudo >/dev/null 2>&1; then sudo "$@"
+    else log "ERROR: root privileges are required to install audio packages."; return 127
+    fi
+}
+run_as_target() {
+    current_uid=$(id -u)
+    if [ "$current_uid" = "$target_uid" ]; then "$@"
+    elif [ "$current_uid" -eq 0 ] && [ -S "$target_runtime/bus" ] && command -v runuser >/dev/null 2>&1; then
+        runuser -u "$target_user" -- env HOME="$target_home" XDG_RUNTIME_DIR="$target_runtime" \
+            DBUS_SESSION_BUS_ADDRESS="unix:path=$target_runtime/bus" "$@"
+    else return 127
+    fi
+}
+package_installed() {
+    package=$1
+    if command -v dpkg-query >/dev/null 2>&1; then
+        dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null | grep -qx installed
+    elif command -v pacman >/dev/null 2>&1; then pacman -Q "$package" >/dev/null 2>&1
+    elif command -v rpm >/dev/null 2>&1; then rpm -q "$package" >/dev/null 2>&1
+    elif command -v apk >/dev/null 2>&1; then apk info -e "$package" >/dev/null 2>&1
+    else return 1
+    fi
+}
+package_installed_any() {
+    for package in "$@"; do package_installed "$package" && return 0; done
+    return 1
+}
+active_audio_stack() {
+    if command -v wpctl >/dev/null 2>&1 && run_as_target wpctl status >/dev/null 2>&1; then
+        printf '%s\n' "PipeWire"; return 0
+    fi
+    if command -v pactl >/dev/null 2>&1; then
+        pulse_info=$(run_as_target pactl info 2>/dev/null || true)
+        if [ -n "$pulse_info" ]; then
+            if printf '%s\n' "$pulse_info" | grep -qi 'server name:.*pipewire'; then
+                printf '%s\n' "PipeWire (PulseAudio compatibility)"
+            else printf '%s\n' "PulseAudio"; fi
+            return 0
+        fi
+    fi
+    if command -v pulseaudio >/dev/null 2>&1 && run_as_target pulseaudio --check >/dev/null 2>&1; then
+        printf '%s\n' "PulseAudio"; return 0
+    fi
+    if command -v jack_lsp >/dev/null 2>&1 && run_as_target jack_lsp >/dev/null 2>&1; then
+        printf '%s\n' "JACK"; return 0
+    fi
+    return 1
+}
+enable_pipewire_user_units() {
+    command -v systemctl >/dev/null 2>&1 || return 0
+    [ -d /run/systemd/system ] || return 0
+    run_root systemctl --global enable pipewire.socket pipewire-pulse.socket >/dev/null 2>&1 || \
+        log "WARNING: could not globally enable PipeWire user sockets; session fallback remains available."
+    run_root systemctl --global enable wireplumber.service >/dev/null 2>&1 || true
+    if [ "$(id -u)" -eq "$target_uid" ]; then
+        systemctl --user enable --now pipewire.socket pipewire-pulse.socket wireplumber.service >/dev/null 2>&1 || \
+            log "NOTE: PipeWire user units will start at next login if no user manager is active."
+    elif [ -S "$target_runtime/bus" ] && command -v runuser >/dev/null 2>&1; then
+        run_as_target systemctl --user enable --now pipewire.socket pipewire-pulse.socket wireplumber.service >/dev/null 2>&1 || \
+            log "NOTE: PipeWire user units will start at next login."
+    fi
+}
+install_pipewire_stack() {
+    if command -v apt-get >/dev/null 2>&1; then
+        run_root apt-get update || return 1
+        if command -v apt-cache >/dev/null 2>&1 && apt-cache show pipewire-audio >/dev/null 2>&1; then
+            run_root apt-get install -y pipewire-audio || return 1
+        else
+            run_root apt-get install -y pipewire pipewire-pulse wireplumber pipewire-alsa || return 1
+        fi
+    elif command -v pacman >/dev/null 2>&1; then
+        run_root pacman -S --needed --noconfirm pipewire pipewire-pulse wireplumber pipewire-alsa || return 1
+    elif command -v dnf >/dev/null 2>&1; then
+        run_root dnf install -y pipewire pipewire-pulseaudio wireplumber pipewire-alsa || return 1
+    elif command -v zypper >/dev/null 2>&1; then
+        run_root zypper install -y pipewire pipewire-pulseaudio wireplumber pipewire-alsa || return 1
+    elif command -v apk >/dev/null 2>&1; then
+        run_root apk add pipewire pipewire-pulse wireplumber pipewire-alsa || return 1
+    else
+        log "ERROR: no supported package manager found; install PipeWire, WirePlumber and PulseAudio compatibility manually."
+        return 1
+    fi
+    command -v pipewire >/dev/null 2>&1 && \
+        { command -v wpctl >/dev/null 2>&1 || command -v pactl >/dev/null 2>&1; }
+}
+install_pulseaudio_fallback() {
+    log "PipeWire could not be installed; attempting PulseAudio fallback."
+    if command -v apt-get >/dev/null 2>&1; then run_root apt-get install -y pulseaudio pulseaudio-utils
+    elif command -v pacman >/dev/null 2>&1; then run_root pacman -S --needed --noconfirm pulseaudio
+    elif command -v dnf >/dev/null 2>&1; then run_root dnf install -y pulseaudio pulseaudio-utils
+    elif command -v zypper >/dev/null 2>&1; then run_root zypper install -y pulseaudio pulseaudio-utils
+    elif command -v apk >/dev/null 2>&1; then run_root apk add pulseaudio pulseaudio-utils
+    else return 1
+    fi
+}
+
+# Preserve a server that actually answers in the target user's session.
+if detected=$(active_audio_stack); then
+    log "detected active $detected audio stack; leaving host configuration unchanged."
+    exit 0
+fi
+# A PipeWire Pulse bridge, or PipeWire plus WirePlumber, means PipeWire is
+# intentionally configured. ALSA alone is a device layer, not a sound server.
+if package_installed_any pipewire-pulse pipewire-pulseaudio || \
+   { package_installed pipewire && package_installed wireplumber; }; then
+    log "PipeWire audio packages are already installed; configuring user-session startup."
+    enable_pipewire_user_units
+    exit 0
+fi
+if package_installed pulseaudio; then
+    log "PulseAudio is already installed; preserving the existing audio stack."
+    exit 0
+fi
+
+log "no active or configured desktop audio server found; installing PipeWire (preferred)."
+if install_pipewire_stack; then
+    log "PipeWire, WirePlumber and ALSA/PulseAudio compatibility are installed."
+    enable_pipewire_user_units
+    exit 0
+fi
+if install_pulseaudio_fallback && command -v pulseaudio >/dev/null 2>&1; then
+    log "PulseAudio fallback installed; the Xlight session launcher will start it."
+    exit 0
+fi
+log "ERROR: no working audio stack could be installed. Check repositories and install PipeWire or PulseAudio manually."
+exit 1

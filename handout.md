@@ -91,9 +91,10 @@ C++17: `-O2 -std=c++17 -Wall -Wextra`
 | BlueZ (`bluez`; Arch also `bluez-utils`; Alpine also `bluez-openrc`) | Required runtime stack for the Bluetooth popup; Makefile ensures `bluetoothctl` and `bluetoothd` (`ensure-bluetooth`) and configures the service | Bluetooth discovery, pairing, connection and controller access |
 | Wired/IP provider (`NetworkManager`, `ConnMan`, `systemd-networkd`, Wicked, or configured `ifupdown`) and independent Wi-Fi provider (`NetworkManager`, `iwd`, or `ConnMan`) | Existing wired manager is preserved. When a Wi-Fi adapter is present but no Wi-Fi provider is available, `ensure-networking` installs and starts iwd; NetworkManager with Wi-Fi support remains the fallback when no wired manager exists. | Wired/IP control and Wi-Fi scanning/authentication |
 | `iproute2` (`iproute` on Fedora) | Required runtime utility; Makefile ensures the `ip` command (`ensure-networking`) | Interface discovery, status, IP display and generic wired-link controls |
+| PipeWire (`pipewire`, `pipewire-pulse`/`pipewire-pulseaudio`, `wireplumber`, `pipewire-alsa`) or PulseAudio (`pulseaudio`) | Required desktop audio runtime; `ensure-audio` preserves active PipeWire/PulseAudio packages or an active JACK server, otherwise installs PipeWire first and falls back to PulseAudio. ALSA-only hardware support is not considered a desktop audio server. | Taskbar volume/mute and application audio routing |
 | WPA supplicant / Wi-Fi backend | Installed with the fallback NetworkManager stack where needed (`wpasupplicant`, `wpa_supplicant`, or distro Wi-Fi plugin) | WPA/WPA2 Wi-Fi authentication |
 
-Without `librsvg`, PNG loading and Cairo vector icon fallbacks remain available.
+Without `librsvg`, PNG loading and Cairo vector icon fallbacks remain available. `XLIVE_SKIP_AUDIO_BOOTSTRAP=1` skips audio package/service changes in CI or containers; `XLIGHT_DISABLE_AUDIO_AUTOSTART=1` disables Xlight session audio autostart.
 
 ### Build Commands
 - `make`: builds `./xlight` and `./xlight-files`; ensures X11/Cairo/PangoCairo build dependencies, SQLite, 7-Zip (`7z`), BlueZ (`bluetoothctl` and `bluetoothd`), wired/IP and Wi-Fi providers, `iproute2` (`ip`), D-Bus, and picom; preserves an existing wired manager and independently detects Wi-Fi support; when a Wi-Fi adapter is present without NetworkManager, iwd, or ConnMan, installs and starts iwd without replacing systemd-networkd/Wicked/ifupdown; installs/configures NetworkManager with Wi-Fi support only when no wired manager exists; enables/starts required services when the host init system supports it; detects optional XRandR; generates `languages.sqlite3`; installs user configuration, desktop/MIME defaults, and FileManager1 service registration
@@ -216,6 +217,14 @@ Phase B adds provider modules and a poll-loop adapter. The current XDG FileChoos
 - `ensure-networking` checks for an existing supported network manager before installing anything. It preserves the detected provider; if none exists, it installs NetworkManager plus the distribution's Wi-Fi backend and `iproute2` using apt, pacman, dnf, zypper or apk.
 - When a provider is present but inactive, the Makefile enables/starts its service where the host init system is supported. It does not start a second provider when an existing manager is already active. A missing non-loopback interface is reported as a hardware/driver/firmware warning rather than a package-install failure.
 - `XLIVE_SKIP_NETWORK_BOOTSTRAP=1` is a CI/container escape hatch for builds where host networking must not be installed, enabled or started; normal user builds leave it unset.
+
+#### Audio stack detection and session startup
+
+- `scripts/ensure-audio.sh` runs through the `ensure-audio` Makefile target for both the normal build and direct `xlight` target. It checks the target user's session for a responding PipeWire server (`wpctl`), PulseAudio-compatible server (`pactl`), native PulseAudio daemon, or active JACK server before considering package installation.
+- When no server is active, package detection preserves an already configured PipeWire stack (PulseAudio bridge or PipeWire plus WirePlumber) or native PulseAudio installation. ALSA utilities alone are not a complete desktop sound server.
+- When no desktop sound server exists, PipeWire is preferred. Debian/Ubuntu use `pipewire-audio` when available (otherwise `pipewire`, `pipewire-pulse`, `wireplumber`, and `pipewire-alsa`); Arch, Fedora, openSUSE and Alpine use their distribution package names. If PipeWire installation fails, the script attempts native PulseAudio packages.
+- On systemd systems, bootstrap enables PipeWire user sockets and WirePlumber globally and attempts to enable/start them for the target user. `xlight-session-common.sh` checks the user's session at login, asks a systemd user manager to start PipeWire units, and otherwise launches PipeWire/WirePlumber/PipeWire-Pulse or starts PulseAudio directly. It does not start a competing server when audio is already available.
+- `XLIVE_SKIP_AUDIO_BOOTSTRAP=1` prevents package installation/system service changes during CI or container builds. `XLIGHT_DISABLE_AUDIO_AUTOSTART=1` disables session autostart for administrators managing audio themselves.
 
 #### `network_manager.hpp`
 - `network::NetworkManagerProvider` detects `nmcli`, asynchronously scans access points, connects/disconnects, and returns typed status messages. It passes SSIDs/BSSIDs as argv elements and never sends a Wi-Fi password through argv, a shell, a temporary file, or ordinary Xlight preferences.
@@ -431,7 +440,7 @@ Shared utilities:
 | `settings_ui.hpp` | Appearance, taskbar/time/region/language, shortcuts/devices navigation and reload; cross-distribution locale/timezone application |
 | `settings_shortcuts.hpp` | Shortcut editor and recording |
 | `settings_drivers.hpp` | Device scanning, driver/packages/updates/actions |
-| `popup_volume.hpp` | Volume and mute via `wpctl`/`pactl`/`amixer` |
+| `popup_volume.hpp` | Volume and mute via `wpctl`/`pactl`/`amixer`; selects the available control backend for the OS audio stack |
 | `popup_lang.hpp` | Keyboard layout switcher/picker via `setxkbmap`; search uses `fw::InputBox` |
 | `popup_network.hpp` | Independent wired and Wi-Fi provider detection; manager-native link toggles, Wi-Fi scan/connect paths, and masked NetworkManager SecretAgent prompt |
 | `popup_bluetooth.hpp` | Bluetooth scan, pairing and connections through BlueZ `bluetoothctl` |

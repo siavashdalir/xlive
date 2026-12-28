@@ -32,7 +32,7 @@ sudo apt install -y \
   libx11-dev libcairo2-dev libpango1.0-dev \
   sqlite3 libsqlite3-dev \
   libdbus-1-dev libxrandr-dev librsvg2-dev \
-  libgtk-3-dev bluez network-manager iproute2 wpasupplicant
+  libgtk-3-dev bluez network-manager iproute2 wpasupplicant pipewire-audio
 ```
 
 Build the main binaries and GTK 3 compatibility module:
@@ -41,7 +41,7 @@ Build the main binaries and GTK 3 compatibility module:
 make -j"$(nproc)" xlight xlight-files xlight-gtk-picker.so
 ```
 
-The Makefile checks BlueZ (`bluetoothctl` and `bluetoothd`) and networking dependencies. It preserves the existing wired/IP manager and detects Wi-Fi separately. If a wireless adapter is present but no Wi-Fi provider is available, it installs and starts iwd without replacing systemd-networkd, Wicked, or ifupdown. NetworkManager with Wi-Fi support remains the fallback when no wired manager is detected. It also ensures the `ip` utility and enables/starts the selected services when the host init system supports them. The Network popup detects wired/IP and Wi-Fi providers independently: systemd-networkd uses `networkctl`, Wicked uses `wicked ifup`/`wicked ifdown`, ifupdown uses `ifup`/`ifdown`, NetworkManager uses `nmcli`, and iwd/ConnMan provide their own Wi-Fi scan and connection paths. A missing physical Bluetooth adapter or network interface is reported separately and does not by itself fail the build. `XLIVE_SKIP_NETWORK_BOOTSTRAP=1` skips host network installation/service changes in CI or containers. The Makefile also contains broader `all`, install, and cleanup targets. Review those targets before running them: some install system/session files or adjust the current user's desktop configuration.
+The Makefile checks BlueZ (`bluetoothctl` and `bluetoothd`), networking, and desktop audio dependencies. The `ensure-audio` bootstrap detects active PipeWire, PulseAudio and JACK sessions and preserves an existing setup. When no desktop audio server is configured, it installs PipeWire with WirePlumber, ALSA support and PulseAudio compatibility; PulseAudio is the fallback if PipeWire cannot be installed. The session launcher starts the selected audio services, including a non-systemd fallback. It preserves the existing wired/IP manager and detects Wi-Fi separately. If a wireless adapter is present but no Wi-Fi provider is available, it installs and starts iwd without replacing systemd-networkd, Wicked, or ifupdown. NetworkManager with Wi-Fi support remains the fallback when no wired manager is detected. It also ensures the `ip` utility and enables/starts the selected services when the host init system supports them. The Network popup detects wired/IP and Wi-Fi providers independently: systemd-networkd uses `networkctl`, Wicked uses `wicked ifup`/`wicked ifdown`, ifupdown uses `ifup`/`ifdown`, NetworkManager uses `nmcli`, and iwd/ConnMan provide their own Wi-Fi scan and connection paths. A missing physical Bluetooth adapter or network interface is reported separately and does not by itself fail the build. `XLIVE_SKIP_NETWORK_BOOTSTRAP=1` skips host network installation/service changes in CI or containers. The Makefile also contains broader `all`, install, and cleanup targets. Review those targets before running them: some install system/session files or adjust the current user's desktop configuration.
 
 ## Development notes
 

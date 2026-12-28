@@ -2,6 +2,63 @@
 # Shared session setup for the installed and source-tree Xlight launchers.
 # This file is sourced by xlight-session and xlight-session-dev.
 
+_xlight_start_audio_session() {
+    [ "${XLIGHT_DISABLE_AUDIO_AUTOSTART:-0}" = "1" ] && return 0
+    _xlight_audio_uid=$(id -u 2>/dev/null || printf 0)
+    _xlight_audio_state_home=${XDG_STATE_HOME:-"${HOME:-/tmp}/.local/state"}
+    _xlight_audio_dir="$_xlight_audio_state_home/xlight"
+    if mkdir -p "$_xlight_audio_dir" 2>/dev/null; then
+        _xlight_audio_log="$_xlight_audio_dir/audio-startup.log"
+    else _xlight_audio_log=/dev/null; fi
+
+    # Do not start a competing server when the user's current session works.
+    if command -v wpctl >/dev/null 2>&1 && wpctl status >/dev/null 2>&1; then
+        printf '%s\n' "Existing PipeWire session detected." >> "$_xlight_audio_log" 2>&1; return 0
+    fi
+    if command -v pactl >/dev/null 2>&1 && pactl info >/dev/null 2>&1; then
+        printf '%s\n' "Existing PulseAudio-compatible session detected." >> "$_xlight_audio_log" 2>&1; return 0
+    fi
+    if command -v pulseaudio >/dev/null 2>&1 && pulseaudio --check >/dev/null 2>&1; then
+        printf '%s\n' "Existing PulseAudio daemon detected." >> "$_xlight_audio_log" 2>&1; return 0
+    fi
+    if command -v jack_lsp >/dev/null 2>&1 && jack_lsp >/dev/null 2>&1; then
+        printf '%s\n' "Existing JACK session detected." >> "$_xlight_audio_log" 2>&1; return 0
+    fi
+
+    # Prefer service/socket activation when a systemd user manager exists.
+    if command -v systemctl >/dev/null 2>&1 && \
+       systemctl --user start pipewire.socket pipewire-pulse.socket wireplumber.service >/dev/null 2>&1; then
+        printf '%s\n' "Started PipeWire through the systemd user manager." >> "$_xlight_audio_log" 2>&1; return 0
+    fi
+    # Preserve a native PulseAudio install on systems without PipeWire user units.
+    if command -v pulseaudio >/dev/null 2>&1 && pulseaudio --start >> "$_xlight_audio_log" 2>&1; then
+        printf '%s\n' "Started PulseAudio." >> "$_xlight_audio_log" 2>&1; return 0
+    fi
+
+    # startx/lightweight display managers may not provide a user systemd manager.
+    if command -v pipewire >/dev/null 2>&1 && command -v wireplumber >/dev/null 2>&1; then
+        if [ -z "${XDG_RUNTIME_DIR:-}" ] || [ ! -d "$XDG_RUNTIME_DIR" ]; then
+            printf '%s\n' "Cannot start PipeWire: XDG_RUNTIME_DIR is not available." >> "$_xlight_audio_log" 2>&1
+            return 0
+        fi
+        if ! command -v pgrep >/dev/null 2>&1 || ! pgrep -u "$_xlight_audio_uid" -x pipewire >/dev/null 2>&1; then
+            nohup pipewire >> "$_xlight_audio_log" 2>&1 </dev/null &
+        fi
+        sleep 1
+        if ! command -v pgrep >/dev/null 2>&1 || ! pgrep -u "$_xlight_audio_uid" -x wireplumber >/dev/null 2>&1; then
+            nohup wireplumber >> "$_xlight_audio_log" 2>&1 </dev/null &
+        fi
+        if command -v pipewire-pulse >/dev/null 2>&1 && \
+           { ! command -v pgrep >/dev/null 2>&1 || ! pgrep -u "$_xlight_audio_uid" -x pipewire-pulse >/dev/null 2>&1; }; then
+            nohup pipewire-pulse >> "$_xlight_audio_log" 2>&1 </dev/null &
+        fi
+        printf '%s\n' "Started PipeWire components without a systemd user manager." >> "$_xlight_audio_log" 2>&1
+        return 0
+    fi
+    printf '%s\n' "No usable audio server executable was found; volume controls will report unavailable." >> "$_xlight_audio_log" 2>&1
+    return 0
+}
+
 xlight_session_run() {
     _xlight_binary=$1
     shift
@@ -128,6 +185,8 @@ xlight_session_run() {
             systemctl --user try-restart xdg-desktop-portal.service >/dev/null 2>&1 || true
         fi
     fi
+
+    _xlight_start_audio_session
 
     # Keep a durable log even when the display manager does not preserve stderr.
     # Also report the result to xinit's stderr: otherwise an early WM exit is
