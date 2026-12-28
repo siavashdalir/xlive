@@ -32,7 +32,7 @@ sudo apt install -y \
   libx11-dev libcairo2-dev \
   sqlite3 libsqlite3-dev \
   libdbus-1-dev libxrandr-dev librsvg2-dev \
-  libgtk-3-dev
+  libgtk-3-dev bluez
 ```
 
 Build the main binaries and GTK 3 compatibility module:
@@ -41,7 +41,7 @@ Build the main binaries and GTK 3 compatibility module:
 make -j"$(nproc)" xlight xlight-files xlight-gtk-picker.so
 ```
 
-The Makefile also contains broader `all`, install, and cleanup targets. Review those targets before running them: some install system/session files or adjust the current user's desktop configuration.
+The Makefile also checks the BlueZ runtime (`bluetoothctl` and `bluetoothd`), installs it when missing, and enables/starts the Bluetooth service when supported by the host init system. A missing physical Bluetooth adapter is reported separately and does not block the build. The Makefile also contains broader `all`, install, and cleanup targets. Review those targets before running them: some install system/session files or adjust the current user's desktop configuration.
 
 ## Development notes
 
