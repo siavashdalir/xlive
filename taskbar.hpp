@@ -125,6 +125,11 @@ public:
         settings_app.dismiss_if_outside(ev);
     }
 
+    void append_pollfds(std::vector<pollfd>& pfds) const { net_popup.append_pollfds(pfds); }
+    void handle_async_poll() { net_popup.handle_poll(); }
+    void tick_async() { net_popup.tick(); }
+    int async_timeout_ms() const { return net_popup.timeout_ms(); }
+
     ui::Rect current_rect() const {
         int h = height();
         int y = (side == TaskbarSide::Bottom) ? (wm().scr_h - h) : 0;
