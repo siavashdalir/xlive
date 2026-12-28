@@ -145,7 +145,20 @@ public:
             argv.push_back(nullptr);
             execv(executable.c_str(), argv.data());
             const int e = errno;
-            (void)write(pipefd[1], &e, sizeof(e));
+            size_t error_bytes_written = 0;
+            while (error_bytes_written < sizeof(e)) {
+                const ssize_t n = write(
+                    pipefd[1],
+                    reinterpret_cast<const char*>(&e) + error_bytes_written,
+                    sizeof(e) - error_bytes_written);
+                if (n > 0) {
+                    error_bytes_written += static_cast<size_t>(n);
+                } else if (n < 0 && errno == EINTR) {
+                    continue;
+                } else {
+                    break; // Best-effort report; the child must still exit after execv fails.
+                }
+            }
             _exit(127);
         }
         close(pipefd[1]);
