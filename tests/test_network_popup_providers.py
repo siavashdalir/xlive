@@ -25,6 +25,8 @@ class NetworkPopupProviderTests(unittest.TestCase):
         self.assertIn("const bool has_wicked", POPUP)
         self.assertIn("const bool has_ifupdown", POPUP)
         self.assertIn("case NMType::Wicked:", POPUP)
+        self.assertIn('command -v wicked >/dev/null 2>&1', POPUP)
+        self.assertIn('std::string("wicked ") + (w.connected ? "ifdown " : "ifup ")', POPUP)
         self.assertIn("case NMType::Ifupdown:", POPUP)
         self.assertIn('std::string(w.connected ? "ifdown " : "ifup ")', POPUP)
 
