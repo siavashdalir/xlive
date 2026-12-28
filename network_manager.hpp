@@ -415,6 +415,7 @@ public:
     void set_prompt(SecretPrompt) {}
     bool registered() const { return false; }
     bool available() const { return false; }
+    const std::string& registration_error() const { static const std::string none; return none; }
     int poll_fd() const { return -1; }
     void dispatch_io() {}
 };
@@ -462,6 +463,7 @@ public:
 #endif
     }
     const std::string& detail() const { return last_detail_; }
+    const std::string& secret_agent_error() const { return secret_agent_.registration_error(); }
     int secret_agent_fd() const { return secret_agent_.poll_fd(); }
     void dispatch_secret_agent() { secret_agent_.dispatch_io(); }
 
