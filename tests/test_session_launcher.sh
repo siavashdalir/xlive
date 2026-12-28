@@ -42,8 +42,8 @@ set -e
     exit 1
 }
 case "$OUTPUT" in
-    *"private D-Bus session"*) ;;
-    *) printf 'private D-Bus fallback was not announced:\n%s\n' "$OUTPUT" >&2; exit 1 ;;
+    *"no session bus; starting Xlight directly"*) ;;
+    *) printf 'direct no-bus launch was not announced:\n%s\n' "$OUTPUT" >&2; exit 1 ;;
 esac
 case "$OUTPUT" in
     *"mock xlight startup diagnostic"*) ;;
@@ -61,7 +61,41 @@ LOG="$TMP/state/xlight/session.log"
     cat "$LOG" >&2
     exit 1
 }
-grep -q 'private_dbus=1' "$LOG"
+grep -q 'private_dbus=0' "$LOG"
+if grep -q 'private D-Bus session' "$LOG"; then
+    echo "private D-Bus must not be enabled by default" >&2
+    exit 1
+fi
 grep -q 'mock xlight startup diagnostic' "$LOG"
+
+# A successful no-bus launch must execute the binary directly, preserve
+# arguments, and must not invoke dbus-run-session.
+cat > "$TMP/bin/fake-success" <<'EOF'
+#!/bin/sh
+printf 'SUCCESS_ARGS=%s|%s\n' "${1:-}" "${2:-}"
+printf 'SUCCESS_DBUS=%s\n' "${DBUS_SESSION_BUS_ADDRESS:-unset}"
+exit 0
+EOF
+chmod +x "$TMP/bin/fake-success"
+SUCCESS_OUTPUT=$(env -i \
+    PATH="$TMP/bin:/usr/bin:/bin" \
+    HOME="$TMP/home" \
+    XDG_STATE_HOME="$TMP/success-state" \
+    XDG_RUNTIME_DIR="$TMP/no-runtime-dir" \
+    DISPLAY=:99 \
+    sh -c '. "$1"; xlight_session_run "$2" "argument one" "argument two"' \
+       sh "$ROOT/xlight-session-common.sh" "$TMP/bin/fake-success" 2>&1)
+case "$SUCCESS_OUTPUT" in
+    *"SUCCESS_ARGS=argument one|argument two"*) ;;
+    *) printf 'launcher did not preserve command arguments:\n%s\n' "$SUCCESS_OUTPUT" >&2; exit 1 ;;
+esac
+case "$SUCCESS_OUTPUT" in
+    *"SUCCESS_DBUS=unset"*) ;;
+    *) printf 'launcher unexpectedly injected a private D-Bus address:\n%s\n' "$SUCCESS_OUTPUT" >&2; exit 1 ;;
+esac
+[ ! -f "$TMP/bin/dbus-run-session.called" ] || {
+    echo "dbus-run-session was invoked without explicit opt-in" >&2
+    exit 1
+}
 
 printf '%s\n' "session launcher regression test passed"
