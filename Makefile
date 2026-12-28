@@ -182,7 +182,7 @@ ensure-networking:
 		manager=Wicked; active=1; \
 	elif command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet systemd-networkd.service; then \
 		manager=systemd-networkd; active=1; \
-	elif [ -x /etc/init.d/networking ] && command -v ifquery >/dev/null 2>&1 && ifquery --list 2>/dev/null | grep -qv '^lo
+	elif [ -x /etc/init.d/networking ] && command -v ifquery >/dev/null 2>&1 && ifquery --list 2>/dev/null | grep -qv '^lo' ; then \
 		manager=ifupdown; active=1; \
 	elif command -v nmcli >/dev/null 2>&1; then \
 		manager=NetworkManager; \
