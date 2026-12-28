@@ -179,7 +179,7 @@ private:
         c.text_ellipsized_raw(14, 4, POP_W - 112, HEADER_H - 8, app_title, 14.0,
                               theme::text_active, true);
         c.text(POP_W - 98, 25, std::to_string(frames.size()), 12.0,
-               theme::text_secondary, true);
+               theme::active_tokens().text_secondary, true);
 
         const int end = std::min((int)frames.size(), scroll_offset + visible_rows);
         for (int index = scroll_offset; index < end; ++index) {
@@ -208,7 +208,7 @@ private:
         }
         if (frames.size() > (size_t)visible_rows) {
             c.text(POP_W - 108, current_height() - 4, "Scroll for more", 10.5,
-                   theme::text_muted, false);
+                   theme::active_tokens().text_muted, false);
         }
     }
 };
