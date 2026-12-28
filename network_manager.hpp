@@ -123,6 +123,7 @@ public:
 
     bool registered() const { return registered_; }
     const std::string& registration_error() const { return registration_error_; }
+    bool registration_pending() const { return connection_ && register_call_ != nullptr; }
     bool available() const { return connection_ && registered_; }
     int poll_fd() const {
         if (!connection_) return -1;
@@ -415,6 +416,7 @@ public:
     void set_prompt(SecretPrompt) {}
     bool registered() const { return false; }
     bool available() const { return false; }
+    bool registration_pending() const { return false; }
     const std::string& registration_error() const { static const std::string none; return none; }
     int poll_fd() const { return -1; }
     void dispatch_io() {}
@@ -457,7 +459,7 @@ public:
     bool secret_agent_ready() const { return secret_agent_.available(); }
     bool secret_agent_initializing() const {
 #if defined(HAVE_DBUS)
-        return nmcli_available_ && !secret_agent_.available() && secret_agent_.registration_error().empty();
+        return nmcli_available_ && secret_agent_.registration_pending();
 #else
         return false;
 #endif
