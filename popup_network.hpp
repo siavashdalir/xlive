@@ -4,6 +4,7 @@
 #include <X11/keysym.h>
 #include <dirent.h>
 #include <algorithm>
+#include <cctype>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -16,7 +17,8 @@
 
 class NetworkPopup : public PopupBase {
 public:
-    enum class NMType { NetworkManager, Iwd, ConnMan, SystemdNetworkd, Raw };
+    enum class NMType { NetworkManager, ConnMan, SystemdNetworkd, Wicked, Ifupdown, Raw };
+    enum class WifiType { None, NetworkManager, Iwd, ConnMan };
 
     struct WiredIf {
         std::string iface;
@@ -24,6 +26,7 @@ public:
         bool enabled = false;
         std::string details;
         bool show_settings = false;
+        bool can_toggle = true;
     };
     struct WifiNet {
         std::string ssid;
@@ -32,6 +35,7 @@ public:
         bool in_use = false;
         std::string details;
         bool show_settings = false;
+        std::string service_id;
     };
 
 private:
@@ -42,7 +46,8 @@ private:
     static constexpr int HDR_H = 44;
 
     NMType nm = NMType::Raw;
-    std::string nm_label = "System";
+    WifiType wifi_manager = WifiType::None;
+    std::string nm_label = "Linux networking";
     bool scanning = false;
     int scroll_y = 0;
     int total_h = 0;
@@ -217,44 +222,76 @@ public:
 
 private:
     void detect_nm() {
-        if (system("pgrep -x NetworkManager >/dev/null 2>&1") == 0 &&
-            system("command -v nmcli >/dev/null 2>&1") == 0) {
-            nm = NMType::NetworkManager; nm_label = "NetworkManager";
-        } else if (system("pgrep -x iwd >/dev/null 2>&1") == 0 &&
-                   system("command -v iwctl >/dev/null 2>&1") == 0) {
-            nm = NMType::Iwd; nm_label = "iwd";
-        } else if (system("pgrep -x connmand >/dev/null 2>&1") == 0 &&
-                   system("command -v connmanctl >/dev/null 2>&1") == 0) {
-            nm = NMType::ConnMan; nm_label = "ConnMan";
-        } else if (system("pgrep -x wickedd >/dev/null 2>&1 || systemctl is-active wicked.service >/dev/null 2>&1 || systemctl is-active wickedd.service >/dev/null 2>&1") == 0) {
-            nm = NMType::Raw; nm_label = "Wicked";
-        } else if (system("systemctl is-active systemd-networkd >/dev/null 2>&1") == 0) {
-            nm = NMType::SystemdNetworkd; nm_label = "systemd-networkd";
-        } else if (system("command -v ifquery >/dev/null 2>&1 && [ -x /etc/init.d/networking ] && ifquery --list 2>/dev/null | grep -qv '^lo'") == 0) {
-            nm = NMType::Raw; nm_label = "ifupdown";
-        } else {
-            nm = NMType::Raw; nm_label = "Linux Net";
+        const bool has_nm =
+            system("command -v nmcli >/dev/null 2>&1 && (pgrep -x NetworkManager >/dev/null 2>&1 || systemctl is-active --quiet NetworkManager.service)") == 0;
+        const bool has_iwd =
+            system("command -v iwctl >/dev/null 2>&1 && (pgrep -x iwd >/dev/null 2>&1 || systemctl is-active --quiet iwd.service)") == 0;
+        const bool has_connman =
+            system("command -v connmanctl >/dev/null 2>&1 && (pgrep -x connmand >/dev/null 2>&1 || systemctl is-active --quiet connman.service)") == 0;
+        const bool has_networkd =
+            system("command -v networkctl >/dev/null 2>&1 && systemctl is-active --quiet systemd-networkd.service") == 0;
+        const bool has_wicked =
+            system("command -v ifup >/dev/null 2>&1 && command -v ifdown >/dev/null 2>&1 && (pgrep -x wickedd >/dev/null 2>&1 || systemctl is-active --quiet wicked.service || systemctl is-active --quiet wickedd.service)") == 0;
+        const bool has_ifupdown =
+            system("command -v ifquery >/dev/null 2>&1 && command -v ifup >/dev/null 2>&1 && command -v ifdown >/dev/null 2>&1 && [ -f /etc/network/interfaces ] && ifquery --list 2>/dev/null | grep -qv '^lo'") == 0;
+
+        // Wired/IP configuration and Wi-Fi authentication are separate Linux
+        // layers. systemd-networkd may own Ethernet while iwd owns Wi-Fi.
+        if (has_nm) nm = NMType::NetworkManager;
+        else if (has_connman) nm = NMType::ConnMan;
+        else if (has_networkd) nm = NMType::SystemdNetworkd;
+        else if (has_wicked) nm = NMType::Wicked;
+        else if (has_ifupdown) nm = NMType::Ifupdown;
+        else nm = NMType::Raw;
+
+        if (has_nm) wifi_manager = WifiType::NetworkManager;
+        else if (has_connman) wifi_manager = WifiType::ConnMan;
+        else if (has_iwd) wifi_manager = WifiType::Iwd;
+        else wifi_manager = WifiType::None;
+
+        switch (nm) {
+            case NMType::NetworkManager: nm_label = "NetworkManager"; break;
+            case NMType::ConnMan: nm_label = "ConnMan"; break;
+            case NMType::SystemdNetworkd: nm_label = "systemd-networkd"; break;
+            case NMType::Wicked: nm_label = "Wicked"; break;
+            case NMType::Ifupdown: nm_label = "ifupdown"; break;
+            default: nm_label = "Linux links"; break;
         }
+        if (wifi_manager == WifiType::Iwd) nm_label += " + iwd Wi-Fi";
+        else if (wifi_manager == WifiType::ConnMan && nm != NMType::ConnMan) nm_label += " + ConnMan Wi-Fi";
+        else if (wifi_manager == WifiType::None) nm_label += " (no Wi-Fi provider)";
     }
 
     void refresh_async(bool rescan) {
         scanning = true;
         if (cv) cv->invalidate_all();
 
-        // Gather wired + wifi status in one non-blocking shell script
         std::string cmd;
         if (nm == NMType::NetworkManager) {
             cmd = "echo '===DEV==='; nmcli -t -f DEVICE,TYPE,STATE,CONNECTION dev status 2>/dev/null; "
                   "echo '===IP==='; ip -4 -o addr show 2>/dev/null; "
                   "echo '===WIFI==='; nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY dev wifi list " +
                   std::string(rescan ? "--rescan yes" : "--rescan auto") + " 2>/dev/null";
-        } else if (nm == NMType::Iwd) {
-            cmd = "echo '===SYSNET==='; for d in /sys/class/net/*; do n=$(basename $d); echo \"$n:$(cat $d/operstate 2>/dev/null):$(cat $d/address 2>/dev/null)\"; done; "
-                  "echo '===IP==='; ip -4 -o addr show 2>/dev/null; "
-                  "echo '===IWCTL==='; iwctl station list 2>/dev/null";
         } else {
-            cmd = "echo '===SYSNET==='; for d in /sys/class/net/*; do n=$(basename $d); echo \"$n:$(cat $d/operstate 2>/dev/null):$(cat $d/address 2>/dev/null)\"; done; "
-                  "echo '===IP==='; ip -4 -o addr show 2>/dev/null";
+            cmd = "echo '===SYSNET==='; "
+                  "for d in /sys/class/net/*; do "
+                  "n=$(basename \"$d\"); [ \"$n\" = lo ] && continue; "
+                  "state=$(cat \"$d/operstate\" 2>/dev/null); "
+                  "kind=ethernet; [ -d \"$d/wireless\" ] && kind=wifi; "
+                  "echo \"$n:$state:$kind\"; done; "
+                  "echo '===IP==='; ip -4 -o addr show 2>/dev/null; ";
+            if (nm == NMType::SystemdNetworkd)
+                cmd += "echo '===NETWORKD==='; networkctl --no-pager --no-legend list 2>/dev/null; ";
+            if (wifi_manager == WifiType::Iwd) {
+                cmd += "for d in /sys/class/net/*; do "
+                       "[ -d \"$d/wireless\" ] || continue; n=$(basename \"$d\"); "
+                       "echo '===IWCTL==='; echo \"IFACE:$n\"; ";
+                if (rescan) cmd += "iwctl station \"$n\" scan >/dev/null 2>&1 || true; ";
+                cmd += "TERM=dumb iwctl station \"$n\" get-networks 2>/dev/null; done; ";
+            } else if (wifi_manager == WifiType::ConnMan) {
+                if (rescan) cmd += "connmanctl scan wifi >/dev/null 2>&1 || true; ";
+                cmd += "echo '===CONNMAN==='; connmanctl services 2>/dev/null; ";
+            }
         }
 
         wm().async.run(cmd, [this](const std::string& out) {
