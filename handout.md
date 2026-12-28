@@ -529,7 +529,7 @@ For `xinit` development, `.xinitrc` should execute `/lab/xlive/xlight-session-de
 | `explorer_dnd.hpp` | XDND v5 source/target |
 | `popup_explorer_ctx.hpp` | Context menu and multi-level submenus |
 | `popup_explorer_props.hpp` | Properties dialog and permission controls |
-| `file_explorer.hpp` | Tabs, navigation, views, selection, drag/drop, modals, input |
+| `file_explorer.hpp` | Tabs, navigation, views, selection, drag/drop, modals, input, vector iconography and drive-capacity display |
 
 #### Explorer Features
 - Multiple tabs; drag-to-reorder and `Ctrl+Shift+T` reopen
@@ -538,6 +538,8 @@ For `xinit` development, `.xinitrc` should execute `/lab/xlive/xlight-session-de
 - List/Grid/Thumbnails/Compact views
 - Per-directory saved sorting, icon size, hidden files, folders-first, and view mode
 - Collapsible sidebar with places, pinned folders, mounts, Trash
+- Toolbar, sidebar, picker dropdown, and sort-direction controls use consistent Cairo-drawn vector icons rather than text glyphs; disabled navigation icons are visibly muted
+- Drive rows show used/total capacity as text (for example, `13 GB / 100 GB`) alongside the proportional usage bar, with taller rows to keep the label legible
 - Marquee multi-selection including List-view right gutter
 - Internal/external file drag-and-drop onto folders, sidebar, Trash, tabs, and applications
 - Context menus with Open With, 7-Zip, View, Sort By, shortcut hints, checkmarks, and keyboard navigation
