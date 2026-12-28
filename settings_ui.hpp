@@ -963,7 +963,7 @@ private:
                 "if command -v locale-gen >/dev/null 2>&1 && [ -f /etc/locale.gen ] && "
                 "[ -f \"/usr/share/i18n/locales/$locale_source\" ]; then "
                 "  if grep -Fq \"$locale UTF-8\" /etc/locale.gen; then "
-                "    sed -i -E \"s/^[[:space:]]*#[[:space:]]*($locale[[:space:]]+UTF-8)/\\\\1/\" /etc/locale.gen; "
+                "    sed -i -E \"s/^[[:space:]]*#[[:space:]]*($locale[[:space:]]+UTF-8)/\\1/\" /etc/locale.gen; "
                 "  else printf '%s UTF-8\\\\n' \"$locale\" >> /etc/locale.gen; fi && "
                 "  locale-gen || exit $?; "
                 "fi; "
