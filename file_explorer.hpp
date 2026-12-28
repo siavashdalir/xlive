@@ -3513,7 +3513,8 @@ inline void ExplorerWindow::draw_picker_bar(cairo_t* cr) {
         cairo_set_font_size(cr, 11.0);
         c.text(r_pick_filter_.x + 10, r_pick_filter_.y + 18,
                fit_ellipsis(cr, flbl, r_pick_filter_.w - 28), 11.0, theme::text_active);
-        c.text(r_pick_filter_.x + r_pick_filter_.w - 16, r_pick_filter_.y + 18, "v", 10.5, theme::text_inactive);
+         draw_explorer_glyph(cr, {r_pick_filter_.x + r_pick_filter_.w - 22, r_pick_filter_.y + 4, 16, 16},
+                             ExplorerGlyph::ChevronDown, theme::text_inactive, 0.9);
     }
 
     c.fill_stroke_rounded_rect(r_pick_cancel_.x, r_pick_cancel_.y, r_pick_cancel_.w, r_pick_cancel_.h,
