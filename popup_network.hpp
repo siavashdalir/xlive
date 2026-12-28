@@ -361,7 +361,7 @@ private:
         std::transform(security_lower.begin(), security_lower.end(), security_lower.begin(),
                        [](unsigned char ch) { return (char)std::tolower(ch); });
         if (security_lower == "open" || security_lower == "none") security.clear();
-        net = WifiNet{ssid, strength, security, in_use, "", false};
+        net = WifiNet{ssid, strength, security, in_use, "", false, {}};
         net.details = "Security: " + (security.empty() ? "Open" : security);
         return true;
     }
@@ -394,8 +394,7 @@ private:
         if (label.empty()) return false;
         const bool open = service.find("_managed_none") != std::string::npos ||
                           service.find("_adhoc_none") != std::string::npos;
-        net = WifiNet{label, 0, open ? "" : "secured", in_use, "", false};
-        net.service_id = service;
+        net = WifiNet{label, 0, open ? "" : "secured", in_use, "", false, service};
         net.details = "ConnMan service: " + service + (open ? "  Security: Open" : "  Security: secured");
         return true;
     }
@@ -517,7 +516,7 @@ private:
                         }
                     }
                     if (!dup) {
-                        WifiNet net{ssid, sig, sec_str, in_use, "", old_wifi_set[ssid]};
+                        WifiNet net{ssid, sig, sec_str, in_use, "", old_wifi_set[ssid], {}};
                         net.details = "Security: " + (sec_str.empty() ? "Open" : sec_str);
                         wifis.push_back(std::move(net));
                     }
