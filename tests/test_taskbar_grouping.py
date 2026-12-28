@@ -38,22 +38,29 @@ class TaskbarGroupingTests(unittest.TestCase):
         self.assertIn("item.members.erase(member)", removed)
         self.assertIn("item.members.empty() && !item.pinned", removed)
 
-    def test_click_opens_group_popup_and_child_click_activates(self):
+    def test_single_window_uses_normal_taskbar_action_and_multi_window_opens_picker(self):
         release = body(TASKBAR, "void on_button_release(XButtonEvent& e)")
+        activate = body(TASKBAR, "void activate_task_frame(Frame* frame)")
         group = body(TASKBAR, "void open_group_popup(int hs, int hi)")
-        self.assertIn("if (!item.members.empty())", release)
+        self.assertIn("members.size() > 1", release)
         self.assertIn("open_group_popup(final_side, final_index)", release)
-        self.assertIn("wm().focus_frame(frame)", group)
-        self.assertIn("wm().iconify_frame(frame)", group)
+        self.assertIn("members.size() == 1", release)
+        self.assertIn("activate_task_frame(members.front())", release)
+        self.assertIn("wm().focus_frame(frame)", activate)
+        self.assertIn("wm().iconify_frame(frame)", activate)
+        self.assertIn("activate_task_frame(frame)", group)
         self.assertIn("wm().close_popup(this)", GROUP_POPUP)
         self.assertIn("on_activate(chosen)", GROUP_POPUP)
 
-    def test_group_popup_has_group_actions_and_outside_dismissal(self):
-        for action in ("MinimizeAll", "MaximizeAll", "FullscreenAll", "CloseAll", "ForceQuitAll"):
-            self.assertIn(action, GROUP_POPUP)
-        self.assertIn("Close all", GROUP_POPUP)
-        self.assertIn("Force quit all", GROUP_POPUP)
+    def test_group_picker_contains_only_window_titles_and_icons(self):
+        self.assertNotIn("enum class Action", GROUP_POPUP)
+        self.assertNotIn("on_action", GROUP_POPUP)
+        self.assertNotIn("Minimize all", GROUP_POPUP)
+        self.assertNotIn("Close all", GROUP_POPUP)
+        self.assertIn("frame->title", GROUP_POPUP)
+        self.assertIn("cairo_set_source_surface(cr, frame->icon", GROUP_POPUP)
         self.assertIn("wm().close_popup(this)", GROUP_POPUP)
+        self.assertIn("frames.size() <= 1", GROUP_POPUP)
 
     def test_context_menu_has_single_and_group_actions(self):
         for action in ("Minimize", "ToggleMaximize", "ToggleFullscreen", "Close", "ForceQuit", "TogglePin", "More"):
@@ -97,6 +104,10 @@ class TaskbarGroupingTests(unittest.TestCase):
         self.assertIn("should_skip_taskbar", WM)
         self.assertIn("XSetLocaleModifiers", WM)
         self.assertIn("text_ellipsized_raw", TASKBAR)
+        self.assertIn("theme::active_tokens().text_scale", FRAMEWORK)
+        self.assertIn("CAIRO_HINT_STYLE_FULL", FRAMEWORK)
+        self.assertIn("CAIRO_HINT_METRICS_ON", FRAMEWORK)
+        self.assertIn("std::round(x), std::round(top)", FRAMEWORK)
 
     def test_taskbar_vertical_layout_keeps_indicator_and_centers_mini_mode(self):
         draw = body(TASKBAR, "void draw_item(cairo_t* cr, TaskItem& it")
