@@ -199,10 +199,12 @@ Phase B adds provider modules and a poll-loop adapter. The current XDG FileChoos
 - `detect_brightness_capabilities()` reports kernel backlight entries and whether a usable RandR gamma ramp is exposed. `ddcutil_installed` means only that the executable is installed; it does not prove a monitor supports DDC/CI. Software gamma is explicitly not panel backlight control and is restored on teardown/layout changes.
 
 #### `popup_network.hpp` and host network bootstrap
-- `NetworkPopup` detects NetworkManager, iwd, ConnMan and systemd-networkd; it also identifies Wicked and configured ifupdown hosts and uses the generic `ip`-based interface path for those providers.
+- `NetworkPopup` detects the wired/IP provider and Wi-Fi provider independently. Supported wired providers are NetworkManager, ConnMan, systemd-networkd, Wicked, ifupdown, and a raw Linux-link fallback. This permits combinations such as systemd-networkd for Ethernet/IP configuration with iwd for Wi-Fi authentication.
+- Wired actions are routed through each provider's own control tool: NetworkManager uses `nmcli`, systemd-networkd uses `networkctl` status/up/down, and Wicked/ifupdown use `ifup`/`ifdown`. Raw `ip link` changes are only the fallback when no supported manager owns the link. ConnMan manages Ethernet automatically, so the popup does not offer a misleading per-interface Ethernet toggle for it.
+- Wi-Fi providers are detected separately: NetworkManager scans/connects via `network::NetworkManagerProvider`, iwd scans with `iwctl`, and ConnMan scans and connects to open/saved services with `connmanctl`. The popup displays the detected combination in its header rather than implying one daemon manages every device.
 - NetworkManager connections are routed through `network::NetworkManagerProvider`; the popup starts a session SecretAgent, waits for its registration before offering secured networks, and displays a masked `fw::InputBox` when NetworkManager sends `GetSecrets`. Submit/cancel completes the outstanding D-Bus request directly. The password is never appended to `nmcli` arguments, passed through a shell, or written to a temporary file.
 - The popup's NetworkManager process and SecretAgent descriptors are included in the X11 main loop's `poll()` set; readiness, process deadlines and asynchronous completion callbacks are dispatched by the taskbar bridge. Closing the popup cancels any open credential request and stops the provider cleanly.
-- For iwd, Xlive currently supports open Wi-Fi connections only; secured iwd networks are reported as unsupported rather than exposing a passphrase in process arguments. Other providers report unsupported Wi-Fi connection actions rather than silently pretending to connect.
+- iwd and ConnMan secured networks are not yet connected through Xlive's native secure credential-agent paths. iwd and ConnMan open/saved connections are supported; protected networks are explicitly declined rather than passing a passphrase in command-line arguments or pretending the connection succeeded.
 - `ensure-networking` checks for an existing supported network manager before installing anything. It preserves the detected provider; if none exists, it installs NetworkManager plus the distribution's Wi-Fi backend and `iproute2` using apt, pacman, dnf, zypper or apk.
 - When a provider is present but inactive, the Makefile enables/starts its service where the host init system is supported. It does not start a second provider when an existing manager is already active. A missing non-loopback interface is reported as a hardware/driver/firmware warning rather than a package-install failure.
 - `XLIVE_SKIP_NETWORK_BOOTSTRAP=1` is a CI/container escape hatch for builds where host networking must not be installed, enabled or started; normal user builds leave it unset.
@@ -421,7 +423,7 @@ Shared utilities:
 | `settings_drivers.hpp` | Device scanning, driver/packages/updates/actions |
 | `popup_volume.hpp` | Volume and mute via `wpctl`/`pactl`/`amixer` |
 | `popup_lang.hpp` | Keyboard layout switcher/picker via `setxkbmap`; search uses `fw::InputBox` |
-| `popup_network.hpp` | Wired/Wi-Fi management across detected host providers; Wi-Fi password prompt uses masked `fw::InputBox` |
+| `popup_network.hpp` | Independent wired and Wi-Fi provider detection; manager-native link toggles, Wi-Fi scan/connect paths, and masked NetworkManager SecretAgent prompt |
 | `popup_bluetooth.hpp` | Bluetooth scan, pairing and connections through BlueZ `bluetoothctl` |
 | `theme.hpp` | Runtime semantic theme tokens, palette/mode resolution, validation, listeners, persistence; invalidates all registered canvases on change |
 | `widgets_controls.hpp` | Shared themed controls and capability/async state presentations |
