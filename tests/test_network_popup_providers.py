@@ -7,7 +7,7 @@ POPUP = (ROOT / "popup_network.hpp").read_text(encoding="utf-8")
 
 class NetworkPopupProviderTests(unittest.TestCase):
     def test_wired_and_wifi_providers_are_independent(self):
-        self.assertIn("enum class WifiType { None, NetworkManager, Iwd, ConnMan }", POPUP)
+        self.assertIn("enum class WifiType { Unavailable, NetworkManager, Iwd, ConnMan }", POPUP)
         self.assertIn("WifiType wifi_manager", POPUP)
         self.assertIn("const bool has_networkd", POPUP)
         self.assertIn("const bool has_iwd", POPUP)
@@ -47,6 +47,10 @@ class NetworkPopupProviderTests(unittest.TestCase):
         self.assertIn("parse_iwd_network_line", POPUP)
         self.assertIn("wifi_manager == WifiType::Iwd", POPUP)
         self.assertIn("Password-protected iwd connections are not supported", POPUP)
+
+    def test_provider_label_does_not_overlap_scan_button(self):
+        self.assertIn('c.text(14, 17, "Network"', POPUP)
+        self.assertIn("nm_label.substr(0, 34)", POPUP)
 
     def test_no_stale_single_iwd_network_manager_enum_remains(self):
         self.assertNotIn("NMType::Iwd", POPUP)
