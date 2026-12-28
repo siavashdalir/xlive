@@ -26,6 +26,7 @@ private:
     bool is_group = false;
     bool is_pinned = false;
     bool has_windows = false;
+    bool all_fullscreen = false;
     std::string title;
     std::vector<Action> actions;
     int hover = -1;
@@ -34,7 +35,9 @@ private:
         switch (action) {
             case Action::Minimize: return group ? "Minimize all" : "Minimize";
             case Action::ToggleMaximize: return group ? "Maximize / restore all" : "Maximize / restore";
-            case Action::ToggleFullscreen: return group ? "Full screen all" : "Full screen";
+            case Action::ToggleFullscreen:
+                if (group) return all_fullscreen ? "Exit full screen for all" : "Enter full screen for all";
+                return all_fullscreen ? "Exit full screen" : "Enter full screen";
             case Action::Close: return group ? "Close all" : "Close";
             case Action::ForceQuit: return group ? "Force quit all" : "Force quit";
             case Action::TogglePin: return "Pin / unpin";
@@ -52,12 +55,13 @@ public:
     bool is_open() const override { return open_state; }
 
     void open_at(int x, int y, TaskbarSide side, const std::string& app_title,
-                 bool group, bool pinned, bool has_live_windows) {
+                 bool group, bool pinned, bool has_live_windows, bool fullscreen) {
         if (open_state) wm().close_popup(this);
         title = app_title.empty() ? (group ? "Application group" : "Window") : app_title;
         is_group = group;
         is_pinned = pinned;
         has_windows = has_live_windows;
+        all_fullscreen = fullscreen;
         actions.clear();
         if (has_windows) {
             actions.push_back(Action::Minimize);
