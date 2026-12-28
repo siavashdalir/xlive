@@ -34,7 +34,8 @@ sudo apt install -y \
   libdbus-1-dev libxrandr-dev librsvg2-dev \
   libgtk-3-dev bluez network-manager iproute2 wpasupplicant \
   openvpn wireguard-tools strongswan xl2tpd openconnect \
-  remmina tigervnc-viewer
+  remmina remmina-plugin-rdp remmina-plugin-vnc remmina-plugin-spice \
+  tigervnc-viewer
 ```
 
 Build the main binaries and GTK 3 compatibility module:
