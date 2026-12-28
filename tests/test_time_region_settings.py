@@ -39,6 +39,22 @@ class TimeRegionSettingsTests(unittest.TestCase):
         self.assertIn('update-locale LANG=', SETTINGS)
         self.assertIn('localectl set-locale', SETTINGS)
 
+    def test_timezone_apply_verifies_localtime_and_installs_tzdata_when_missing(self):
+        body = SETTINGS.split("void apply_region_item(", 1)[1].split("int hit_tr(", 1)[0]
+        self.assertIn('apt-get install -y tzdata', body)
+        self.assertIn('timedatectl set-timezone', body)
+        self.assertIn('cmp -s /etc/localtime', body)
+        self.assertIn('Timezone verification failed', body)
+
+    def test_locale_apply_installs_locales_package_and_verifies_persistence(self):
+        body = SETTINGS.split("void apply_region_item(", 1)[1].split("int hit_tr(", 1)[0]
+        self.assertIn('apt-get install -y locales', body)
+        self.assertIn('/etc/locale.gen', body)
+        self.assertIn('locale-gen || exit $?', body)
+        self.assertIn('update-locale LANG=', body)
+        self.assertIn('Locale verification failed', body)
+        self.assertIn('sign out and back in to apply session-wide', body)
+
     def test_documentation_records_cross_distribution_behavior(self):
         self.assertIn("Time, Region & Language Settings", HANDOUT)
         self.assertIn("/etc/default/locale", HANDOUT)
