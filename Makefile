@@ -204,19 +204,19 @@ ensure-networking:
 	elif [ -x /etc/init.d/networking ] && command -v ifquery >/dev/null 2>&1; then \
 		manager=ifupdown; \
 	fi; \
-	wifi_hw=0; for d in /sys/class/net/*; do [ -d "$$$d/wireless" ] && wifi_hw=1; done; \
+	wifi_hw=0; for d in /sys/class/net/*; do [ -d "$$d/wireless" ] && wifi_hw=1; done; \
 	wifi_provider=none; wifi_active=0; \
 	if command -v nmcli >/dev/null 2>&1 && { pgrep -x NetworkManager >/dev/null 2>&1 || (command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet NetworkManager.service); }; then wifi_provider=NetworkManager; wifi_active=1; \
 	elif command -v connmanctl >/dev/null 2>&1 && { pgrep -x connmand >/dev/null 2>&1 || (command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet connman.service); }; then wifi_provider=ConnMan; wifi_active=1; \
 	elif command -v iwctl >/dev/null 2>&1; then wifi_provider=iwd; { pgrep -x iwd >/dev/null 2>&1 || (command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet iwd.service); } && wifi_active=1 || true; \
 	fi; \
-	need_iwd=0; [ "$$$wifi_hw" -eq 1 ] && [ "$$$wifi_provider" = "none" ] && [ "$$$manager" != "none" ] && need_iwd=1; \
+	need_iwd=0; [ "$$wifi_hw" -eq 1 ] && [ "$$wifi_provider" = "none" ] && [ "$$manager" != "none" ] && need_iwd=1; \
 	need_install=0; \
 	[ "$$manager" != "none" ] || need_install=1; \
 	[ "$$need_iwd" -eq 0 ] || need_install=1; \
 	command -v ip >/dev/null 2>&1 || need_install=1; \
 	if [ "$$need_install" -eq 1 ]; then \
-		echo "Network provider: $$$manager; installing missing network runtime components..."; \
+		echo "Network provider: $$manager; installing missing network runtime components..."; \
 		if command -v apt-get >/dev/null 2>&1; then \
 			packages="iproute2"; [ "$$manager" != "none" ] || packages="network-manager iproute2 wpasupplicant"; [ "$$need_iwd" -eq 0 ] || packages="$$packages iwd"; \
 			$(SUDO) apt-get update && $(SUDO) apt-get install -y $$$packages; \
@@ -230,7 +230,7 @@ ensure-networking:
 			packages="iproute2"; [ "$$manager" != "none" ] || packages="NetworkManager iproute2 wpa_supplicant"; [ "$$need_iwd" -eq 0 ] || packages="$$packages iwd"; \
 			$(SUDO) zypper install -y $$$packages; \
 		elif command -v apk >/dev/null 2>&1; then \
-			packages="iproute2"; [ "$$manager" != "none" ] || packages="networkmanager networkmanager-cli networkmanager-wifi networkmanager-openrc iproute2 wpa_supplicant"; [ "$$need_iwd" -eq 0 ] || packages="$packages iwd"; \
+			packages="iproute2"; [ "$$manager" != "none" ] || packages="networkmanager networkmanager-cli networkmanager-wifi networkmanager-openrc iproute2 wpa_supplicant"; [ "$$need_iwd" -eq 0 ] || packages="$$packages iwd"; \
 			$(SUDO) apk add $$$packages; \
 		else \
 			echo "ERROR: unsupported package manager. Install a supported network manager and iproute2 manually." >&2; exit 1; \
@@ -239,11 +239,11 @@ ensure-networking:
 	command -v ip >/dev/null 2>&1 || { echo "ERROR: the 'ip' command is still unavailable; install iproute2." >&2; exit 1; }; \
 	if [ "$$manager" = "none" ]; then manager=NetworkManager; active=0; fi; \
 	if [ "$$need_iwd" -eq 1 ]; then wifi_provider=iwd; wifi_active=0; fi; \
-	if [ "$$$manager" = "NetworkManager" ] && ! command -v nmcli >/dev/null 2>&1; then \
+	if [ "$$manager" = "NetworkManager" ] && ! command -v nmcli >/dev/null 2>&1; then \
 		echo "ERROR: NetworkManager was selected but nmcli is unavailable after installation." >&2; exit 1; \
 	fi; \
 	service_unit=""; service_rc=""; \
-	case "$$$manager" in \
+	case "$$manager" in \
 		NetworkManager) service_unit="NetworkManager.service"; service_rc="networkmanager" ;; \
 		iwd) service_unit="iwd.service"; service_rc="iwd" ;; \
 		ConnMan) service_unit="connman.service"; service_rc="connman" ;; \
@@ -274,7 +274,7 @@ ensure-networking:
 	fi; \
 	interfaces="$$(ip -o link show 2>/dev/null | awk -F': ' '$$2 != "lo" {print $$2}')"; \
 	if [ -n "$$interfaces" ]; then \
-		echo "Network provider '$$$manager' detected; iproute2 is ready and host interfaces are visible."; \
+		echo "Network provider '$$manager' detected; iproute2 is ready and host interfaces are visible."; \
 	else \
 		echo "WARNING: network software is installed, but no non-loopback network interface is visible. Check the adapter, kernel driver and firmware."; \
 	fi; \
