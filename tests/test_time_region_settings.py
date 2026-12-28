@@ -55,6 +55,18 @@ class TimeRegionSettingsTests(unittest.TestCase):
         self.assertIn('Locale verification failed', body)
         self.assertIn('sign out and back in to apply session-wide', body)
 
+    def test_minimal_timezone_list_has_fallback_choices(self):
+        body = SETTINGS.split("void load_zoneinfo_list()", 1)[1].split("void load_locales_async()", 1)[0]
+        self.assertIn("timedatectl list-timezones", body)
+        self.assertIn("America/Sao_Paulo", body)
+
+    def test_locale_alias_is_canonicalized_and_generation_is_verified(self):
+        body = SETTINGS.split("void apply_region_item(", 1)[1].split("int hit_tr(", 1)[0]
+        self.assertIn('locale_value.substr(locale_dot + 1)', body)
+        self.assertIn('".UTF-8"', body)
+        self.assertIn('locale -a | grep -Eiq', body)
+        self.assertIn('Locale generation did not produce', body)
+
     def test_documentation_records_cross_distribution_behavior(self):
         self.assertIn("Time, Region & Language Settings", HANDOUT)
         self.assertIn("/etc/default/locale", HANDOUT)
