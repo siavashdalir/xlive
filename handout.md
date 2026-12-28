@@ -607,7 +607,7 @@ See `LANGUAGES.md` for schema and locale addition procedures.
 - Read the effective timezone from the `/etc/localtime` zoneinfo symlink first; use `/etc/timezone` only as a fallback because it can be stale.
 - Apply timezones through `timedatectl set-timezone` when it succeeds. If `timedated` is unavailable or unusable, validate the selected zone under `/usr/share/zoneinfo`, then update `/etc/localtime` and `/etc/timezone` as a root-authorized fallback.
 - Read the system `LANG` from both Debian/Ubuntu `/etc/default/locale` and systemd-style `/etc/locale.conf`.
-- On Debian/Ubuntu, generate the selected locale with `locale-gen` when available and persist it with `update-locale` (which maintains `/etc/default/locale`). On other systemd distributions, use `localectl set-locale`; retain a file-based fallback only when neither tool exists.
+- On Debian/Ubuntu, enable the selected UTF-8 locale in `/etc/locale.gen` and run `locale-gen` (without assuming it accepts a locale argument), then persist it with `update-locale`. On other systemd distributions, use `localectl set-locale`; retain a file-based fallback only when neither tool exists. When both locale configuration files exist, display the value from the most recently modified file.
 - All privileged changes continue through the native Xlive authentication modal. Command failures must remain visible in the settings status rather than being reported as successful.
 
 ---
