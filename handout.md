@@ -38,7 +38,7 @@ This handout gives AI assistants sufficient project context to modify Xlight wit
 - Interruptible animation scheduler with a global reduced-motion preference
 - Runtime semantic theme registry with Dark, Light, Automatic, High-Contrast, Neutral/Cool/Warm palettes, and custom accent support
 - Shared retained control library for settings rows, toggles, sliders, segmented selectors, pickers, checkboxes/radios, device rows, and capability/error states
-- Centered Windows-style taskbar with configurable expanded/collapsed heights, application indicators, system controls, and popups
+- Centered Windows-style taskbar with one app-group entry per application, persistent per-app left/right placement, expanded/collapsed indicators, system controls, group popups, and context actions
 - MRU Alt+Tab window switcher
 - Configurable global keyboard, media, modifier-tap, and mouse shortcut engine
 - Native standalone, single-instance, multi-tab File Explorer (`xlight-files`) with 7-Zip integration and XDND v5 drag-and-drop
@@ -47,7 +47,7 @@ This handout gives AI assistants sufficient project context to modify Xlight wit
 - Phase B service modules for RandR display discovery/preview rollback, NetworkManager Wi-Fi with a D-Bus SecretAgent, and conservative polkit-agent handoff
 
 ### Architectural Constraints
-- C++17 + Xlib + Cairo; optional `librsvg-2.0`, `dbus-1`, and `xrandr`; SQLite required
+- C++17 + Xlib + Cairo + PangoCairo; optional `librsvg-2.0`, `dbus-1`, and `xrandr`; SQLite required
 - The core window manager does not depend on GTK, Qt, or Electron; host networking, Bluetooth, audio, compositor, and portal integrations use OS-managed services where available
 - Single-threaded event loops using `poll()`
 - Idle CPU target: 0%; `poll(-1)` when no work is scheduled
@@ -59,7 +59,8 @@ This handout gives AI assistants sufficient project context to modify Xlight wit
 - Each popup or major feature should remain in its own header
 - All editable single-line UI controls use `fw::InputBox`; mouse activation explicitly assigns X11 keyboard focus to the owning client window, rather than relying only on the widget's logical focus flag
 - All Cairo text, arc, circle, and rounded-rectangle drawing uses `fw::Cairo`
-- Normal Cairo UI text must pass through the active SQLite localization dictionary
+- `fw::Cairo` renders text with PangoCairo for UTF-8, complex-script shaping, bidirectional layout, glyph-aware measurement/ellipsis, and system font fallback
+- Normal UI phrases pass through SQLite localization; dynamic titles, filenames, and tooltip content use raw shaped text and are never translated
 - Theme changes invalidate every registered `ui::Canvas` and refresh its X11 background/border immediately
 - Reduced motion is centralized in `anim::reduced_motion()` and is honored by `anim::Animated::go()`
 
@@ -74,7 +75,8 @@ C++17: `-O2 -std=c++17 -Wall -Wextra`
 | Library | Requirement | Purpose |
 |---|---|---|
 | X11 / `libx11-dev` | Required | Window management |
-| Cairo / `libcairo2-dev` | Required | UI rendering |
+| Cairo / `libcairo2-dev` | Required | UI surfaces and vector drawing |
+| PangoCairo / `libpango1.0-dev` | Required; Makefile verifies `pkg-config pangocairo` and installs the development package for supported distributions | UTF-8 text shaping, bidirectional/complex-script layout, glyph metrics, and system font fallback |
 | SQLite3 / `libsqlite3-dev` | Required; Makefile ensures availability (`ensure-sqlite`) | Localization database |
 | `librsvg-2.0` / `librsvg2-dev` | Optional; auto-detected | SVG icons (`HAVE_RSVG`) |
 | `dbus-1` / `libdbus-1-dev` | Optional; Makefile checks/ensures availability (`ensure-dbus`) | Explorer FileManager1 and NetworkManager SecretAgent (`HAVE_DBUS`) |
@@ -89,7 +91,7 @@ C++17: `-O2 -std=c++17 -Wall -Wextra`
 Without `librsvg`, PNG loading and Cairo vector icon fallbacks remain available.
 
 ### Build Commands
-- `make`: builds `./xlight` and `./xlight-files`; ensures SQLite, 7-Zip (`7z`), BlueZ (`bluetoothctl` and `bluetoothd`), a supported host network provider, `iproute2` (`ip`), D-Bus, and picom; preserves active NetworkManager/iwd/ConnMan/systemd-networkd/Wicked/ifupdown setups and installs/configures NetworkManager only when none is detected; enables/starts Bluetooth and newly selected network services when the host init system supports it; detects optional XRandR; generates `languages.sqlite3`; installs user configuration, desktop/MIME defaults, and FileManager1 service registration
+- `make`: builds `./xlight` and `./xlight-files`; ensures X11/Cairo/PangoCairo build dependencies, SQLite, 7-Zip (`7z`), BlueZ (`bluetoothctl` and `bluetoothd`), a supported host network provider, `iproute2` (`ip`), D-Bus, and picom; preserves active NetworkManager/iwd/ConnMan/systemd-networkd/Wicked/ifupdown setups and installs/configures NetworkManager only when none is detected; enables/starts Bluetooth and newly selected network services when the host init system supports it; detects optional XRandR; generates `languages.sqlite3`; installs user configuration, desktop/MIME defaults, and FileManager1 service registration
 - Install `libxrandr-dev` (or the distribution equivalent) to enable display controls; without it the display provider returns `Unsupported` rather than presenting working controls
 - `sudo make install`: installs binaries under `/usr/local/bin`, desktop entry under `/usr/local/share/applications`, D-Bus service, and picom configuration under `/etc/xdg/picom.conf`
 - `make clean`: cleans build outputs
@@ -122,7 +124,7 @@ Base directory: `$XDG_CONFIG_HOME/xlight/` or `~/.config/xlight/`.
 
 | File | Contents |
 |---|---|
-| `taskbar.json` | Taskbar side, heights, keyboard layouts, pinned left/right applications |
+| `taskbar.json` | Taskbar side, heights, keyboard layouts, pinned left/right applications, and stable per-app left/right placement preferences (`app_side_preferences`) |
 | `placements.json` | Per-app/per-instance window geometry |
 | `shortcuts.json` | Keyboard/media/mouse bindings and custom commands |
 | `explorer_views.json` | Per-directory display preferences, sidebar state/pins |
@@ -141,6 +143,7 @@ Base directory: `$XDG_CONFIG_HOME/xlight/` or `~/.config/xlight/`.
 - `full_height`: 26–80; default 44.
 - `mini_height`: 6–36; default 18.
 - Pinned applications store title, `wm_class`, and executable command.
+- `app_side_preferences` stores a stable app identity and its preferred `left` or `right` side. A first-time app is placed on the less-populated side and that choice becomes its saved default; a completed cross-side drag replaces the preference and overrides future balancing.
 - Settings provides -/+/mouse-wheel height controls and Reset Defaults.
 
 ### Window Placement
@@ -252,16 +255,17 @@ All WM popups extend `PopupBase` with `override_redirect=True`.
 - Routes recording and selection events as required
 
 ### Taskbar
-`taskbar.hpp`:
-- Balanced left/right application groups and centered Start/system controls
-- Full-height app/control hit regions (`y=0`, `h=full_h`)
-- Dynamic icon sizing and pinned-item width
-- No permanent background boxes on app items; subtle hover overlay and bottom active indicator
-- Icon surfaces reload when taskbar height changes
-- Expanded and collapsed modes
-- In collapsed mode, individual app indicator blocks remain hoverable/clickable, with tooltips and minimize/restore/focus/launch behavior
-- WM work area calculations use configured collapsed height (`mini_height`) as appropriate
-- Fullscreen handling supports automatic taskbar collapse
+`taskbar.hpp`, `popup_task_group.hpp`, and `popup_task_actions.hpp`:
+- Each application has one taskbar entry; all managed windows with a matching application identity are members of that group. Transient/dialog windows join their owner's group (including when their `WM_CLASS` differs) and do not consume separate taskbar slots.
+- A group keeps one stable left/right placement preference. First-time applications use the side with fewer items; dragging an item across the center saves the destination side and this preference takes priority over later balancing.
+- Full-height app/control hit regions (`y=0`, `h=full_h`); active-indicator thickness and edge position are unchanged while icons reserve only half the indicator thickness for vertical centering.
+- Dynamic icon sizing and pinned-item width. No permanent background boxes on app items; subtle hover overlay and active indicator.
+- Unpinned application labels are shaped and ellipsized using PangoCairo glyph metrics, preventing byte-based truncation and missing complex-script forms.
+- Tooltips measure and render with the same UTF-8/bidirectional text path.
+- Left-clicking a live app entry opens its group popup, including when only one window is open. Selecting a child closes the popup and applies normal taskbar click behavior to that window: restore it when minimized, raise it when inactive, or minimize it when already focused. Outside clicks and Escape dismiss the popup.
+- Right-click opens the context menu with minimize, maximize/restore, fullscreen, close, force quit, pin/unpin, and additional app options. Group context actions apply to every member; the group popup provides minimize all, maximize/restore all, fullscreen all, close all, and force quit all.
+- In collapsed mode, app-group indicator bars are vertically centered within their item regions and remain hoverable/clickable.
+- Icon surfaces reload when taskbar height changes; WM work-area calculations use configured collapsed height (`mini_height`) as appropriate; fullscreen handling supports automatic taskbar collapse.
 
 ### Window Management
 - Reparenting frames and EWMH state
@@ -319,7 +323,7 @@ Canvas dirty regions use Pixmap-backed rendering. A theme change also updates re
 #### `fw::Cairo`
 Non-owning wrapper around `cairo_t*`.
 
-Required for all project Cairo arc, circle, rounded-rectangle, and text operations.
+Required for all project Cairo arc, circle, rounded-rectangle, and text operations. Visible text uses PangoCairo rather than Cairo's toy text API.
 
 Path-safe primitives:
 - `arc`, `arc_negative`, `circle`
@@ -328,10 +332,9 @@ Path-safe primitives:
 - `fill_rect`, `stroke_rect`, `line`
 - `begin_path`, `clear_path`, `sub_path`, `set_color`
 - `show_text`, `text`, `text_centered`
+- `measure_text_raw`, `text_centered_raw`, and `text_ellipsized_raw` for raw Unicode content and shaped glyph metrics
 
-Shape construction resets paths as appropriate; text rendering clears the current path afterward to prevent stray connecting lines.
-
-Normal UI text rendering resolves localized phrases; raw rendering remains appropriate for user input and dynamic external text.
+Shape construction resets paths as appropriate; shaped text rendering clears the current path afterward to prevent stray connecting lines. PangoCairo supplies script shaping, bidi ordering, and system font fallback. Window/application titles, filenames, and tooltips must use the raw (untranslated) methods; normal UI phrases use the translation dictionary. Installed font coverage still determines which glyphs can be displayed.
 
 #### `fw::Clipboard`
 X11 `CLIPBOARD`/`PRIMARY` helper with cached fallback.
@@ -415,8 +418,10 @@ Shared utilities:
 | `wm_types.hpp` | `Frame`, `instance_idx`, `PopupBase`, `AsyncRunner`, `WmApi` |
 | `shortcuts.hpp` | Global shortcut registry, grabs, actions, persistence |
 | `alt_tab.hpp` | MRU Alt+Tab switcher |
-| `taskbar.hpp` | Centered taskbar, task items, collapsed mode, indicators, semantic theme rendering |
-| `popup_task_item.hpp` | Task item/context menu, properties, custom command pinning |
+| `taskbar.hpp` | App-group task items, persistent left/right placement, collapsed mode, indicators, popup/context orchestration |
+| `popup_task_item.hpp` | App-specific launch/pinning and legacy item options |
+| `popup_task_group.hpp` | Application-group popup, child-window selection, group actions, outside-click dismissal |
+| `popup_task_actions.hpp` | Per-app/group context menu: minimize, maximize, fullscreen, close, force quit, pin/unpin |
 | `start_menu.hpp` | Searchable installed applications, Settings host |
 | `settings_ui.hpp` | Appearance, taskbar/time/region/language, shortcuts/devices navigation and reload |
 | `settings_shortcuts.hpp` | Shortcut editor and recording |
@@ -573,7 +578,10 @@ Do not advertise `UTF8_STRING` or `text/plain` in XDND file drag negotiations; t
 ### Runtime
 - Load the selected locale before constructing UI components
 - Preload its translation dictionary
-- Resolve normal Cairo UI text through the dictionary
+- Resolve normal UI phrases through the dictionary
+- Render visible UTF-8 through PangoCairo, including Persian/Arabic joining and bidi text
+- Keep dynamic titles, filenames, and tooltip text raw and untranslated
+- Font fallback uses installed Pango/Fontconfig fonts; add script-specific fonts when the host lacks glyph coverage
 - Missing translations fall back to `en_US`
 - Preserve untranslated raw text where appropriate, including typed input and dynamic window titles
 - All locales share the `language_data` table
@@ -602,7 +610,7 @@ See `LANGUAGES.md` for schema and locale addition procedures.
 2. **X11 icon data:** `_NET_WM_ICON` with Xlib format 32 returns `unsigned long*`, not `uint32_t*`. On 64-bit systems, elements occupy 8 bytes. Cairo ARGB32 requires premultiplied pixels.
 3. **Async operations:** Never run blocking external tools on the UI thread. The shared `AsyncRunner` type is documented in `wm_types.hpp`; the WM invokes `wm().async.run(...)`. Explorer async file operations are documented in `explorer_ops.hpp`. Its precise runner instance/ownership and whether it directly reuses `AsyncRunner` require verification against the C++ source.
 4. **Input controls:** All single-line editable UI fields use `fw::InputBox`, including keyboard, pointer, drag/release, and X11 selection-event forwarding. `sysutil::SearchBox` is removed. Password mode must block Copy/Cut/PRIMARY selection and clear sensitive buffers on cancel/close/destruction.
-5. **Cairo path hygiene:** Use `fw::Cairo` for text and drawing primitives. Direct `cairo_show_text()` followed by `cairo_arc()` can create unwanted connecting paths.
+5. **Cairo/Pango text and path hygiene:** Use `fw::Cairo` for all visible text and drawing primitives. PangoCairo is the supported renderer for Unicode; do not add direct `cairo_show_text()`, `cairo_text_extents()`, or byte-based UTF-8 truncation for UI labels.
 6. **Reload/shutdown:** Disable root input selection and synchronize X before reparenting clients back to root.
 7. **WM_CLASS:** Any standalone X11 app meant to be reparented by `xlight` (including `xlight-files`, which uses `Files`) must pass `is_xlight_internal_window()` without `"xlight"` or `"xlive"` in `WM_CLASS`.
 8. **XDND negotiation:** Advertise only supported file MIME target atoms; avoid text targets for file drag.

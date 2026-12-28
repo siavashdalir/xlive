@@ -1,0 +1,117 @@
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+TASKBAR = (ROOT / "taskbar.hpp").read_text(encoding="utf-8")
+GROUP_POPUP = (ROOT / "popup_task_group.hpp").read_text(encoding="utf-8")
+ACTIONS_POPUP = (ROOT / "popup_task_actions.hpp").read_text(encoding="utf-8")
+FRAMEWORK = (ROOT / "framework.hpp").read_text(encoding="utf-8")
+WIDGETS = (ROOT / "widgets.hpp").read_text(encoding="utf-8")
+WM = (ROOT / "xlight.cpp").read_text(encoding="utf-8")
+WM_TYPES = (ROOT / "wm_types.hpp").read_text(encoding="utf-8")
+MAKEFILE = (ROOT / "Makefile").read_text(encoding="utf-8")
+
+
+def body(source, signature):
+    start = source.index(signature)
+    opening = source.index("{", start)
+    depth = 0
+    for index in range(opening, len(source)):
+        if source[index] == "{":
+            depth += 1
+        elif source[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return source[opening + 1:index]
+    raise AssertionError(f"unterminated C++ body: {signature}")
+
+
+class TaskbarGroupingTests(unittest.TestCase):
+    def test_same_application_and_transient_windows_share_one_item(self):
+        added = body(TASKBAR, "void on_frame_added(Frame* f)")
+        removed = body(TASKBAR, "void on_frame_removed(Frame* f)")
+        self.assertIn("find_group_by_key(candidate.group_key)", added)
+        self.assertIn("candidate.transient_for", added)
+        self.assertIn("attach_transient_children", added)
+        self.assertIn("candidate_class == group_class", body(TASKBAR, "void attach_transient_children(TaskItem& group)"))
+        self.assertIn("item.members.push_back(f)", added)
+        self.assertIn("item.members.erase(member)", removed)
+        self.assertIn("item.members.empty() && !item.pinned", removed)
+
+    def test_click_opens_group_popup_and_child_click_activates(self):
+        release = body(TASKBAR, "void on_button_release(XButtonEvent& e)")
+        group = body(TASKBAR, "void open_group_popup(int hs, int hi)")
+        self.assertIn("if (!item.members.empty())", release)
+        self.assertIn("open_group_popup(final_side, final_index)", release)
+        self.assertIn("wm().focus_frame(frame)", group)
+        self.assertIn("wm().iconify_frame(frame)", group)
+        self.assertIn("wm().close_popup(this)", GROUP_POPUP)
+        self.assertIn("on_activate(chosen)", GROUP_POPUP)
+
+    def test_group_popup_has_group_actions_and_outside_dismissal(self):
+        for action in ("MinimizeAll", "MaximizeAll", "FullscreenAll", "CloseAll", "ForceQuitAll"):
+            self.assertIn(action, GROUP_POPUP)
+        self.assertIn("Close all", GROUP_POPUP)
+        self.assertIn("Force quit all", GROUP_POPUP)
+        self.assertIn("wm().close_popup(this)", GROUP_POPUP)
+
+    def test_context_menu_has_single_and_group_actions(self):
+        for action in ("Minimize", "ToggleMaximize", "ToggleFullscreen", "Close", "ForceQuit", "TogglePin", "More"):
+            self.assertIn(action, ACTIONS_POPUP)
+        self.assertIn("open_actions_popup(hs, hi)", TASKBAR)
+        self.assertIn("Close all", ACTIONS_POPUP)
+        self.assertIn("Force quit all", ACTIONS_POPUP)
+
+    def test_app_side_preference_persists_and_beats_balancing(self):
+        self.assertIn("app_side_preferences", TASKBAR)
+        self.assertIn("app_side_preference_key", TASKBAR)
+        added = body(TASKBAR, "void on_frame_added(Frame* f)")
+        self.assertIn("app_side_preferences.find(candidate.group_key)", added)
+        self.assertIn("left_items.size() <= right_items.size()", added)
+        release = body(TASKBAR, "void on_button_release(XButtonEvent& e)")
+        self.assertIn("origin_side != final_side", release)
+        self.assertIn("remember_app_side(moved, final_side)", release)
+        self.assertIn("app_side_preferences", body(TASKBAR, "void save_config() const"))
+        self.assertIn("app_side_preferences", body(TASKBAR, "void load_config()"))
+
+    def test_skip_taskbar_dialogs_are_grouped_instead_of_consuming_slots(self):
+        skip = body(WM, "static bool should_skip_taskbar(Window w, Window& transient_for)")
+        added = body(TASKBAR, "void on_frame_added(Frame* f)")
+        attach = body(TASKBAR, "void attach_transient_children(TaskItem& group)")
+        self.assertIn("XGetTransientForHint", skip)
+        self.assertIn("A.net_skip_taskbar", skip)
+        self.assertIn("A.net_wt_dialog", skip)
+        self.assertIn("if (f->skip_taskbar) return", added)
+        self.assertIn("candidate_class == group_class", attach)
+        self.assertIn("candidate->transient_for == owner->client", attach)
+
+    def test_pango_utf8_renderer_is_shared_by_titles_and_tooltips(self):
+        self.assertIn("#include <pango/pangocairo.h>", FRAMEWORK)
+        self.assertIn("pango_layout_set_auto_dir(layout, TRUE)", FRAMEWORK)
+        self.assertIn("g_utf8_make_valid", FRAMEWORK)
+        self.assertIn("pango_layout_set_ellipsize", FRAMEWORK)
+        self.assertIn("text_ellipsized_raw", WIDGETS)
+        self.assertNotIn("lang::translate(text)", WIDGETS)
+        self.assertIn("Xutf8TextPropertyToTextList", WM)
+        self.assertIn("A.net_skip_taskbar", WM)
+        self.assertIn("should_skip_taskbar", WM)
+        self.assertIn("XSetLocaleModifiers", WM)
+        self.assertIn("text_ellipsized_raw", TASKBAR)
+
+    def test_taskbar_vertical_layout_keeps_indicator_and_centers_mini_mode(self):
+        draw = body(TASKBAR, "void draw_item(cairo_t* cr, TaskItem& it")
+        mini = body(TASKBAR, "void draw_mini_item(cairo_t* cr")
+        self.assertIn("r.h - bar_t * 0.5", draw)
+        self.assertIn("r.y + r.h - bar_t - (side == TaskbarSide::Top ? 1.0 : 0.0)", draw)
+        self.assertIn("r.y + (r.h - bar_t) / 2.0", mini)
+
+    def test_pangocairo_is_a_required_build_dependency(self):
+        self.assertIn("PKG_LIBS := x11 cairo pangocairo", MAKEFILE)
+        self.assertIn("libpango1.0-dev", MAKEFILE)
+        self.assertIn("pango-devel", MAKEFILE)
+        self.assertIn("pango-dev", MAKEFILE)
+        self.assertIn("xlight-files: ensure-build-deps", MAKEFILE)
+
+
+if __name__ == "__main__":
+    unittest.main()

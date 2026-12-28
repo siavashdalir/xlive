@@ -89,7 +89,7 @@ public:
 };
 
 // ================================================================ Label
-// Single-line text, colour follows the canvas focus blend, UTF-8 ellipsis when too long.
+// Single-line title label with UTF-8 shaping and glyph-aware ellipsis.
 class Label : public Widget {
 public:
     std::string text;
@@ -98,38 +98,13 @@ public:
 
     void set_text(const std::string& s) {
         if (s == text) return;
-        text = s; fit_key = -1; invalidate();
+        text = s;
+        invalidate();
     }
     void draw(cairo_t* cr, double) override {
-        fw::Cairo c(cr);
-        cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
-        cairo_set_font_size(cr, size);
-        const std::string translated = lang::translate(text);
-        if (fit_key != r.w || translated != fit_source) {
-            shown = fit(cr, translated, r.w);
-            fit_source = translated;
-            fit_key = r.w;
-        }
-        cairo_font_extents_t fe; cairo_font_extents(cr, &fe);
-        double f = cv ? cv->focus.v : 1.0;
-        set_source(cr, mix(inactive, active, f));
-        c.show_text_raw(r.x, r.y + (r.h + fe.ascent - fe.descent) / 2.0, shown);
-    }
-private:
-    int fit_key = -1;
-    std::string shown;
-    std::string fit_source;
-    static std::string fit(cairo_t* cr, std::string s, int maxw) {
-        cairo_text_extents_t te;
-        cairo_text_extents(cr, s.c_str(), &te);
-        if (te.x_advance <= maxw) return s;
-        while (!s.empty()) {
-            do { s.pop_back(); } while (!s.empty() && (s.back() & 0xC0) == 0x80);  // drop whole UTF-8 char
-            std::string t = s + "\xE2\x80\xA6";
-            cairo_text_extents(cr, t.c_str(), &te);
-            if (te.x_advance <= maxw) return t;
-        }
-        return "";
+        const double focus = cv ? cv->focus.v : 1.0;
+        fw::Cairo(cr).text_ellipsized_raw(r.x, r.y, r.w, r.h, text, size,
+                                          mix(inactive, active, focus), false);
     }
 };
 

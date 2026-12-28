@@ -245,13 +245,24 @@ inline void draw_app_icon(cairo_t* cr, cairo_surface_t* icon, const std::string&
     fw::Cairo c(cr);
     c.fill_rounded_rect(x, y, sz, sz, 4.0, badge_col);
 
-    char ch[2] = {(char)(label.empty() ? '?' : std::toupper((unsigned char)label[0])), 0};
-    cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
-    cairo_set_font_size(cr, sz * 0.56);
-    cairo_text_extents_t te;
-    cairo_text_extents(cr, ch, &te);
-    c.set_color(theme::text_active);
-    c.show_text(x + (sz - te.width) / 2.0 - te.x_bearing, y + (sz - te.height) / 2.0 - te.y_bearing, ch);
+    // Preserve a complete first UTF-8 code point for the fallback icon badge.
+    std::string initial = "?";
+    if (!label.empty()) {
+        const unsigned char lead = (unsigned char)label[0];
+        const size_t count = (lead & 0x80) == 0 ? 1
+                           : (lead & 0xE0) == 0xC0 ? 2
+                           : (lead & 0xF0) == 0xE0 ? 3
+                           : (lead & 0xF8) == 0xF0 ? 4 : 1;
+        if (count <= label.size()) {
+            bool valid = true;
+            for (size_t i = 1; i < count; ++i)
+                if (((unsigned char)label[i] & 0xC0) != 0x80) valid = false;
+            if (valid) initial.assign(label.data(), count);
+        }
+        if (initial.size() == 1 && (unsigned char)initial[0] < 0x80)
+            initial[0] = (char)std::toupper((unsigned char)initial[0]);
+    }
+    c.text_centered_raw({x, y, sz, sz}, initial, sz * 0.56, theme::text_active, true);
 }
 
 // Rounded rectangle path helper (path-safe via fw::Cairo)

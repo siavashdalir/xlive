@@ -25,6 +25,8 @@ struct Frame {
     int x = 0, y = 0, w = 0, h = 0;
     int th = 30, bw = 4;
     bool maximized = false, fullscreen = false, iconic = false, focused = false;
+    bool skip_taskbar = false;
+    Window transient_for = None;
     ui::Rect saved{};
     int ignore_unmap = 0;
     bool input = true, take_focus = false;
@@ -124,6 +126,10 @@ struct WmApi {
     std::function<void(Frame*)> focus_frame;
     std::function<void(Frame*)> iconify_frame;
     std::function<void(Frame*)> restore_frame;
+    std::function<void(Frame*, bool)> set_maximized_frame;
+    std::function<void(Frame*, bool)> set_fullscreen_frame;
+    std::function<void(Frame*)> close_frame;
+    std::function<void(Frame*)> force_quit_frame;
     std::function<void(const char*)> spawn;
     std::function<void()> update_workarea;
     std::function<void()> restore_wm_focus;

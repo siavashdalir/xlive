@@ -5,7 +5,7 @@ CFLAGS   ?= -O2 -Wall -Wextra
 # Avoid nested sudo when the full install is already running as root.
 SUDO := $(shell if [ "$$(id -u)" -eq 0 ]; then printf ''; else printf 'sudo'; fi)
 
-PKG_LIBS := x11 cairo
+PKG_LIBS := x11 cairo pangocairo
 SQLITE_LIBS := -lsqlite3
 HAS_RSVG := $(shell pkg-config --exists librsvg-2.0 && echo yes)
 HAS_XRANDR := $(shell pkg-config --exists xrandr && echo yes)
@@ -30,7 +30,7 @@ HEADERS := anim.hpp ui.hpp widgets.hpp wm_types.hpp sys_utils.hpp \
            language.hpp framework.hpp shortcuts.hpp alt_tab.hpp settings_shortcuts.hpp \
            settings_drivers.hpp settings_ui.hpp start_menu.hpp popup_volume.hpp \
            popup_lang.hpp popup_network.hpp popup_bluetooth.hpp popup_task_item.hpp \
-           taskbar.hpp theme.hpp explorer_types.hpp explorer_ops.hpp popup_explorer_ctx.hpp \
+           popup_task_group.hpp popup_task_actions.hpp taskbar.hpp theme.hpp explorer_types.hpp explorer_ops.hpp popup_explorer_ctx.hpp \
            explorer_dnd.hpp file_explorer.hpp service_process.hpp display_manager.hpp \
            network_manager.hpp privilege.hpp phase_b_runtime.hpp
 
@@ -63,14 +63,18 @@ all: ensure-build-deps
 all-build: ensure-build-deps ensure-sqlite ensure-7zip ensure-bluetooth ensure-networking languages.sqlite3 xlight ensure-dbus xlight-files xlight-gtk-picker.so ensure-picom $(PICOM_GENERATED) install-picom-user-conf install-user-desktop
 
 xlight: xlight.cpp $(HEADERS) languages.sqlite3 | ensure-build-deps ensure-sqlite ensure-dbus ensure-bluetooth ensure-networking
-	@DBUS_FLAGS=""; DBUS_LIBS=""; \
+	$(MAKE) --no-print-directory xlight-build
+
+.PHONY: xlight-build
+xlight-build:
+	@DBUS_FLAGS="" ; DBUS_LIBS=""; \
 	if pkg-config --exists dbus-1 2>/dev/null; then \
 		case " $(PKG_LIBS) " in *" dbus-1 "*) ;; *) DBUS_FLAGS="-DHAVE_DBUS $$(pkg-config --cflags dbus-1)"; DBUS_LIBS="$$(pkg-config --libs dbus-1)" ;; esac; \
 	fi; \
-	$(CXX) $(CXXFLAGS) $(CFLAGS_EXTRA) $$DBUS_FLAGS -o $@ xlight.cpp $(LDFLAGS_EXTRA) $$DBUS_LIBS $(SQLITE_LIBS)
+	$(CXX) $(CXXFLAGS) $(CFLAGS_EXTRA) $$DBUS_FLAGS -o xlight xlight.cpp $(LDFLAGS_EXTRA) $$DBUS_LIBS $(SQLITE_LIBS)
 
 
-# Core compiler and X11/Cairo development dependencies used by Xlive.
+# Core compiler and X11/Cairo/PangoCairo development dependencies used by Xlive.
 # Runtime libraries alone are insufficient: headers and pkg-config metadata
 # are required to compile the desktop and window-manager code.
 ensure-build-deps:
@@ -79,24 +83,24 @@ ensure-build-deps:
 	command -v $(CC) >/dev/null 2>&1 || missing=1; \
 	command -v make >/dev/null 2>&1 || missing=1; \
 	command -v pkg-config >/dev/null 2>&1 || missing=1; \
-	pkg-config --exists x11 cairo 2>/dev/null || missing=1; \
+	pkg-config --exists x11 cairo pangocairo 2>/dev/null || missing=1; \
 	if [ "$$missing" -eq 1 ]; then \
 	  echo "Missing core Xlive build dependencies; installing..."; \
 	  if command -v apt-get >/dev/null 2>&1; then \
-	    $(SUDO) apt-get update && $(SUDO) apt-get install -y build-essential pkg-config libcairo2-dev libx11-dev libxext-dev libxrandr-dev libxinerama-dev libxi-dev; \
+	    $(SUDO) apt-get update && $(SUDO) apt-get install -y build-essential pkg-config libcairo2-dev libpango1.0-dev libx11-dev libxext-dev libxrandr-dev libxinerama-dev libxi-dev; \
 	  elif command -v pacman >/dev/null 2>&1; then \
-	    $(SUDO) pacman -S --needed --noconfirm base-devel pkgconf cairo libx11 libxext libxrandr libxinerama libxi; \
+	    $(SUDO) pacman -S --needed --noconfirm base-devel pkgconf cairo pango libx11 libxext libxrandr libxinerama libxi; \
 	  elif command -v dnf >/dev/null 2>&1; then \
-	    $(SUDO) dnf install -y gcc-c++ make pkgconf-pkg-config cairo-devel libX11-devel libXext-devel libXrandr-devel libXinerama-devel libXi-devel; \
+	    $(SUDO) dnf install -y gcc-c++ make pkgconf-pkg-config cairo-devel pango-devel libX11-devel libXext-devel libXrandr-devel libXinerama-devel libXi-devel; \
 	  elif command -v zypper >/dev/null 2>&1; then \
-	    $(SUDO) zypper install -y gcc-c++ make pkg-config cairo-devel libX11-devel libXext-devel libXrandr-devel libXinerama-devel libXi-devel; \
+	    $(SUDO) zypper install -y gcc-c++ make pkg-config cairo-devel pango-devel libX11-devel libXext-devel libXrandr-devel libXinerama-devel libXi-devel; \
 	  elif command -v apk >/dev/null 2>&1; then \
-	    $(SUDO) apk add build-base pkgconf cairo-dev libx11-dev libxext-dev libxrandr-dev libxinerama-dev libxi-dev; \
+	    $(SUDO) apk add build-base pkgconf cairo-dev pango-dev libx11-dev libxext-dev libxrandr-dev libxinerama-dev libxi-dev; \
 	  else \
-	    echo "ERROR: unsupported package manager. Install a C/C++ toolchain, pkg-config, Cairo and X11 development packages manually." >&2; exit 1; \
+	    echo "ERROR: unsupported package manager. Install a C/C++ toolchain, pkg-config, Cairo, PangoCairo and X11 development packages manually." >&2; exit 1; \
 	  fi; \
 	fi; \
-	command -v $(CXX) >/dev/null 2>&1 && command -v $(CC) >/dev/null 2>&1 && command -v pkg-config >/dev/null 2>&1 && pkg-config --exists x11 cairo || { echo "ERROR: core build dependencies are still unavailable after installation." >&2; exit 1; }
+	command -v $(CXX) >/dev/null 2>&1 && command -v $(CC) >/dev/null 2>&1 && command -v pkg-config >/dev/null 2>&1 && pkg-config --exists x11 cairo pangocairo || { echo "ERROR: core build dependencies are still unavailable after installation." >&2; exit 1; }
 
 
 # 7-Zip powers Explorer archive listing, testing, compression and extraction.
@@ -320,7 +324,7 @@ ensure-gtk3-picker-build-deps:
 		fi; \
 	fi
 
-xlight-files: ensure-7zip ensure-dbus ensure-sqlite languages.sqlite3 xlight_files.cpp $(EXPLORER_HEADERS)
+xlight-files: ensure-build-deps ensure-7zip ensure-dbus ensure-sqlite languages.sqlite3 xlight_files.cpp $(EXPLORER_HEADERS)
 	@EX_FLAGS="$(CXXFLAGS)"; EX_LIBS="$(PKG_LIBS)"; \
 	if pkg-config --exists dbus-1 2>/dev/null; then \
 		EX_FLAGS="$$EX_FLAGS -DHAVE_DBUS"; \

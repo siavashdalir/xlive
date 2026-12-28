@@ -1,6 +1,14 @@
 # Xlight UI languages
 
-The framework exposes `fw::translate(text)` for direct lookups. Its `fw::Cairo::show_text`, `fw::Cairo::text`, and `fw::Cairo::text_centered` helpers translate ordinary UI labels automatically. Xlight reads its UI labels from SQLite before it creates the desktop UI. The language service loads the selected language's complete text map into memory at startup; drawing code then resolves labels from that cache. It does not issue a SQLite query for every frame or every label.
+The framework exposes `fw::translate(text)` for direct lookups. Its `fw::Cairo::show_text`, `fw::Cairo::text`, `fw::Cairo::text_centered`, and `fw::Cairo::text_ellipsized` helpers translate ordinary UI labels automatically. The corresponding `_raw` methods render external content such as window titles, application names, filenames, and tooltips without translating it. Xlight reads its UI labels from SQLite before it creates the desktop UI. The language service loads the selected language's complete text map into memory at startup; drawing code then resolves labels from that cache. It does not issue a SQLite query for every frame or every label.
+
+## Unicode shaping and font fallback
+
+All shared visible text is rendered through PangoCairo using `fw::Cairo`. This provides UTF-8 decoding, complex-script shaping (including Persian/Arabic joining), bidirectional layout, glyph-aware width/ellipsis calculation, and Pango/Fontconfig font fallback. The same renderer is used by taskbar application labels, tooltips, window-title labels, and task-group/context popups. Xlight reads `_NET_WM_NAME` as UTF-8 and converts legacy ICCCM `WM_NAME` properties through Xlib's UTF-8 text-property conversion API.
+
+Dynamic application/window titles, filenames, and tooltip content are shaped as supplied and are not looked up in the UI translation dictionary. Normal Xlight interface phrases remain localized through SQLite. Actual glyph coverage depends on fonts installed on the host; install suitable Noto or other script fonts when the host has no glyph for a requested script.
+
+PangoCairo is a required build dependency (`pkg-config pangocairo`). The Makefile installs its development package for every supported package manager.
 
 ## Database location
 
@@ -45,4 +53,4 @@ The initial seed currently contains `en_US`. Other locales can be added to the p
 
 ## Build dependency
 
-`make` checks for SQLite and installs `sqlite3` plus `libsqlite3-dev` through `apt` on Debian/Ubuntu (or the matching packages on supported package managers). The applications link against `libsqlite3`.
+`make` checks for SQLite and installs `sqlite3` plus `libsqlite3-dev` through `apt` on Debian/Ubuntu (or the matching packages on supported package managers). The applications link against `libsqlite3`. The shared text renderer also links against PangoCairo (`pangocairo`) for Unicode shaping and system font fallback.

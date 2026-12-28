@@ -21,7 +21,7 @@ The current source snapshot includes the window manager, retained Cairo UI frame
 
 ## Build environment
 
-The project targets Linux with an X11 session. The primary build uses C++17, Xlib, Cairo, and SQLite. D-Bus, GTK 3, XRandR, and librsvg are used by relevant optional or integration components.
+The project targets Linux with an X11 session. The primary build uses C++17, Xlib, Cairo, PangoCairo, and SQLite. PangoCairo provides UTF-8 shaping, bidirectional layout, and system font fallback for UI text. D-Bus, GTK 3, XRandR, and librsvg are used by relevant optional or integration components.
 
 On Debian 13 / Debian-family systems, install the development dependencies:
 
@@ -29,7 +29,7 @@ On Debian 13 / Debian-family systems, install the development dependencies:
 sudo apt update
 sudo apt install -y \
   build-essential pkg-config \
-  libx11-dev libcairo2-dev \
+  libx11-dev libcairo2-dev libpango1.0-dev \
   sqlite3 libsqlite3-dev \
   libdbus-1-dev libxrandr-dev librsvg2-dev \
   libgtk-3-dev bluez network-manager iproute2 wpasupplicant

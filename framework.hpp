@@ -14,6 +14,7 @@
 #include <string>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <pango/pangocairo.h>
 
 #include "ui.hpp"
 #include "theme.hpp"   // Declare semantic theme APIs before framework widgets use them.
@@ -33,7 +34,54 @@ inline std::string translate(const std::string& source) {
 // and immediately clears the current point after text rendering so stray lines cannot occur.
 class Cairo {
     cairo_t* cr = nullptr;
+
+    PangoLayout* make_layout(const std::string& txt, double size, bool bold,
+                             const char* family, cairo_font_slant_t slant) const {
+        PangoLayout* layout = pango_cairo_create_layout(cr);
+        if (!layout) return nullptr;
+        PangoFontDescription* desc = pango_font_description_new();
+        pango_font_description_set_family(desc, (family && *family) ? family : "Sans");
+        pango_font_description_set_absolute_size(desc, std::max(1.0, size) * PANGO_SCALE);
+        pango_font_description_set_weight(desc, bold ? PANGO_WEIGHT_BOLD : PANGO_WEIGHT_NORMAL);
+        pango_font_description_set_style(desc, slant == CAIRO_FONT_SLANT_ITALIC ? PANGO_STYLE_ITALIC
+                                           : slant == CAIRO_FONT_SLANT_OBLIQUE ? PANGO_STYLE_OBLIQUE
+                                                                               : PANGO_STYLE_NORMAL);
+        pango_layout_set_font_description(layout, desc);
+        pango_font_description_free(desc);
+        pango_layout_set_single_paragraph_mode(layout, TRUE);
+        pango_layout_set_auto_dir(layout, TRUE);
+        gchar* valid = g_utf8_make_valid(txt.c_str(), (gssize)txt.size());
+        pango_layout_set_text(layout, valid ? valid : "", -1);
+        g_free(valid);
+        return layout;
+    }
+
+    void render_layout(PangoLayout* layout, double x, double top) const {
+        if (!layout) return;
+        pango_cairo_update_layout(cr, layout);
+        cairo_move_to(cr, x, top);
+        pango_cairo_show_layout(cr, layout);
+        cairo_new_path(cr);
+        g_object_unref(layout);
+    }
+
+    PangoLayout* make_current_layout(const std::string& txt) const {
+        const char* family = "Sans";
+        cairo_font_slant_t slant = CAIRO_FONT_SLANT_NORMAL;
+        bool bold = false;
+        const double size = cairo_get_font_size(cr);
+        cairo_font_face_t* face = cairo_get_font_face(cr);
+        if (face && cairo_font_face_get_type(face) == CAIRO_FONT_TYPE_TOY) {
+            family = cairo_toy_font_face_get_family(face);
+            slant = cairo_toy_font_face_get_slant(face);
+            bold = cairo_toy_font_face_get_weight(face) == CAIRO_FONT_WEIGHT_BOLD;
+        }
+        return make_layout(txt, size, bold, family, slant);
+    }
+
 public:
+    struct TextMetrics { double width = 0.0; double height = 0.0; };
+
     explicit Cairo(cairo_t* cr_) : cr(cr_) {}
     cairo_t* raw() const { return cr; }
     operator cairo_t*() const { return cr; }
@@ -151,54 +199,87 @@ public:
         cairo_stroke(cr);
     }
 
-    // Raw rendering is reserved for user/content data (typed input, file names, etc.).
-    void show_text_raw(double x, double y, const char* txt) {
+    // Dynamic/content text (window titles, filenames, user input and tooltips)
+    // is shaped as UTF-8 and never passed through the UI translation dictionary.
+    void show_text_raw(double x, double baseline_y, const char* txt) {
         if (!txt) return;
-        cairo_move_to(cr, x, y);
-        cairo_show_text(cr, txt);
-        cairo_new_path(cr);
+        PangoLayout* layout = make_current_layout(std::string(txt));
+        if (!layout) return;
+        const double baseline = (double)pango_layout_get_baseline(layout) / PANGO_SCALE;
+        render_layout(layout, x, baseline_y - baseline);
     }
 
-    void show_text_raw(double x, double y, const std::string& txt) {
-        show_text_raw(x, y, txt.c_str());
+    void show_text_raw(double x, double baseline_y, const std::string& txt) {
+        show_text_raw(x, baseline_y, txt.c_str());
     }
 
-    // All ordinary UI text passes through the SQLite language dictionary.
-    void show_text(double x, double y, const char* txt) {
+    void show_text(double x, double baseline_y, const char* txt) {
         if (!txt) return;
-        const std::string translated = translate(txt);
-        show_text_raw(x, y, translated);
+        show_text_raw(x, baseline_y, translate(txt));
     }
 
-    void show_text(double x, double y, const std::string& txt) {
-        show_text(x, y, txt.c_str());
+    void show_text(double x, double baseline_y, const std::string& txt) {
+        show_text(x, baseline_y, txt.c_str());
     }
 
-    void text(double x, double y, const std::string& txt, double size, const ui::Color& col,
+    TextMetrics measure_text_raw(const std::string& txt, double size = 12.0,
+                                 bool bold = false, const char* family = "Sans") const {
+        PangoLayout* layout = make_layout(txt, size, bold, family, CAIRO_FONT_SLANT_NORMAL);
+        if (!layout) return {};
+        int width = 0, height = 0;
+        pango_layout_get_pixel_size(layout, &width, &height);
+        g_object_unref(layout);
+        return {(double)width, (double)height};
+    }
+
+    void text(double x, double baseline_y, const std::string& txt, double size, const ui::Color& col,
               bool bold = false, double alpha = 1.0, const char* family = "Sans") {
-        const std::string translated = translate(txt);
-        cairo_select_font_face(cr, family, CAIRO_FONT_SLANT_NORMAL,
-                               bold ? CAIRO_FONT_WEIGHT_BOLD : CAIRO_FONT_WEIGHT_NORMAL);
-        cairo_set_font_size(cr, size);
         ui::set_source(cr, col, alpha);
-        show_text_raw(x, y, translated);
+        PangoLayout* layout = make_layout(translate(txt), size, bold, family, CAIRO_FONT_SLANT_NORMAL);
+        if (!layout) return;
+        const double baseline = (double)pango_layout_get_baseline(layout) / PANGO_SCALE;
+        render_layout(layout, x, baseline_y - baseline);
+    }
+
+    void text_centered_raw(const ui::Rect& r, const std::string& txt, double size,
+                           const ui::Color& col, bool bold = false, double y_offset = 0.0,
+                           double alpha = 1.0, const char* family = "Sans") {
+        PangoLayout* layout = make_layout(txt, size, bold, family, CAIRO_FONT_SLANT_NORMAL);
+        if (!layout) return;
+        int width = 0, height = 0;
+        pango_layout_get_pixel_size(layout, &width, &height);
+        ui::set_source(cr, col, alpha);
+        render_layout(layout, r.x + (r.w - width) / 2.0,
+                      r.y + (r.h - height) / 2.0 + y_offset);
     }
 
     void text_centered(const ui::Rect& r, const std::string& txt, double size, const ui::Color& col,
                        bool bold = false, double y_offset = 0.0, double alpha = 1.0,
                        const char* family = "Sans") {
-        const std::string translated = translate(txt);
-        cairo_select_font_face(cr, family, CAIRO_FONT_SLANT_NORMAL,
-                               bold ? CAIRO_FONT_WEIGHT_BOLD : CAIRO_FONT_WEIGHT_NORMAL);
-        cairo_set_font_size(cr, size);
-        cairo_font_extents_t fe;
-        cairo_font_extents(cr, &fe);
-        cairo_text_extents_t te;
-        cairo_text_extents(cr, translated.c_str(), &te);
+        text_centered_raw(r, translate(txt), size, col, bold, y_offset, alpha, family);
+    }
+
+    void text_ellipsized_raw(double x, double y, double width, double height,
+                             const std::string& txt, double size, const ui::Color& col,
+                             bool bold = false, double alpha = 1.0,
+                             const char* family = "Sans") {
+        if (width <= 0.0 || height <= 0.0) return;
+        PangoLayout* layout = make_layout(txt, size, bold, family, CAIRO_FONT_SLANT_NORMAL);
+        if (!layout) return;
+        pango_layout_set_width(layout, std::max(1, (int)std::floor(width)) * PANGO_SCALE);
+        pango_layout_set_height(layout, -1); // constrain to one line before ellipsizing
+        pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
+        int text_width = 0, text_height = 0;
+        pango_layout_get_pixel_size(layout, &text_width, &text_height);
         ui::set_source(cr, col, alpha);
-        double tx = r.x + (r.w - te.width) / 2.0 - te.x_bearing;
-        double ty = r.y + (r.h + fe.ascent - fe.descent) / 2.0 + y_offset;
-        show_text_raw(tx, ty, translated);
+        render_layout(layout, x, y + (height - text_height) / 2.0);
+    }
+
+    void text_ellipsized(double x, double y, double width, double height,
+                         const std::string& txt, double size, const ui::Color& col,
+                         bool bold = false, double alpha = 1.0,
+                         const char* family = "Sans") {
+        text_ellipsized_raw(x, y, width, height, translate(txt), size, col, bold, alpha, family);
     }
 };
 

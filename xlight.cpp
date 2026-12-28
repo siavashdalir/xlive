@@ -18,6 +18,7 @@
 #include <unistd.h>
 
 #include <climits>
+#include <clocale>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -75,7 +76,7 @@ static cairo_surface_t* g_svg[4] = {nullptr, nullptr, nullptr, nullptr};
 static struct {
     Atom wm_protocols, wm_delete, wm_take_focus, wm_state, wm_change_state, utf8, net_wm_name, net_wm_icon;
     Atom net_supported, net_check, net_client_list, net_active, net_close, net_wm_state, net_fullscreen,
-        net_max_v, net_max_h, net_wtype, net_wt_dock, net_wt_desktop, net_wt_splash, net_wt_notif,
+        net_max_v, net_max_h, net_skip_taskbar, net_wtype, net_wt_dock, net_wt_desktop, net_wt_splash, net_wt_notif, net_wt_dialog,
         net_ndesk, net_cdesk, net_geom, net_workarea;
 } A;
 
@@ -343,14 +344,39 @@ static int xerror(Display* d, XErrorEvent* e) {
 }
 
 static std::string get_title(Window w) {
-    Atom type; int fmt; unsigned long n, after; unsigned char* data = nullptr;
-    if (XGetWindowProperty(dpy, w, A.net_wm_name, 0, 1024, False, A.utf8, &type, &fmt, &n, &after, &data) == Success &&
-        data && n > 0) {
-        std::string s((char*)data, n); XFree(data); return s;
+    Atom type = None;
+    int fmt = 0;
+    unsigned long n = 0, after = 0;
+    unsigned char* data = nullptr;
+    if (XGetWindowProperty(dpy, w, A.net_wm_name, 0, 4096, False, A.utf8,
+                           &type, &fmt, &n, &after, &data) == Success &&
+        data && type == A.utf8 && fmt == 8) {
+        std::string title((const char*)data, (size_t)n);
+        XFree(data);
+        while (!title.empty() && title.back() == '\0') title.pop_back();
+        return title;
     }
     if (data) XFree(data);
+
+    // Legacy WM_NAME may be STRING or COMPOUND_TEXT. Use Xlib's UTF-8
+    // conversion rather than assuming the property bytes are UTF-8 already.
+    XTextProperty property{};
+    if (XGetWMName(dpy, w, &property) && property.value) {
+        char** list = nullptr;
+        int count = 0;
+        std::string title;
+        const int status = Xutf8TextPropertyToTextList(dpy, &property, &list, &count);
+        if (status == Success && list && count > 0 && list[0]) title.assign(list[0]);
+        if (list) XFreeStringList(list);
+        XFree(property.value);
+        if (!title.empty()) return title;
+    }
     char* name = nullptr;
-    if (XFetchName(dpy, w, &name) && name) { std::string s(name); XFree(name); return s; }
+    if (XFetchName(dpy, w, &name) && name) {
+        std::string title(name);
+        XFree(name);
+        return title;
+    }
     return "";
 }
 
@@ -446,9 +472,10 @@ static void update_client_list() {
 }
 
 static void update_wm_state_prop(Frame* f) {
-    Atom l[3]; int n = 0;
+    Atom l[4]; int n = 0;
     if (f->fullscreen) l[n++] = A.net_fullscreen;
     if (f->maximized) { l[n++] = A.net_max_v; l[n++] = A.net_max_h; }
+    if (f->skip_taskbar) l[n++] = A.net_skip_taskbar;
     XChangeProperty(dpy, f->client, A.net_wm_state, XA_ATOM, 32, PropModeReplace, (unsigned char*)l, n);
 }
 
@@ -459,6 +486,15 @@ static bool has_atom_in(Window w, Atom prop, Atom want) {
         XFree(data);
     }
     return hit;
+}
+
+static bool should_skip_taskbar(Window w, Window& transient_for) {
+    transient_for = None;
+    const bool transient = XGetTransientForHint(dpy, w, &transient_for) &&
+                           transient_for != None && transient_for != root;
+    const bool skip_hint = has_atom_in(w, A.net_wm_state, A.net_skip_taskbar);
+    const bool dialog_type = has_atom_in(w, A.net_wtype, A.net_wt_dialog);
+    return transient || skip_hint || dialog_type;
 }
 
 static void spawn(const char* cmd) {
@@ -570,6 +606,7 @@ static void set_focused(Frame* f, bool on) {
     f->cv->wake();
     XSetWindowBorder(dpy, f->frame, theme::border_inactive.pixel());
     grab_buttons(f);
+    taskbar.on_frame_updated(f);
     taskbar.invalidate();
 }
 
@@ -616,19 +653,25 @@ static void apply_glyph(ui::IconButton* b, Glyph g) {
     b->glyph = g; b->svg = g_svg[(int)g]; b->invalidate();
 }
 
-static void toggle_maximize(Frame* f) {
-    if (f->fullscreen) return;
-    if (!f->maximized) {
+static void set_maximized(Frame* f, bool on) {
+    if (!f || f->fullscreen || f->maximized == on) return;
+    if (on) {
         f->saved = {f->x, f->y, f->w, f->h};
         f->maximized = true;
-        ui::Rect wa = compute_workarea(false);
+        const ui::Rect wa = compute_workarea(false);
         f->x = wa.x; f->y = wa.y; f->w = wa.w; f->h = wa.h;
     } else {
         f->maximized = false;
         f->x = f->saved.x; f->y = f->saved.y; f->w = f->saved.w; f->h = f->saved.h;
     }
     apply_glyph(f->bmax, f->maximized ? Glyph::Restore : Glyph::Maximize);
-    apply_geometry(f); update_wm_state_prop(f); raise_frame(f);
+    apply_geometry(f);
+    update_wm_state_prop(f);
+    raise_frame(f);
+}
+
+static void toggle_maximize(Frame* f) {
+    if (f) set_maximized(f, !f->maximized);
 }
 
 static void snap_frame(Frame* f, bool right) {
@@ -736,6 +779,7 @@ static void manage(Window w, bool existing, const ReloadEntry* re = nullptr, boo
     f->client = w;
     f->title = get_title(w);
     f->wm_class = sysutil::get_wm_class(dpy, w);
+    f->skip_taskbar = should_skip_taskbar(w, f->transient_for);
 
     // Ensure decoration geometry is always initialized.
     f->bw = BW;
@@ -1203,6 +1247,9 @@ static void handle_event(XEvent& ev) {
             taskbar.on_frame_updated(f);
         } else if (a == XA_WM_HINTS || a == A.wm_protocols) {
             read_hints(f);
+        } else if (a == XA_WM_TRANSIENT_FOR || a == A.net_wm_state || a == A.net_wtype) {
+            f->skip_taskbar = should_skip_taskbar(f->client, f->transient_for);
+            taskbar.on_frame_updated(f);
         }
         break; }
     case ButtonPress:   on_button_press(ev.xbutton); break;
@@ -1255,10 +1302,12 @@ static void setup_atoms() {
     A.net_check = I("_NET_SUPPORTING_WM_CHECK"); A.net_client_list = I("_NET_CLIENT_LIST");
     A.net_active = I("_NET_ACTIVE_WINDOW"); A.net_close = I("_NET_CLOSE_WINDOW");
     A.net_wm_state = I("_NET_WM_STATE"); A.net_fullscreen = I("_NET_WM_STATE_FULLSCREEN");
+    A.net_skip_taskbar = I("_NET_WM_STATE_SKIP_TASKBAR");
     A.net_max_v = I("_NET_WM_STATE_MAXIMIZED_VERT"); A.net_max_h = I("_NET_WM_STATE_MAXIMIZED_HORZ");
     A.net_wtype = I("_NET_WM_WINDOW_TYPE"); A.net_wt_dock = I("_NET_WM_WINDOW_TYPE_DOCK");
     A.net_wt_desktop = I("_NET_WM_WINDOW_TYPE_DESKTOP"); A.net_wt_splash = I("_NET_WM_WINDOW_TYPE_SPLASH");
     A.net_wt_notif = I("_NET_WM_WINDOW_TYPE_NOTIFICATION");
+    A.net_wt_dialog = I("_NET_WM_WINDOW_TYPE_DIALOG");
     A.net_ndesk = I("_NET_NUMBER_OF_DESKTOPS"); A.net_cdesk = I("_NET_CURRENT_DESKTOP");
     A.net_geom = I("_NET_DESKTOP_GEOMETRY"); A.net_workarea = I("_NET_WORKAREA");
 }
@@ -1272,7 +1321,7 @@ static void setup_ewmh() {
     XChangeProperty(dpy, wm_check_win, A.net_check, XA_WINDOW, 32, PropModeReplace, (unsigned char*)&wm_check_win, 1);
     XChangeProperty(dpy, wm_check_win, A.net_wm_name, A.utf8, 8, PropModeReplace, (const unsigned char*)"Xlight", 6);
     Atom sup[] = {A.net_supported, A.net_check, A.net_client_list, A.net_active, A.net_close, A.net_wm_state,
-                  A.net_fullscreen, A.net_max_v, A.net_max_h, A.net_wtype, A.net_ndesk, A.net_cdesk,
+                  A.net_fullscreen, A.net_max_v, A.net_max_h, A.net_skip_taskbar, A.net_wtype, A.net_ndesk, A.net_cdesk,
                   A.net_geom, A.net_workarea};
     XChangeProperty(dpy, root, A.net_supported, XA_ATOM, 32, PropModeReplace, (unsigned char*)sup, sizeof sup / sizeof *sup);
     long one = 1, zero = 0, geom[2] = {scr_w, scr_h};
@@ -1318,8 +1367,12 @@ static void setup_wm_bridge() {
     api.frames = &frames;
     api.mru = &mru;
     api.focus_frame = [](Frame* f) { focus_frame(f); };
-    api.iconify_frame = [](Frame* f) { iconify(f); };
-    api.restore_frame = [](Frame* f) { restore_frame(f); };
+    api.iconify_frame = [](Frame* f) { if (f) iconify(f); };
+    api.restore_frame = [](Frame* f) { if (f) restore_frame(f); };
+    api.set_maximized_frame = [](Frame* f, bool on) { set_maximized(f, on); };
+    api.set_fullscreen_frame = [](Frame* f, bool on) { if (f) set_fullscreen(f, on); };
+    api.close_frame = [](Frame* f) { if (f) close_frame(f); };
+    api.force_quit_frame = [](Frame* f) { if (f) XKillClient(dpy, f->client); };
     api.spawn = [](const char* c) { spawn(c); };
     api.update_workarea = []() { update_workarea_all(); };
     api.restore_wm_focus = []() {
@@ -1453,6 +1506,8 @@ static void run_autostart() {
 }
 
 int main(int argc, char** argv) {
+    std::setlocale(LC_CTYPE, "");
+    XSetLocaleModifiers("");
     for (int i = 0; i < argc; i++) g_argv.push_back(argv[i]);
     g_argv.push_back(nullptr);
     g_exe_path = resolve_self_exe(argv[0]);

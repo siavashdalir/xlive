@@ -15,12 +15,15 @@
 #include <sstream>
 #include <string>
 #include <unistd.h>
+#include <unordered_map>
 #include <vector>
 
 #include "popup_bluetooth.hpp"
 #include "popup_lang.hpp"
 #include "popup_network.hpp"
 #include "popup_task_item.hpp"
+#include "popup_task_group.hpp"
+#include "popup_task_actions.hpp"
 #include "popup_volume.hpp"
 #include "settings_ui.hpp"
 #include "start_menu.hpp"
@@ -37,7 +40,9 @@ public:
 
     struct TaskItem {
         bool pinned = false;
-        Frame* frame = nullptr;
+        Frame* frame = nullptr; // focused/visible representative, if any
+        std::vector<Frame*> members;
+        std::string group_key;
         std::string title;
         std::string wm_class;
         std::string exec;
@@ -49,6 +54,9 @@ public:
     };
 
 private:
+    enum class AppSide { Left, Right };
+    std::unordered_map<std::string, AppSide> app_side_preferences;
+
     Window win = 0;
     std::unique_ptr<ui::Canvas> cv;
     TaskbarSide side = TaskbarSide::Bottom;
@@ -67,6 +75,8 @@ private:
     NetworkPopup   net_popup;
     BluetoothPopup bt_popup;
     TaskItemPopup  item_popup;
+    TaskGroupPopup group_popup;
+    TaskActionsPopup actions_popup;
 
     // Clipboard selection cache owned by taskbar window
     std::string clipboard_text;
@@ -83,6 +93,7 @@ private:
     bool dragging = false;
     bool drag_moved = false;
     int drag_side = -1;
+    int drag_origin_side = -1;
     int drag_idx = -1;
     int drag_start_x = 0;
     int drag_cur_x = 0;
@@ -103,6 +114,8 @@ public:
     ~Taskbar() override {
         ui::ctx().sched.remove(this);
         item_popup.close();
+        group_popup.close();
+        actions_popup.close();
         hide_tooltip();
         free_item_icons(left_items);
         free_item_icons(right_items);
@@ -272,82 +285,159 @@ public:
 
     void on_frame_added(Frame* f) {
         if (!f) return;
-        auto try_match = [&](std::vector<TaskItem>& vec) -> bool {
-            for (auto& it : vec) {
-                if (it.pinned && it.frame == nullptr && matches_item(it, f)) {
-                    it.frame = f;
-                    if (!f->title.empty()) it.title = f->title;
-                    if (it.win_icon) { cairo_surface_destroy(it.win_icon); it.win_icon = nullptr; }
-                    it.win_icon = sysutil::get_window_icon(wm().dpy, f->client, app_icon_sz());
+
+        // Pinned applications retain one item across all their related windows.
+        for (auto* vec : {&left_items, &right_items}) {
+            for (auto& item : *vec) {
+                if (item.pinned && matches_item(item, f)) {
+                    if (!has_member(item, f)) item.members.push_back(f);
+                    refresh_group(item);
+                    attach_transient_children(item);
+                    refresh_group_popup(item);
                     if (cv) cv->invalidate_all();
-                    return true;
+                    return;
                 }
             }
-            return false;
-        };
-        if (try_match(left_items) || try_match(right_items)) return;
+        }
 
-        TaskItem item;
-        item.pinned = false;
-        item.frame = f;
-        item.title = f->title.empty() ? (f->wm_class.empty() ? "App" : f->wm_class) : f->title;
-        item.wm_class = f->wm_class;
-        resolve_app_info(item, f);
-        item.win_icon = sysutil::get_window_icon(wm().dpy, f->client, app_icon_sz());
+        TaskItem candidate;
+        candidate.frame = f;
+        candidate.members.push_back(f);
+        candidate.title = f->title.empty() ? (f->wm_class.empty() ? "App" : f->wm_class) : f->title;
+        candidate.wm_class = f->wm_class;
+        resolve_app_info(candidate, f);
+        candidate.group_key = app_side_preference_key(candidate);
 
-        if (left_items.size() <= right_items.size()) {
-            left_items.insert(left_items.begin(), std::move(item));
+        // Transient windows inherit the app group of their owner, even when
+        // their own WM_CLASS differs (for example find dialogs and DevTools).
+        if (f->transient_for && wm().frames) {
+            for (Frame* owner : *wm().frames) {
+                if (!owner || owner == f || owner->client != f->transient_for) continue;
+                if (TaskItem* parent_group = find_item_for_frame(owner)) {
+                    candidate.group_key = parent_group->group_key;
+                    if (candidate.group_key.empty())
+                        candidate.group_key = app_side_preference_key(*parent_group);
+                }
+                break;
+            }
+        }
+
+        if (TaskItem* existing = find_group_by_key(candidate.group_key)) {
+            if (!has_member(*existing, f)) existing->members.push_back(f);
+            refresh_group(*existing);
+            attach_transient_children(*existing);
+            refresh_group_popup(*existing);
+            if (cv) cv->invalidate_all();
+            return;
+        }
+
+        // Unowned transient/dialog clients remain WM-managed but do not make
+        // a standalone taskbar entry. They are attached when their owner arrives.
+        if (f->skip_taskbar) return;
+
+        if (candidate.group_key.empty())
+            candidate.group_key = "window:" + std::to_string((unsigned long)f->client);
+
+        const auto preference = app_side_preferences.find(candidate.group_key);
+        int target_side = -1;
+        if (preference != app_side_preferences.end()) {
+            target_side = preference->second == AppSide::Left ? 0 : 1;
         } else {
-            right_items.push_back(std::move(item));
+            target_side = left_items.size() <= right_items.size() ? 0 : 1;
+            app_side_preferences[candidate.group_key] = target_side == 0 ? AppSide::Left : AppSide::Right;
+            save_config();
+        }
+
+        const std::string added_key = candidate.group_key;
+        if (target_side == 0) left_items.insert(left_items.begin(), std::move(candidate));
+        else right_items.push_back(std::move(candidate));
+        if (TaskItem* added = find_group_by_key(added_key)) {
+            attach_transient_children(*added);
+            refresh_group_popup(*added);
         }
         if (cv) cv->invalidate_all();
     }
 
     void on_frame_removed(Frame* f) {
-        auto handle_vec = [&](std::vector<TaskItem>& vec) -> bool {
-            for (size_t i = 0; i < vec.size(); i++) {
-                if (vec[i].frame == f) {
-                    if (vec[i].win_icon) { cairo_surface_destroy(vec[i].win_icon); vec[i].win_icon = nullptr; }
-                    if (vec[i].pinned) {
-                        vec[i].frame = nullptr;
-                    } else {
-                        if (vec[i].icon) { cairo_surface_destroy(vec[i].icon); vec[i].icon = nullptr; }
-                        vec.erase(vec.begin() + (long)i);
-                    }
-                    return true;
+        if (!f) return;
+        auto remove_from = [&](std::vector<TaskItem>& vec) {
+            for (size_t i = 0; i < vec.size(); ++i) {
+                TaskItem& item = vec[i];
+                auto member = std::find(item.members.begin(), item.members.end(), f);
+                if (member == item.members.end() && item.frame != f) continue;
+                if (member != item.members.end()) item.members.erase(member);
+                if (item.members.empty() && !item.pinned) {
+                    if (item.icon) { cairo_surface_destroy(item.icon); item.icon = nullptr; }
+                    if (item.win_icon) { cairo_surface_destroy(item.win_icon); item.win_icon = nullptr; }
+                    const std::string key = item.group_key;
+                    vec.erase(vec.begin() + (long)i);
+                    if (group_popup.is_open() && group_popup.key() == key)
+                        wm().close_popup(&group_popup);
+                } else {
+                    refresh_group(item);
+                    refresh_group_popup(item);
                 }
+                return true;
             }
             return false;
         };
-        if (handle_vec(left_items) || handle_vec(right_items)) {
-            if (item_popup.is_open()) wm().close_popup();
+        if (remove_from(left_items) || remove_from(right_items)) {
+            if (item_popup.is_open()) wm().close_popup(&item_popup);
             if (cv) cv->invalidate_all();
         }
     }
 
     void on_frame_updated(Frame* f) {
-        auto upd = [&](std::vector<TaskItem>& vec) {
-            for (auto& it : vec) {
-                if (it.frame == f) {
-                    if (!f->title.empty()) it.title = f->title;
-                    if (!f->wm_class.empty()) it.wm_class = f->wm_class;
-                    if (it.win_icon) { cairo_surface_destroy(it.win_icon); it.win_icon = nullptr; }
-                    it.win_icon = sysutil::get_window_icon(wm().dpy, f->client, app_icon_sz());
-                    if (!it.pinned && (it.exec.empty() ||
-                        sysutil::lower_str(it.exec) == sysutil::lower_str(it.wm_class))) {
-                        std::string exact = read_pid_cmdline(wm().dpy, f->client);
-                        if (!exact.empty()) it.exec = exact;
-                        else if (it.exec.empty()) resolve_app_info(it, f);
-                    }
-                    if (cv) cv->invalidate_all();
-                    return true;
+        if (!f) return;
+        TaskItem* current = find_item_for_frame(f);
+
+        // Re-parent taskbar membership when a client changes WM_TRANSIENT_FOR.
+        // A transient dialog follows its owner even when its WM_CLASS differs.
+        TaskItem* owner_group = nullptr;
+        if (f->transient_for && wm().frames) {
+            for (Frame* owner : *wm().frames) {
+                if (owner && owner != f && owner->client == f->transient_for) {
+                    owner_group = find_item_for_frame(owner);
+                    break;
                 }
             }
-            return false;
-        };
-        if (!upd(left_items)) upd(right_items);
+        }
+        if (owner_group && current != owner_group) {
+            if (current) on_frame_removed(f);
+            owner_group = f->transient_for ? [&]() -> TaskItem* {
+                for (Frame* owner : *wm().frames)
+                    if (owner && owner != f && owner->client == f->transient_for)
+                        return find_item_for_frame(owner);
+                return nullptr;
+            }() : nullptr;
+            if (owner_group && !has_member(*owner_group, f)) {
+                owner_group->members.push_back(f);
+                refresh_group(*owner_group);
+                refresh_group_popup(*owner_group);
+                if (cv) cv->invalidate_all();
+            }
+            return;
+        }
+
+        if (f->skip_taskbar) {
+            // Explicitly skipped windows remain in an existing same-app group,
+            // but a standalone skipped client never creates its own task item.
+            if (!current) return;
+        } else if (!current) {
+            on_frame_added(f);
+            return;
+        }
+
+        if (!current) return;
+        if (current->frame == f && !current->pinned && !f->title.empty())
+            current->title = f->title;
+        if (current->wm_class.empty() && !f->wm_class.empty())
+            current->wm_class = f->wm_class;
+        refresh_group(*current);
+        refresh_group_popup(*current);
+        if (cv) cv->invalidate_all();
     }
-    
+
     void invalidate() {
         if (cv) cv->invalidate_all();
     }
@@ -511,6 +601,105 @@ private:
             }
             closedir(d);
         }
+    }
+
+    std::string app_side_preference_key(const TaskItem& item) const {
+        if (!item.group_key.empty()) return item.group_key;
+        const std::string cls = sysutil::lower_str(sysutil::trim(item.wm_class));
+        if (!cls.empty()) return "class:" + cls;
+        const std::string first = extract_first_token(item.exec);
+        const size_t slash = first.rfind('/');
+        const std::string exe = sysutil::lower_str(
+            slash == std::string::npos ? first : first.substr(slash + 1));
+        return exe.empty() ? std::string() : "exec:" + exe;
+    }
+
+    bool has_member(const TaskItem& item, Frame* frame) const {
+        return std::find(item.members.begin(), item.members.end(), frame) != item.members.end();
+    }
+
+    void remember_app_side(const TaskItem& item, int side_index) {
+        const std::string key = app_side_preference_key(item);
+        if (key.empty() || side_index < 0 || side_index > 1) return;
+        app_side_preferences[key] = side_index == 0 ? AppSide::Left : AppSide::Right;
+    }
+
+    Frame* best_member(const TaskItem& item) const {
+        for (Frame* frame : item.members)
+            if (frame && frame->focused) return frame;
+        for (Frame* frame : item.members)
+            if (frame && !frame->iconic) return frame;
+        return item.members.empty() ? nullptr : item.members.front();
+    }
+
+    void refresh_group(TaskItem& item) {
+        item.frame = best_member(item);
+        if (item.win_icon) { cairo_surface_destroy(item.win_icon); item.win_icon = nullptr; }
+        if (item.frame)
+            item.win_icon = sysutil::get_window_icon(wm().dpy, item.frame->client, app_icon_sz());
+    }
+
+    TaskItem* find_item_for_frame(Frame* frame) {
+        if (!frame) return nullptr;
+        for (auto* vec : {&left_items, &right_items})
+            for (auto& item : *vec)
+                if (has_member(item, frame) || item.frame == frame) return &item;
+        return nullptr;
+    }
+
+    TaskItem* find_group_by_key(const std::string& key) {
+        if (key.empty()) return nullptr;
+        for (auto* vec : {&left_items, &right_items})
+            for (auto& item : *vec)
+                if (item.group_key == key) return &item;
+        return nullptr;
+    }
+
+    void attach_transient_children(TaskItem& group) {
+        if (!wm().frames || group.members.empty()) return;
+        bool changed = true;
+        while (changed) {
+            changed = false;
+            for (Frame* candidate : *wm().frames) {
+                if (!candidate || !candidate->skip_taskbar || has_member(group, candidate)) continue;
+                bool belongs = false;
+                for (Frame* owner : group.members) {
+                    if (owner && candidate->transient_for == owner->client) {
+                        belongs = true;
+                        break;
+                    }
+                }
+                // Some browser/login or toolkit dialogs omit WM_TRANSIENT_FOR
+                // but retain the application's WM_CLASS. Attach those before
+                // their owner is mapped as well, rather than showing a new item.
+                const std::string candidate_class = sysutil::lower_str(sysutil::trim(candidate->wm_class));
+                const std::string group_class = sysutil::lower_str(sysutil::trim(group.wm_class));
+                if (!belongs && !candidate_class.empty() && candidate_class == group_class)
+                    belongs = true;
+                if (belongs) {
+                    group.members.push_back(candidate);
+                    changed = true;
+                }
+            }
+        }
+        refresh_group(group);
+    }
+
+    bool frame_is_live(Frame* frame) const {
+        if (!frame || !wm().frames) return false;
+        return std::find(wm().frames->begin(), wm().frames->end(), frame) != wm().frames->end();
+    }
+
+    std::vector<Frame*> live_members(const std::vector<Frame*>& snapshot) const {
+        std::vector<Frame*> result;
+        for (Frame* frame : snapshot)
+            if (frame_is_live(frame)) result.push_back(frame);
+        return result;
+    }
+
+    void refresh_group_popup(TaskItem& item) {
+        if (group_popup.is_open() && group_popup.key() == item.group_key)
+            group_popup.set_frames(item.members);
     }
 
     bool matches_item(const TaskItem& it, Frame* f) const {
@@ -835,7 +1024,6 @@ private:
 
         TaskItem item;
         item.pinned = true;
-        item.frame = nullptr;
         item.exec = cmd;
 
         std::string first_tok = extract_first_token(cmd);
@@ -856,18 +1044,19 @@ private:
                 break;
             }
         }
+        item.group_key = app_side_preference_key(item);
 
-        int center_left = r_vol.x;
-        int center_right = r_bt.x + r_bt.w;
-        if (click_x < center_left) {
-            left_items.insert(left_items.begin(), std::move(item));
-        } else if (click_x > center_right) {
-            right_items.push_back(std::move(item));
-        } else if (left_items.size() <= right_items.size()) {
-            left_items.insert(left_items.begin(), std::move(item));
-        } else {
-            right_items.push_back(std::move(item));
-        }
+        const int center_left = r_vol.x;
+        const int center_right = r_bt.x + r_bt.w;
+        int target_side = -1;
+        if (click_x < center_left) target_side = 0;
+        else if (click_x > center_right) target_side = 1;
+        else target_side = left_items.size() <= right_items.size() ? 0 : 1;
+
+        if (!item.group_key.empty())
+            app_side_preferences[item.group_key] = target_side == 0 ? AppSide::Left : AppSide::Right;
+        if (target_side == 0) left_items.insert(left_items.begin(), std::move(item));
+        else right_items.push_back(std::move(item));
         save_config();
         if (cv) cv->invalidate_all();
     }
@@ -899,7 +1088,20 @@ private:
             if (!ls.empty()) lang_popup.set_saved_layouts(ls);
         }
 
-        auto load_pinned = [&](const char* key, std::vector<TaskItem>& dst) {
+        app_side_preferences.clear();
+        if (root.obj.count("app_side_preferences") &&
+            root.obj["app_side_preferences"].type == sysutil::JsonVal::Arr) {
+            for (const auto& v : root.obj["app_side_preferences"].arr) {
+                if (v.type != sysutil::JsonVal::Obj || !v.obj.count("app_id") || !v.obj.count("side")) continue;
+                const std::string key = v.obj.at("app_id").str;
+                const std::string value = v.obj.at("side").str;
+                if (key.empty()) continue;
+                if (value == "left") app_side_preferences[key] = AppSide::Left;
+                else if (value == "right") app_side_preferences[key] = AppSide::Right;
+            }
+        }
+
+        auto load_pinned = [&](const char* key, std::vector<TaskItem>& dst, AppSide legacy_side) {
             if (!root.obj.count(key) || root.obj[key].type != sysutil::JsonVal::Arr) return;
             for (const auto& v : root.obj[key].arr) {
                 if (v.type != sysutil::JsonVal::Obj) continue;
@@ -909,6 +1111,9 @@ private:
                 if (v.obj.count("wm_class")) it.wm_class = v.obj.at("wm_class").str;
                 if (v.obj.count("exec")) it.exec = v.obj.at("exec").str;
                 if (!it.exec.empty() || !it.wm_class.empty()) {
+                    it.group_key = app_side_preference_key(it);
+                    if (!it.group_key.empty() && !app_side_preferences.count(it.group_key))
+                        app_side_preferences[it.group_key] = legacy_side;
                     std::string cls = sysutil::lower_str(it.wm_class);
                     std::string first_tok = extract_first_token(it.exec);
                     auto sl = first_tok.rfind('/');
@@ -929,8 +1134,8 @@ private:
                 }
             }
         };
-        load_pinned("pinned_left", left_items);
-        load_pinned("pinned_right", right_items);
+        load_pinned("pinned_left", left_items, AppSide::Left);
+        load_pinned("pinned_right", right_items, AppSide::Right);
     }
 
     void save_config() const {
@@ -946,6 +1151,21 @@ private:
             if (i > 0) f << ", ";
             f << sysutil::json_escape(ls[i]);
         }
+        f << "],\n";
+
+        std::vector<std::string> preference_keys;
+        preference_keys.reserve(app_side_preferences.size());
+        for (const auto& entry : app_side_preferences) preference_keys.push_back(entry.first);
+        std::sort(preference_keys.begin(), preference_keys.end());
+        f << "  \"app_side_preferences\": [";
+        for (size_t i = 0; i < preference_keys.size(); ++i) {
+            const std::string& key = preference_keys[i];
+            const AppSide value = app_side_preferences.at(key);
+            f << (i == 0 ? "\n" : ",\n")
+              << "    {\"app_id\": " << sysutil::json_escape(key)
+              << ", \"side\": " << sysutil::json_escape(value == AppSide::Left ? "left" : "right") << "}";
+        }
+        if (!preference_keys.empty()) f << "\n  ";
         f << "],\n";
 
         auto write_pinned = [&](const char* key, const std::vector<TaskItem>& vec, bool comma) {
@@ -1030,33 +1250,40 @@ private:
 
     // ---- Tooltip
     void show_tooltip(const TaskItem& it) {
-        std::string txt = it.title.empty() ? it.wm_class : it.title;
+        const std::string txt = it.title.empty() ? it.wm_class : it.title;
         if (txt.empty()) return;
         if (tip_win && tip_text == txt) return;
         hide_tooltip();
         tip_text = txt;
 
-        auto& api = wm();
-        int tw = std::min(360, std::max(60, (int)txt.size() * 7 + 20));
-        int th = 26;
-        int tx = std::clamp(it.r.x + (it.r.w - tw) / 2, 6, std::max(6, api.scr_w - tw - 6));
-        int ty = (side == TaskbarSide::Bottom) ? (api.scr_h - height() - th - 6) : (height() + 6);
+        cairo_surface_t* measure_surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
+        cairo_t* measure_cr = cairo_create(measure_surface);
+        const auto metrics = fw::Cairo(measure_cr).measure_text_raw(txt, 11.5, false);
+        cairo_destroy(measure_cr);
+        cairo_surface_destroy(measure_surface);
+        const int tw = std::min(360, std::max(60, (int)std::ceil(metrics.width) + 20));
+        const int th = 28;
+        const int tx = std::clamp(it.r.x + (it.r.w - tw) / 2, 6,
+                                  std::max(6, wm().scr_w - tw - 6));
+        const int ty = side == TaskbarSide::Bottom
+                         ? (wm().scr_h - height() - th - 6) : (height() + 6);
 
-        XSetWindowAttributes a;
+        XSetWindowAttributes a{};
         a.override_redirect = True;
         a.background_pixel = theme::active_tokens().surface_tooltip.pixel();
         a.border_pixel = theme::border_inactive.pixel();
         a.event_mask = ExposureMask;
-        tip_win = XCreateWindow(api.dpy, api.root, tx, ty, (unsigned)tw, (unsigned)th, 1,
+        tip_win = XCreateWindow(wm().dpy, wm().root, tx, ty, (unsigned)tw, (unsigned)th, 1,
                                 ui::ctx().depth, InputOutput, ui::ctx().vis,
                                 CWOverrideRedirect | CWBackPixel | CWBorderPixel | CWEventMask, &a);
         tip_cv = std::make_unique<ui::Canvas>(tip_win, tw, th);
-        tip_cv->background = [this](cairo_t* cr, const ui::Rect&, ui::Canvas&) {
-            ui::set_source(cr, theme::active_tokens().surface_tooltip);
-            cairo_paint(cr);
-            fw::Cairo(cr).text(10, 17, tip_text, 11.5, theme::contrast_text(theme::active_tokens().surface_tooltip), false);
+        tip_cv->background = [this](cairo_t* cr, const ui::Rect&, ui::Canvas& canvas) {
+            fw::Cairo c(cr);
+            c.fill_rect(0, 0, canvas.w, canvas.h, theme::active_tokens().surface_tooltip);
+            c.text_ellipsized_raw(10, 2, canvas.w - 20, canvas.h - 4, tip_text, 11.5,
+                                  theme::contrast_text(theme::active_tokens().surface_tooltip), false);
         };
-        XMapRaised(api.dpy, tip_win);
+        XMapRaised(wm().dpy, tip_win);
     }
 
     void hide_tooltip() {
@@ -1143,20 +1370,24 @@ private:
         }
     }
 
-    TaskItem* resolve_target_item(int hs, int hi, Frame* target_frame, int& out_idx, std::vector<TaskItem>*& out_vec) {
+    TaskItem* resolve_target_item(int hs, int hi, Frame* target_frame,
+                                   int& out_idx, std::vector<TaskItem>*& out_vec) {
         out_vec = (hs == 0) ? &left_items : &right_items;
-        if (hi >= 0 && hi < (int)out_vec->size() && (*out_vec)[(size_t)hi].frame == target_frame) {
-            out_idx = hi;
-            return &(*out_vec)[(size_t)hi];
+        if (hi >= 0 && hi < (int)out_vec->size()) {
+            TaskItem& item = (*out_vec)[(size_t)hi];
+            if ((!target_frame && item.members.empty()) || has_member(item, target_frame) || item.frame == target_frame) {
+                out_idx = hi;
+                return &item;
+            }
         }
         if (target_frame) {
-            for (int s = 0; s < 2; s++) {
-                auto& v = (s == 0) ? left_items : right_items;
-                for (int i = 0; i < (int)v.size(); i++) {
-                    if (v[(size_t)i].frame == target_frame) {
-                        out_vec = &v;
+            for (int s = 0; s < 2; ++s) {
+                auto& vec = (s == 0) ? left_items : right_items;
+                for (int i = 0; i < (int)vec.size(); ++i) {
+                    if (has_member(vec[(size_t)i], target_frame) || vec[(size_t)i].frame == target_frame) {
+                        out_vec = &vec;
                         out_idx = i;
-                        return &v[(size_t)i];
+                        return &vec[(size_t)i];
                     }
                 }
             }
@@ -1168,11 +1399,215 @@ private:
         return nullptr;
     }
 
+    void open_legacy_item_popup(int hs, int hi, Frame* target_frame, int anchor_x, int anchor_y) {
+        int idx = -1;
+        std::vector<TaskItem>* target_vec = nullptr;
+        TaskItem* selected = resolve_target_item(hs, hi, target_frame, idx, target_vec);
+        if (!selected) return;
+
+        if (!selected->pinned && selected->frame) {
+            std::string exact = read_pid_cmdline(wm().dpy, selected->frame->client);
+            if (!exact.empty()) selected->exec = exact;
+            if (selected->exec.empty()) resolve_app_info(*selected, selected->frame);
+        }
+        const std::string exe_path = resolve_exe_path(*selected);
+        const std::string current_command = selected->exec;
+        const bool pinned = selected->pinned;
+
+        item_popup.on_copy = [this](const std::string& path) { copy_to_clipboard(path); };
+        item_popup.on_pin = [this, hs, hi, target_frame](const std::string& new_cmd) {
+            int target_idx = -1;
+            std::vector<TaskItem>* vec = nullptr;
+            TaskItem* item = resolve_target_item(hs, hi, target_frame, target_idx, vec);
+            if (!item) return;
+            item->pinned = true;
+            if (!new_cmd.empty()) item->exec = new_cmd;
+            save_config();
+            if (cv) cv->invalidate_all();
+        };
+        item_popup.on_unpin = [this, hs, hi, target_frame]() {
+            int target_idx = -1;
+            std::vector<TaskItem>* vec = nullptr;
+            TaskItem* item = resolve_target_item(hs, hi, target_frame, target_idx, vec);
+            if (!item || !vec) return;
+            item->pinned = false;
+            if (item->members.empty()) {
+                if (item->icon) { cairo_surface_destroy(item->icon); item->icon = nullptr; }
+                if (item->win_icon) { cairo_surface_destroy(item->win_icon); item->win_icon = nullptr; }
+                vec->erase(vec->begin() + target_idx);
+            }
+            save_config();
+            if (cv) cv->invalidate_all();
+        };
+        item_popup.on_save_exec = [this, hs, hi, target_frame](const std::string& new_cmd) {
+            int target_idx = -1;
+            std::vector<TaskItem>* vec = nullptr;
+            TaskItem* item = resolve_target_item(hs, hi, target_frame, target_idx, vec);
+            if (!item) return;
+            item->exec = new_cmd;
+            if (item->group_key.empty()) item->group_key = app_side_preference_key(*item);
+            save_config();
+            if (cv) cv->invalidate_all();
+        };
+        item_popup.open_at(anchor_x, anchor_y, side, pinned, exe_path, current_command, true);
+    }
+
+    void open_actions_popup(int hs, int hi) {
+        auto& vec = (hs == 0) ? left_items : right_items;
+        if (hi < 0 || hi >= (int)vec.size()) return;
+        TaskItem& item = vec[(size_t)hi];
+        if (!item.pinned && item.frame) {
+            std::string exact = read_pid_cmdline(wm().dpy, item.frame->client);
+            if (!exact.empty()) item.exec = exact;
+            if (item.exec.empty()) resolve_app_info(item, item.frame);
+        }
+        const std::string group_key = item.group_key;
+        const std::string title = item.title;
+        const Frame* representative = item.frame;
+        const std::vector<Frame*> snapshot = item.members;
+        const bool pinned = item.pinned;
+        const int anchor_x = item.r.x + item.r.w / 2;
+        const int anchor_y = side == TaskbarSide::Bottom ? (wm().scr_h - height()) : height();
+
+        actions_popup.on_action = [this, hs, hi, representative, group_key, snapshot,
+                                   anchor_x, anchor_y](TaskActionsPopup::Action action) {
+            int idx = -1;
+            std::vector<TaskItem>* vec = nullptr;
+            TaskItem* item = find_group_by_key(group_key);
+            if (item) {
+                for (auto* candidate_vec : {&left_items, &right_items}) {
+                    auto found = std::find_if(candidate_vec->begin(), candidate_vec->end(),
+                                              [&](const TaskItem& candidate) { return &candidate == item; });
+                    if (found != candidate_vec->end()) {
+                        vec = candidate_vec;
+                        idx = (int)std::distance(candidate_vec->begin(), found);
+                        break;
+                    }
+                }
+            }
+            // The context menu can outlive a window-close/reparent event. Never
+            // fall back to a stale list index or act on a different app group.
+            std::vector<Frame*> members = item ? live_members(item->members) : std::vector<Frame*>{};
+
+            auto set_group_maximized = [&](bool value) {
+                for (Frame* frame : members)
+                    if (wm().set_maximized_frame) wm().set_maximized_frame(frame, value);
+            };
+            auto set_group_fullscreen = [&](bool value) {
+                for (Frame* frame : members)
+                    if (wm().set_fullscreen_frame) wm().set_fullscreen_frame(frame, value);
+            };
+
+            switch (action) {
+                case TaskActionsPopup::Action::Minimize:
+                    for (Frame* frame : members)
+                        if (wm().iconify_frame) wm().iconify_frame(frame);
+                    break;
+                case TaskActionsPopup::Action::ToggleMaximize: {
+                    const bool want = std::any_of(members.begin(), members.end(),
+                                                  [](Frame* frame) { return frame && !frame->maximized; });
+                    set_group_maximized(want);
+                    break;
+                }
+                case TaskActionsPopup::Action::ToggleFullscreen: {
+                    const bool want = std::any_of(members.begin(), members.end(),
+                                                  [](Frame* frame) { return frame && !frame->fullscreen; });
+                    set_group_fullscreen(want);
+                    break;
+                }
+                case TaskActionsPopup::Action::Close:
+                    for (Frame* frame : members)
+                        if (wm().close_frame) wm().close_frame(frame);
+                    break;
+                case TaskActionsPopup::Action::ForceQuit:
+                    for (Frame* frame : members)
+                        if (wm().force_quit_frame) wm().force_quit_frame(frame);
+                    break;
+                case TaskActionsPopup::Action::TogglePin: {
+                    if (!item) break;
+                    item->pinned = !item->pinned;
+                    if (!item->pinned && item->members.empty() && vec) {
+                        if (item->icon) { cairo_surface_destroy(item->icon); item->icon = nullptr; }
+                        if (item->win_icon) { cairo_surface_destroy(item->win_icon); item->win_icon = nullptr; }
+                        vec->erase(vec->begin() + idx);
+                    }
+                    save_config();
+                    if (cv) cv->invalidate_all();
+                    break;
+                }
+                case TaskActionsPopup::Action::More:
+                    if (item)
+                        open_legacy_item_popup(hs, hi, const_cast<Frame*>(representative), anchor_x, anchor_y);
+                    break;
+            }
+            if (cv) cv->invalidate_all();
+        };
+
+        actions_popup.open_at(anchor_x, anchor_y, side, title, !snapshot.empty(),
+                              pinned, !snapshot.empty());
+    }
+
+    void open_group_popup(int hs, int hi) {
+        auto& vec = (hs == 0) ? left_items : right_items;
+        if (hi < 0 || hi >= (int)vec.size()) return;
+        TaskItem& item = vec[(size_t)hi];
+        const std::string key = item.group_key;
+        const std::string title = item.title;
+        const int anchor_x = item.r.x + item.r.w / 2;
+        const int anchor_y = side == TaskbarSide::Bottom ? (wm().scr_h - height()) : height();
+
+        group_popup.on_activate = [this](Frame* frame) {
+            if (!frame_is_live(frame)) return;
+            // Apply the normal taskbar click behavior to the selected child:
+            // restore a minimized window, raise an inactive one, or minimize
+            // the already-focused window, then the popup closes in its handler.
+            if (frame->iconic || !frame->focused) {
+                if (wm().focus_frame) wm().focus_frame(frame);
+            } else if (wm().iconify_frame) {
+                wm().iconify_frame(frame);
+            }
+        };
+        group_popup.on_action = [this, key](TaskGroupPopup::Action action) {
+            TaskItem* current = find_group_by_key(key);
+            const std::vector<Frame*> members = current ? live_members(current->members) : std::vector<Frame*>{};
+            switch (action) {
+                case TaskGroupPopup::Action::MinimizeAll:
+                    for (Frame* frame : members)
+                        if (wm().iconify_frame) wm().iconify_frame(frame);
+                    break;
+                case TaskGroupPopup::Action::MaximizeAll: {
+                    const bool want = std::any_of(members.begin(), members.end(),
+                                                  [](Frame* frame) { return frame && !frame->maximized; });
+                    for (Frame* frame : members)
+                        if (wm().set_maximized_frame) wm().set_maximized_frame(frame, want);
+                    break;
+                }
+                case TaskGroupPopup::Action::FullscreenAll: {
+                    const bool want = std::any_of(members.begin(), members.end(),
+                                                  [](Frame* frame) { return frame && !frame->fullscreen; });
+                    for (Frame* frame : members)
+                        if (wm().set_fullscreen_frame) wm().set_fullscreen_frame(frame, want);
+                    break;
+                }
+                case TaskGroupPopup::Action::CloseAll:
+                    for (Frame* frame : members)
+                        if (wm().close_frame) wm().close_frame(frame);
+                    break;
+                case TaskGroupPopup::Action::ForceQuitAll:
+                    for (Frame* frame : members)
+                        if (wm().force_quit_frame) wm().force_quit_frame(frame);
+                    break;
+            }
+            if (cv) cv->invalidate_all();
+        };
+        group_popup.open_at(anchor_x, anchor_y, side, title, key, item.members);
+    }
+
     void on_button_press(XButtonEvent& e) {
         hide_tooltip();
-        int x = e.x, y = e.y;
-        int cur_h = height();
-        int anchor_y = (side == TaskbarSide::Bottom) ? (wm().scr_h - cur_h) : cur_h;
+        const int x = e.x, y = e.y;
+        const int cur_h = height();
+        const int anchor_y = side == TaskbarSide::Bottom ? (wm().scr_h - cur_h) : cur_h;
 
         if (collapsed) {
             if (r_mini_expand.contains(x, y)) {
@@ -1208,108 +1643,75 @@ private:
         }
 
         wm().close_popup();
-
         auto [hs, hi] = hit_item(x, y);
         if (hs < 0) {
             if (!collapsed && (e.button == Button1 || e.button == Button3)) {
-                int click_x = x;
+                const int click_x = x;
                 item_popup.on_copy = nullptr;
                 item_popup.on_unpin = nullptr;
                 item_popup.on_save_exec = nullptr;
-                item_popup.on_pin = [this, click_x](const std::string& new_cmd) {
-                    add_custom_pinned_item(new_cmd, click_x);
+                item_popup.on_pin = [this, click_x](const std::string& command) {
+                    add_custom_pinned_item(command, click_x);
                 };
                 item_popup.open_at(click_x, anchor_y, side, false, "", "", false);
             }
             return;
         }
 
-        auto& vec = (hs == 0) ? left_items : right_items;
-        TaskItem& it = vec[(size_t)hi];
-
         if (e.button == Button3) {
-            if (!it.pinned && it.frame) {
-                std::string exact = read_pid_cmdline(wm().dpy, it.frame->client);
-                if (!exact.empty()) it.exec = exact;
-                if (it.exec.empty()) resolve_app_info(it, it.frame);
-            }
-            std::string exe_path = resolve_exe_path(it);
-            Frame* target_frame = it.frame;
-            int item_anchor_x = it.r.x + it.r.w / 2;
-
-            item_popup.on_copy = [this](const std::string& path) {
-                copy_to_clipboard(path);
-            };
-            item_popup.on_pin = [this, hs, hi, target_frame](const std::string& new_cmd) {
-                int idx = -1;
-                std::vector<TaskItem>* tv = nullptr;
-                TaskItem* pit = resolve_target_item(hs, hi, target_frame, idx, tv);
-                if (!pit) return;
-                pit->pinned = true;
-                if (!new_cmd.empty()) pit->exec = new_cmd;
-                save_config();
-                if (cv) cv->invalidate_all();
-            };
-            item_popup.on_unpin = [this, hs, hi, target_frame]() {
-                int idx = -1;
-                std::vector<TaskItem>* tv = nullptr;
-                TaskItem* pit = resolve_target_item(hs, hi, target_frame, idx, tv);
-                if (!pit || !tv) return;
-                pit->pinned = false;
-                if (pit->frame == nullptr) {
-                    if (pit->icon) { cairo_surface_destroy(pit->icon); pit->icon = nullptr; }
-                    tv->erase(tv->begin() + idx);
-                }
-                save_config();
-                if (cv) cv->invalidate_all();
-            };
-            item_popup.on_save_exec = [this, hs, hi, target_frame](const std::string& new_cmd) {
-                int idx = -1;
-                std::vector<TaskItem>* tv = nullptr;
-                TaskItem* pit = resolve_target_item(hs, hi, target_frame, idx, tv);
-                if (!pit) return;
-                pit->exec = new_cmd;
-                save_config();
-                if (cv) cv->invalidate_all();
-            };
-
-            item_popup.open_at(item_anchor_x, anchor_y, side, it.pinned, exe_path, it.exec, true);
+            open_actions_popup(hs, hi);
             return;
         }
-        if (e.button == Button1) {
-            dragging = true;
-            drag_moved = false;
-            drag_side = hs;
-            drag_idx = hi;
-            drag_start_x = x;
-            drag_cur_x = x;
-            drag_offset_x = x - it.r.x;
-        }
+        if (e.button != Button1) return;
+
+        auto& vec = (hs == 0) ? left_items : right_items;
+        TaskItem& item = vec[(size_t)hi];
+        dragging = true;
+        drag_moved = false;
+        drag_side = hs;
+        drag_origin_side = hs;
+        drag_idx = hi;
+        drag_start_x = x;
+        drag_cur_x = x;
+        drag_offset_x = x - item.r.x;
     }
 
     void on_button_release(XButtonEvent& e) {
         if (!dragging || e.button != Button1) return;
-        bool was_drag = drag_moved;
-        int ds = drag_side, di = drag_idx;
+        const bool was_drag = drag_moved;
+        const int final_side = drag_side;
+        const int final_index = drag_idx;
+        const int origin_side = drag_origin_side;
         dragging = false;
         drag_moved = false;
+        drag_origin_side = -1;
+
         if (was_drag) {
+            // Only a completed cross-side drop changes the saved app preference.
+            if (origin_side >= 0 && final_side >= 0 && origin_side != final_side) {
+                auto& destination = final_side == 0 ? left_items : right_items;
+                if (final_index >= 0 && final_index < (int)destination.size()) {
+                    TaskItem& moved = destination[(size_t)final_index];
+                    remember_app_side(moved, final_side);
+                }
+            }
             save_config();
             if (cv) cv->invalidate_all();
             return;
         }
-        auto& vec = (ds == 0) ? left_items : right_items;
-        if (di < 0 || di >= (int)vec.size()) return;
-        TaskItem& it = vec[(size_t)di];
-        if (!it.frame) {
-            if (!it.exec.empty() && wm().spawn) wm().spawn(it.exec.c_str());
-        } else if (it.frame->iconic) {
-            if (wm().focus_frame) wm().focus_frame(it.frame);
-        } else if (it.frame->focused) {
-            if (wm().iconify_frame) wm().iconify_frame(it.frame);
-        } else {
-            if (wm().focus_frame) wm().focus_frame(it.frame);
+
+        auto& vec = final_side == 0 ? left_items : right_items;
+        if (final_index < 0 || final_index >= (int)vec.size()) return;
+        TaskItem& item = vec[(size_t)final_index];
+
+        // Every live application entry represents an app group, even when
+        // it currently contains only one window. The user selects a child
+        // explicitly from the same consistent group popup.
+        if (!item.members.empty()) {
+            open_group_popup(final_side, final_index);
+            return;
         }
+        if (!item.exec.empty() && wm().spawn) wm().spawn(item.exec.c_str());
     }
 
     // ---- Drawing
@@ -1360,23 +1762,26 @@ private:
 
     void draw_mini_item(cairo_t* cr, const TaskItem& it, const ui::Rect& r, bool hov) {
         fw::Cairo c(cr);
-        if (hov) {
-            c.fill_rect(r.x, r.y, r.w, r.h, theme::active_tokens().surface_hover, 0.92);
-        }
-        double bar_t = std::clamp(r.h * 0.24, 2.5, 4.0);
-        double by = r.y + r.h - bar_t - (r.h >= 14 ? 1.0 : 0.0);
+        if (hov) c.fill_rect(r.x, r.y, r.w, r.h, theme::active_tokens().surface_hover, 0.92);
 
-        if (it.frame != nullptr) {
-            bool is_focused = it.frame->focused;
-            bool is_iconic = it.frame->iconic;
-            double bw = is_focused ? std::max(8.0, (double)r.w - 6.0) : std::max(6.0, (double)r.w - 12.0);
-            ui::Color bar_col = is_focused ? theme::accent
-                                           : (is_iconic ? theme::text_inactive : theme::active_tokens().text_secondary);
+        const double bar_t = std::clamp(r.h * 0.24, 2.5, 4.0);
+        // The minimized-mode indicator is centered within the item, not pinned
+        // to the outer edge of the taskbar.
+        const double by = r.y + (r.h - bar_t) / 2.0;
+        if (!it.members.empty()) {
+            const bool focused = std::any_of(it.members.begin(), it.members.end(),
+                                             [](Frame* f) { return f && f->focused; });
+            const bool all_iconic = std::all_of(it.members.begin(), it.members.end(),
+                                                [](Frame* f) { return !f || f->iconic; });
+            const double bw = focused ? std::max(8.0, (double)r.w - 6.0)
+                                      : std::max(6.0, (double)r.w - 12.0);
+            const ui::Color color = focused ? theme::accent
+                                    : (all_iconic ? theme::text_inactive : theme::active_tokens().text_secondary);
             c.fill_rounded_rect(r.x + (r.w - bw) / 2.0, by, bw, bar_t,
-                                std::min(1.5, bar_t * 0.45), bar_col, is_iconic ? 0.55 : 1.0);
+                                std::min(1.5, bar_t * 0.45), color, all_iconic ? 0.55 : 1.0);
         } else if (it.pinned) {
-            double bw = std::min(10.0, std::max(4.0, (double)r.w * 0.32));
-            double ph = std::max(1.5, bar_t * 0.7);
+            const double bw = std::min(10.0, std::max(4.0, (double)r.w * 0.32));
+            const double ph = std::max(1.5, bar_t * 0.7);
             c.fill_rounded_rect(r.x + (r.w - bw) / 2.0, by + (bar_t - ph) * 0.5, bw, ph,
                                 1.0, theme::text_inactive, 0.35);
         }
@@ -1389,13 +1794,9 @@ private:
         }
 
         if (h >= 12) {
-            double fsz = (h < 16) ? 9.5 : 11.0;
-            cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
-            cairo_set_font_size(cr, fsz);
-            cairo_font_extents_t fe; cairo_font_extents(cr, &fe);
-            double ty = (h + fe.ascent - fe.descent) / 2.0;
-            c.set_color(theme::text_active);
-            c.show_text(r_mini_expand.x + 16, ty, time_str);
+            const double fsz = (h < 16) ? 9.5 : 11.0;
+            c.text_centered_raw({r_mini_expand.x + 4, 0, 58, h}, time_str, fsz,
+                                theme::text_active, true);
 
             double ax = r_mini_expand.x + 72, ay = h / 2.0;
             double dir = (side == TaskbarSide::Bottom) ? -1.0 : 1.0;
@@ -1460,11 +1861,7 @@ private:
         draw_btn_bg(cr, r_lang, lang_popup.is_open(), hover_ctrl == 1);
         fw::Cairo c(cr);
         std::string lbl = lang_popup.current_label();
-        cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
-        cairo_set_font_size(cr, 11.5);
-        cairo_text_extents_t te; cairo_text_extents(cr, lbl.c_str(), &te);
-        c.set_color(theme::text_active);
-        c.show_text(r_lang.x + (r_lang.w - te.width) / 2.0, r_lang.y + (r_lang.h + te.height) / 2.0 - 1, lbl);
+        c.text_centered_raw(r_lang, lbl, 11.5, theme::text_active, true);
     }
 
     void draw_start_btn(cairo_t* cr) {
@@ -1476,12 +1873,8 @@ private:
         double time_sz = std::clamp(r_start.h * 0.28, 10.5, 16.0);
         double batt_sz = std::clamp(r_start.h * 0.22, 8.5, 13.0);
 
-        cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
-        cairo_set_font_size(cr, time_sz);
-        cairo_text_extents_t te; cairo_text_extents(cr, time_str.c_str(), &te);
-        c.set_color(theme::text_active);
-        double ty = r_start.y + r_start.h * 0.40 + te.height * 0.15;
-        c.show_text(r_start.x + (r_start.w - te.width) / 2.0, ty, time_str);
+        c.text_centered_raw({r_start.x, r_start.y + 1, r_start.w, r_start.h * 0.62},
+                            time_str, time_sz, theme::text_active, true);
 
         ui::Color bcol = (batt_pct >= 0 && batt_pct <= 20 && !batt_charging) ? theme::btn_close : theme::text_inactive;
         double by = r_start.y + r_start.h * 0.78 + batt_sz * 0.15;
@@ -1530,72 +1923,63 @@ private:
 
     void draw_item(cairo_t* cr, TaskItem& it, const ui::Rect& r, bool hov) {
         fw::Cairo c(cr);
-        bool is_open = (it.frame != nullptr);
-        bool is_focused = (it.frame && it.frame->focused);
-        bool is_iconic = (it.frame && it.frame->iconic);
+        const bool is_open = !it.members.empty();
+        const bool is_focused = std::any_of(it.members.begin(), it.members.end(),
+                                            [](Frame* f) { return f && f->focused; });
+        const bool all_iconic = !it.members.empty() &&
+            std::all_of(it.members.begin(), it.members.end(), [](Frame* f) { return !f || f->iconic; });
+        if (hov) c.fill_rect(r.x, r.y, r.w, r.h, theme::active_tokens().surface_hover, 0.92);
 
-        if (hov) {
-            c.fill_rect(r.x, r.y, r.w, r.h, theme::active_tokens().surface_hover, 0.92);
-        }
-
-        double bar_t = std::clamp(r.h * 0.07, 2.5, 4.0);
-        double by = r.y + r.h - bar_t - (side == TaskbarSide::Top ? 1.0 : 0.0);
+        const double bar_t = std::clamp(r.h * 0.07, 2.5, 4.0);
+        // Keep indicator thickness and edge position unchanged.
+        const double by = r.y + r.h - bar_t - (side == TaskbarSide::Top ? 1.0 : 0.0);
         if (is_open) {
-            double bw = is_focused ? std::min<double>(r.w - 6, 24.0) : std::min<double>(r.w - 8, 12.0);
-            ui::Color bar_col = is_focused ? theme::accent
-                                           : (is_iconic ? theme::text_inactive : theme::active_tokens().text_secondary);
+            const double bw = is_focused ? std::min<double>(r.w - 6, 24.0)
+                                         : std::min<double>(r.w - 8, 12.0);
+            const ui::Color bar_col = is_focused ? theme::accent
+                                        : (all_iconic ? theme::text_inactive : theme::active_tokens().text_secondary);
             c.fill_rounded_rect(r.x + (r.w - bw) / 2.0, by, bw, bar_t,
-                                std::min(1.5, bar_t * 0.45), bar_col, is_iconic ? 0.55 : 1.0);
+                                std::min(1.5, bar_t * 0.45), bar_col, all_iconic ? 0.55 : 1.0);
         } else if (it.pinned) {
             c.fill_circle(r.x + r.w / 2.0, by + bar_t * 0.5, 1.5, theme::text_inactive, 0.45);
         }
 
-        cairo_surface_t* ic = (it.frame && it.win_icon)
+        Frame* representative = best_member(it);
+        cairo_surface_t* ic = (representative && it.win_icon)
                                   ? it.win_icon
-                                  : ((it.frame && it.frame->icon) ? it.frame->icon : it.icon);
-        std::string label = it.title.empty() ? (it.wm_class.empty() ? "App" : it.wm_class) : it.title;
-        double icon_sz = (double)app_icon_sz();
+                                  : ((representative && representative->icon) ? representative->icon : it.icon);
+        const std::string label = it.title.empty() ? (it.wm_class.empty() ? "App" : it.wm_class) : it.title;
+        const double icon_sz = (double)app_icon_sz();
+
+        // Reserve only half the unchanged indicator thickness for icon layout.
+        const double icon_area_h = std::max(0.0, r.h - bar_t * 0.5);
+        const double icon_y = r.y + (icon_area_h - icon_sz) / 2.0;
 
         if (it.pinned) {
             it.truncated = true;
             sysutil::draw_app_icon(cr, ic, label,
-                                   r.x + (r.w - icon_sz) / 2.0,
-                                   r.y + (r.h - icon_sz - bar_t) / 2.0,
-                                   icon_sz);
+                                   r.x + (r.w - icon_sz) / 2.0, icon_y, icon_sz);
             return;
         }
 
-        int pad_l = 7;
-        sysutil::draw_app_icon(cr, ic, label, r.x + pad_l, r.y + (r.h - icon_sz - bar_t) / 2.0, icon_sz);
-
-        int text_x = r.x + pad_l + (int)icon_sz + 5;
-        int text_w = r.w - (pad_l + (int)icon_sz + 11);
-        it.truncated = false;
-        if (text_w > 14) {
+        const int pad_l = 7;
+        sysutil::draw_app_icon(cr, ic, label, r.x + pad_l, icon_y, icon_sz);
+        const int text_x = r.x + pad_l + (int)icon_sz + 5;
+        const int text_w = r.w - (pad_l + (int)icon_sz + 11);
+        const double text_size = std::clamp(r.h * 0.27, 10.5, 14.0);
+        if (text_w > 0) {
             cairo_save(cr);
-            cairo_rectangle(cr, text_x, r.y, text_w, r.h);
+            cairo_rectangle(cr, text_x, r.y, text_w, std::max(1.0, icon_area_h));
             cairo_clip(cr);
-            cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL,
-                                   is_focused ? CAIRO_FONT_WEIGHT_BOLD : CAIRO_FONT_WEIGHT_NORMAL);
-            cairo_set_font_size(cr, std::clamp(r.h * 0.27, 10.5, 14.0));
-            cairo_font_extents_t fe; cairo_font_extents(cr, &fe);
-            cairo_text_extents_t te; cairo_text_extents(cr, label.c_str(), &te);
-            std::string shown = label;
-            if (te.x_advance > text_w) {
-                it.truncated = true;
-                while (!shown.empty()) {
-                    do { shown.pop_back(); } while (!shown.empty() && (shown.back() & 0xC0) == 0x80);
-                    std::string cand = shown + "\xE2\x80\xA6";
-                    cairo_text_extents(cr, cand.c_str(), &te);
-                    if (te.x_advance <= text_w) { shown = cand; break; }
-                }
-            }
-            c.set_color(is_focused ? theme::text_active
-                                   : (is_open ? theme::active_tokens().text_secondary : theme::text_inactive));
-            c.show_text(text_x, r.y + (r.h - bar_t + fe.ascent - fe.descent) / 2.0, shown);
+            it.truncated = c.measure_text_raw(label, text_size, is_focused).width > text_w;
+            const ui::Color text_color = is_focused ? theme::text_active
+                                      : (is_open ? theme::active_tokens().text_secondary : theme::text_inactive);
+            c.text_ellipsized_raw(text_x, r.y, text_w, std::max(1.0, icon_area_h),
+                                  label, text_size, text_color, is_focused);
             cairo_restore(cr);
         } else {
             it.truncated = true;
         }
     }
+
 };
