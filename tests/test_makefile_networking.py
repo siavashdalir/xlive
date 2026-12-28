@@ -74,9 +74,17 @@ class NetworkingBootstrapTests(unittest.TestCase):
 
     def test_make_escaped_shell_expansions_survive_make(self):
         target = networking_target()
-        for marker in ('$manager', '$need_install', '${XLIVE_SKIP_NETWORK_BOOTSTRAP:-0}', '$(ip -o link show', '$2 != "lo"'):
+        double = "$" * 2
+        for marker in (
+            double + "manager",
+            double + "need_install",
+            double + "{XLIVE_SKIP_NETWORK_BOOTSTRAP:-0}",
+            double + "(ip -o link show",
+            double + '2 != "lo"',
+        ):
             with self.subTest(marker=marker):
                 self.assertIn(marker, target)
+
     def test_makefile_recipe_parses_and_shell_syntax_is_valid(self):
         result = subprocess.run(
             ["make", "-n", "ensure-networking"],
