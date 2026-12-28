@@ -429,8 +429,6 @@ public:
         }
 
         if (!current) return;
-        if (current->frame == f && !current->pinned && !f->title.empty())
-            current->title = f->title;
         if (current->wm_class.empty() && !f->wm_class.empty())
             current->wm_class = f->wm_class;
         refresh_group(*current);
@@ -998,6 +996,7 @@ private:
             bin_base = sysutil::lower_str(sl != std::string::npos ? first_tok.substr(sl + 1) : first_tok);
         }
 
+        bool matched_app = false;
         for (const auto& a : start_menu.apps()) {
             std::string ac = sysutil::lower_str(a.wm_class);
             std::string an = sysutil::lower_str(a.name);
@@ -1006,12 +1005,21 @@ private:
                        (!bin_base.empty() && ex.find(bin_base) != std::string::npos);
             if (hit) {
                 if (it.exec.empty()) it.exec = a.exec;
+                if (!a.name.empty()) it.title = a.name;
                 if (it.icon_name.empty()) it.icon_name = a.icon_name;
                 if (!it.icon && !a.icon_name.empty()) it.icon = sysutil::load_icon_by_name(a.icon_name, app_icon_sz());
+                matched_app = true;
                 break;
             }
         }
         if (it.exec.empty() && !cls.empty()) it.exec = cls;
+        if (!matched_app) {
+            const std::string identity = !bin_base.empty() ? bin_base : cls;
+            if (!identity.empty()) {
+                it.title = identity;
+                it.title[0] = (char)std::toupper((unsigned char)it.title[0]);
+            }
+        }
     }
 
     void add_custom_pinned_item(const std::string& raw_cmd, int click_x) {
@@ -1516,8 +1524,10 @@ private:
                     break;
                 }
                 case TaskActionsPopup::Action::Close:
-                    for (Frame* frame : members)
-                        if (wm().close_frame) wm().close_frame(frame);
+                    if (wm().close_frames) wm().close_frames(members);
+                    else
+                        for (Frame* frame : members)
+                            if (wm().close_frame) wm().close_frame(frame);
                     break;
                 case TaskActionsPopup::Action::ForceQuit:
                     for (Frame* frame : members)
@@ -1544,8 +1554,11 @@ private:
         };
 
         const std::vector<Frame*> live_snapshot = live_members(snapshot);
+        const bool all_fullscreen = !live_snapshot.empty() &&
+            std::all_of(live_snapshot.begin(), live_snapshot.end(),
+                        [](Frame* frame) { return frame && frame->fullscreen; });
         actions_popup.open_at(anchor_x, anchor_y, side, title, live_snapshot.size() > 1,
-                              pinned, !live_snapshot.empty());
+                              pinned, !live_snapshot.empty(), all_fullscreen);
     }
 
     void activate_task_frame(Frame* frame) {
@@ -1564,14 +1577,13 @@ private:
         if (hi < 0 || hi >= (int)vec.size()) return;
         TaskItem& item = vec[(size_t)hi];
         const std::string key = item.group_key;
-        const std::string title = item.title;
         const int anchor_x = item.r.x + item.r.w / 2;
         const int anchor_y = side == TaskbarSide::Bottom ? (wm().scr_h - height()) : height();
 
         group_popup.on_activate = [this](Frame* frame) {
             activate_task_frame(frame);
         };
-        group_popup.open_at(anchor_x, anchor_y, side, title, key, item.members);
+        group_popup.open_at(anchor_x, anchor_y, side, key, item.members);
     }
 
     void on_button_press(XButtonEvent& e) {
