@@ -250,7 +250,7 @@ ensure-networking:
 		Wicked) service_unit="wicked.service"; service_rc="wicked" ;; \
 		ifupdown) service_unit="networking.service"; service_rc="networking" ;; \
 	esac; \
-	if [ "$$wifi_provider" = "iwd" ] && [ "$wifi_active" -eq 0 ]; then \
+	if [ "$$wifi_provider" = "iwd" ] && [ "$$wifi_active" -eq 0 ]; then \
 		if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then \
 			$(SUDO) systemctl enable iwd.service >/dev/null 2>&1 || echo "WARNING: could not enable iwd.service for startup."; \
 			$(SUDO) systemctl start iwd.service >/dev/null 2>&1 || echo "WARNING: could not start iwd.service; Wi-Fi scanning will remain unavailable until iwd starts."; \
@@ -261,7 +261,7 @@ ensure-networking:
 			$(SUDO) service iwd start >/dev/null 2>&1 || echo "WARNING: could not start iwd."; \
 		fi; \
 	fi; \
-	if [ "$active" -eq 0 ] && [ -n "$service_unit" ]; then \
+	if [ "$$active" -eq 0 ] && [ -n "$service_unit" ]; then \
 		if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then \
 			$(SUDO) systemctl enable "$$service_unit" >/dev/null 2>&1 || echo "WARNING: could not enable $$service_unit for startup."; \
 			$(SUDO) systemctl start "$$service_unit" >/dev/null 2>&1 || echo "WARNING: could not start $$service_unit in this session."; \
