@@ -125,9 +125,9 @@ ensure-7zip:
 # is missing, then enable/start the host service when the init system supports it.
 ensure-bluetooth:
 	@missing=0; \
-	command -v bluetoothctl >/dev/null 2>&1 || missing=1; \
-	command -v bluetoothd >/dev/null 2>&1 || missing=1; \
-	if [ "$missing" -eq 1 ]; then \
+	command -v bluetoothctl >/dev/null 2>&1 || $$missing=1; \
+	command -v bluetoothd >/dev/null 2>&1 || $$missing=1; \
+	if [ "$$missing" -eq 1 ]; then \
 		echo "BlueZ Bluetooth client/daemon not found; installing..."; \
 		if command -v apt-get >/dev/null 2>&1; then \
 			$(SUDO) apt-get update && $(SUDO) apt-get install -y bluez; \
@@ -160,8 +160,8 @@ ensure-bluetooth:
 	else \
 		echo "WARNING: BlueZ is installed, but no supported Bluetooth service manager/init script was found."; \
 	fi; \
-	controllers="$(bluetoothctl list 2>/dev/null || true)"; \
-	if printf '%s\\n' "$controllers" | grep -q 'Controller '; then \
+	controllers="$$(bluetoothctl list 2>/dev/null || true)"; \
+	if echo "$$controllers" | grep -q 'Controller '; then \
 		echo "BlueZ is ready; a Bluetooth controller is detected."; \
 	else \
 		echo "WARNING: BlueZ is installed, but no Bluetooth controller is currently visible. Check adapter hardware, kernel driver/firmware, rfkill, and the system D-Bus."; \
