@@ -171,7 +171,7 @@ ensure-bluetooth:
 # and Wicked. Preserve an existing provider; install NetworkManager only when
 # none of those managers is present. The popup also uses iproute2's "ip" tool.
 ensure-networking:
-	@if [ "${XLIVE_SKIP_NETWORK_BOOTSTRAP:-0}" = "1" ]; then \
+	@if [ "$${XLIVE_SKIP_NETWORK_BOOTSTRAP:-0}" = "1" ]; then \
 		echo "Host network bootstrap skipped by XLIVE_SKIP_NETWORK_BOOTSTRAP=1."; \
 	else \
 		manager=none; active=0; \
@@ -246,7 +246,7 @@ ensure-networking:
 			$(SUDO) service "$$service_rc" start >/dev/null 2>&1 || echo "WARNING: could not start the $$service_rc service."; \
 		fi; \
 	fi; \
-	interfaces="$(ip -o link show 2>/dev/null | awk -F': ' '$2 != "lo" {print $2}')"; \
+	interfaces="$$(ip -o link show 2>/dev/null | awk -F': ' '$$2 != "lo" {print $$2}')"; \
 	if [ -n "$$interfaces" ]; then \
 		echo "Network provider '$$manager' detected; iproute2 is ready and host interfaces are visible."; \
 	else \
