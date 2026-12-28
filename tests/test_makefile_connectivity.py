@@ -1,0 +1,62 @@
+import subprocess
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+MAKEFILE = (ROOT / "Makefile").read_text(encoding="utf-8")
+HANDOUT = (ROOT / "handout.md").read_text(encoding="utf-8")
+
+
+def connectivity_target():
+    start = MAKEFILE.index("\nensure-connectivity:\n") + 1
+    end = MAKEFILE.index("\n\nensure-sqlite:", start)
+    return MAKEFILE[start:end]
+
+
+class ConnectivityBootstrapTests(unittest.TestCase):
+    def test_bootstrap_is_used_by_default_and_direct_xlight_builds(self):
+        all_build = next(line for line in MAKEFILE.splitlines() if line.startswith("all-build:"))
+        xlight = next(line for line in MAKEFILE.splitlines() if line.startswith("xlight:"))
+        phony = next(line for line in MAKEFILE.splitlines() if line.startswith(".PHONY:"))
+        self.assertIn("ensure-connectivity", all_build)
+        self.assertIn("ensure-connectivity", xlight)
+        self.assertIn("ensure-connectivity", phony)
+
+    def test_standalone_vpn_and_remote_desktop_packages_are_declared(self):
+        target = connectivity_target()
+        for package in ("openvpn", "wireguard-tools", "strongswan", "xl2tpd",
+                        "openconnect", "remmina", "tigervnc"):
+            with self.subTest(package=package):
+                self.assertIn(package, target)
+
+    def test_networkmanager_plugins_are_conditional(self):
+        target = connectivity_target()
+        self.assertIn('if command -v nmcli >/dev/null 2>&1; then packages=', target)
+        self.assertIn("network-manager-l2tp", target)
+        self.assertIn("network-manager-openvpn", target)
+        self.assertNotIn("network-manager ", target)
+
+    def test_bootstrap_can_be_skipped_without_mutating_host(self):
+        self.assertIn("XLIVE_SKIP_CONNECTIVITY_BOOTSTRAP", connectivity_target())
+
+    def test_handout_documents_provider_preservation_and_security(self):
+        self.assertIn("never install NetworkManager just to obtain VPN support", HANDOUT)
+        self.assertIn("must not be placed in command-line arguments", HANDOUT)
+        self.assertIn("Remmina", HANDOUT)
+
+    def test_makefile_recipe_parses_and_shell_syntax_is_valid(self):
+        result = subprocess.run(
+            ["make", "-n", "ensure-connectivity"],
+            cwd=ROOT, text=True, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("openvpn", result.stdout)
+        shell_check = subprocess.run(
+            ["sh", "-n"], input=result.stdout, text=True, check=False
+        )
+        self.assertEqual(shell_check.returncode, 0, result.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
