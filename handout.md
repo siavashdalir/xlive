@@ -610,9 +610,9 @@ See `LANGUAGES.md` for schema and locale addition procedures.
 ### Time, Region & Language Settings
 - The sidebar entry is named **Time, Region & Language** and opens the shared time/region/language settings page.
 - Read the effective timezone from the `/etc/localtime` zoneinfo symlink first; use `/etc/timezone` only as a fallback because it can be stale.
-- Apply timezones through `timedatectl set-timezone` when it succeeds. If `timedated` is unavailable or unusable, validate the selected zone under `/usr/share/zoneinfo`, then update `/etc/localtime` and `/etc/timezone` as a root-authorized fallback.
+- Ensure `tzdata` exists on minimal Ubuntu images; prefer `timedatectl set-timezone`, then update `/etc/localtime` and `/etc/timezone` through the root-authorized fallback. Verify `/etc/localtime` matches the requested zone before reporting success, and call `tzset()` so Xlive refreshes its own timezone immediately.
 - Read the system `LANG` from both Debian/Ubuntu `/etc/default/locale` and systemd-style `/etc/locale.conf`.
-- On Debian/Ubuntu, enable the selected UTF-8 locale in `/etc/locale.gen` and run `locale-gen` (without assuming it accepts a locale argument), then persist it with `update-locale`. On other systemd distributions, use `localectl set-locale`; retain a file-based fallback only when neither tool exists. When both locale configuration files exist, display the value from the most recently modified file.
+- On minimal Ubuntu images, install the `locales` package when `locale-gen` is absent. Enable the selected UTF-8 locale in `/etc/locale.gen` and run `locale-gen`, then persist it with `update-locale`. Verify the persisted `LANG` before reporting success; session-wide locale changes take effect after signing out and back in. On other systemd distributions, use `localectl set-locale`; retain a file-based fallback only when neither tool exists. When both locale configuration files exist, display the value from the most recently modified file.
 - All privileged changes continue through the native Xlive authentication modal. Command failures must remain visible in the settings status rather than being reported as successful.
 
 ---
