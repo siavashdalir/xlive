@@ -219,19 +219,19 @@ ensure-networking:
 		echo "Network provider: $$manager; installing missing network runtime components..."; \
 		if command -v apt-get >/dev/null 2>&1; then \
 			packages="iproute2"; [ "$$manager" != "none" ] || packages="network-manager iproute2 wpasupplicant"; [ "$$need_iwd" -eq 0 ] || packages="$$packages iwd"; \
-			$(SUDO) apt-get update && $(SUDO) apt-get install -y $$$packages; \
+			$(SUDO) apt-get update && $(SUDO) apt-get install -y $$packages; \
 		elif command -v pacman >/dev/null 2>&1; then \
 			packages="iproute2"; [ "$$manager" != "none" ] || packages="networkmanager iproute2 wpa_supplicant"; [ "$$need_iwd" -eq 0 ] || packages="$$packages iwd"; \
-			$(SUDO) pacman -S --needed --noconfirm $$$packages; \
+			$(SUDO) pacman -S --needed --noconfirm $$packages; \
 		elif command -v dnf >/dev/null 2>&1; then \
 			packages="iproute"; [ "$$manager" != "none" ] || packages="NetworkManager NetworkManager-wifi iproute wpa_supplicant"; [ "$$need_iwd" -eq 0 ] || packages="$$packages iwd"; \
-			$(SUDO) dnf install -y $$$packages; \
+			$(SUDO) dnf install -y $$packages; \
 		elif command -v zypper >/dev/null 2>&1; then \
 			packages="iproute2"; [ "$$manager" != "none" ] || packages="NetworkManager iproute2 wpa_supplicant"; [ "$$need_iwd" -eq 0 ] || packages="$$packages iwd"; \
-			$(SUDO) zypper install -y $$$packages; \
+			$(SUDO) zypper install -y $$packages; \
 		elif command -v apk >/dev/null 2>&1; then \
 			packages="iproute2"; [ "$$manager" != "none" ] || packages="networkmanager networkmanager-cli networkmanager-wifi networkmanager-openrc iproute2 wpa_supplicant"; [ "$$need_iwd" -eq 0 ] || packages="$$packages iwd"; \
-			$(SUDO) apk add $$$packages; \
+			$(SUDO) apk add $$packages; \
 		else \
 			echo "ERROR: unsupported package manager. Install a supported network manager and iproute2 manually." >&2; exit 1; \
 		fi; \
