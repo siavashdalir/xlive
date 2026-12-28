@@ -1197,8 +1197,7 @@ inline void ExplorerWindow::accept_picker() {
         return;
     }
     if (picker_.mode == PickerMode::SaveFile) {
-        std::string nm = sysutil::trim(picker_name_input_.text());
-        if (nm.empty()) {
+        std::string nm = sysutil::trim(picker_name_input_.text());        if (nm.empty()) {
             toast_msg_ = "Enter a file name";
             invalidate();
             return;
@@ -2398,7 +2397,6 @@ inline bool ExplorerWindow::handle_key_press(XKeyEvent& e) {
         else if (ks == XK_Page_Down) next = std::min(n - 1, (next < 0 ? 0 : next) + cols * 5);
         else if (ks == XK_Page_Up)   next = std::max(0, (next < 0 ? 0 : next) - cols * 5);
         else nav = false;
-
         if (nav) {
             if (shift && cur().anchor_idx >= 0) {
                 clear_selection();
@@ -3282,7 +3280,7 @@ inline void ExplorerWindow::draw_sidebar(cairo_t* cr) {
                 ? item.total_bytes - item.free_bytes : 0;
             const double used = (double)used_bytes / (double)item.total_bytes;
             const std::string capacity = human_size(used_bytes) + " / " + human_size(item.total_bytes);
-            c.text(sr.x + 28, sr.y + 32, capacity, 9.0, theme::text_muted);
+            c.text(sr.x + 28, sr.y + 32, capacity, 9.0, theme::text_inactive);
             c.fill_rounded_rect(sr.x + 28, sr.y + 37, sr.w - 36, 4, 2.0, ui::Color::hex(0x252834));
             c.fill_rounded_rect(sr.x + 28, sr.y + 37, (sr.w - 36) * std::clamp(used, 0.0, 1.0), 4, 2.0,
                                 used > 0.9 ? ui::Color::hex(0xE5484D) : theme::accent);
@@ -3597,8 +3595,7 @@ inline void ExplorerWindow::draw_modal(cairo_t* cr) {
                                    comp_enc_hdr_ ? theme::accent : ui::Color::hex(0x161820),
                                    theme::border_inactive);
         c.text(r_enc_hdr_chk_.x + 22, r_enc_hdr_chk_.y + 15, "Encrypt filenames (7z only)", 11.0, theme::text_active);
-    } else if (modal_ == ModalKind::ConfirmDelete) {
-        std::string msg = "Permanently delete " + std::to_string(del_targets_.size()) +
+    } else if (modal_ == ModalKind::ConfirmDelete) {        std::string msg = "Permanently delete " + std::to_string(del_targets_.size()) +
                           (del_targets_.size() == 1 ? (" \"" + basename_of(del_targets_[0]) + "\"?") : " selected items?");
         c.text(r_modal_box_.x + 18, r_modal_box_.y + 68,
                fit_ellipsis(cr, msg, r_modal_box_.w - 36), 12.0, theme::text_active);
