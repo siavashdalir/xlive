@@ -712,6 +712,33 @@ private:
             }
             if (uniq.size() > 1) break;
         }
+        // Minimal Ubuntu images may omit zone.tab even when timedatectl can
+        // enumerate the installed timezone database.
+        if (uniq.size() == 1) {
+            wm().async.run("timedatectl list-timezones 2>/dev/null", [this](const std::string& out) {
+                std::set<std::string> found{"UTC"};
+                std::istringstream ss(out);
+                std::string line;
+                while (std::getline(ss, line)) {
+                    line = sysutil::trim(line);
+                    if (!line.empty()) found.insert(line);
+                }
+                if (found.size() > 1) {
+                    all_tzs.assign(found.begin(), found.end());
+                    if (page == Page::TimeRegion && tr_tab == TrTab::Region && !reg_is_locale) {
+                        rebuild_region_filter();
+                        redraw();
+                    }
+                }
+            });
+        }
+        // Keep common choices available if the image has no timezone database
+        // metadata at all; applying one will bootstrap tzdata first.
+        if (uniq.size() == 1) {
+            for (const char* zone : {"America/Sao_Paulo", "America/New_York", "Europe/London",
+                                     "Europe/Berlin", "Asia/Tokyo", "Asia/Kolkata", "Australia/Sydney"})
+                uniq.insert(zone);
+        }
         all_tzs.assign(uniq.begin(), uniq.end());
     }
 
@@ -963,11 +990,17 @@ private:
                 if (cur_tz != val) tr_status = "Timezone verification failed; detected " + cur_tz;
             });
         } else {
+            std::string locale_value = val;
+            const auto locale_dot = locale_value.find('.');
+            if (locale_dot != std::string::npos &&
+                sysutil::lower_str(locale_value.substr(locale_dot + 1)) == "utf8")
+                locale_value = locale_value.substr(0, locale_dot) + ".UTF-8";
+            const std::string locale_qv = sysutil::shell_quote(locale_value);
             // Ubuntu/Debian require locale-gen configuration in /etc/locale.gen;
             // update-locale persists LANG in /etc/default/locale. Install the
             // locales package if this is a minimal Ubuntu image.
             std::string cmd =
-                "locale=" + qv + "; "
+                "locale=" + locale_qv + "; "
                 "if command -v apt-get >/dev/null 2>&1 && ! command -v locale-gen >/dev/null 2>&1; then "
                 "  apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y locales || exit $?; "
                 "fi; "
@@ -975,8 +1008,12 @@ private:
                 "if command -v locale-gen >/dev/null 2>&1 && [ -f /etc/locale.gen ] && [ \"$locale\" != \"C.UTF-8\" ]; then "
                 "  if grep -Fq \"$locale UTF-8\" /etc/locale.gen; then "
                 "    sed -i -E \"s/^[[:space:]]*#[[:space:]]*($locale[[:space:]]+UTF-8)/\\\\1/\" /etc/locale.gen; "
-                "  else printf '%s UTF-8\\\\n' \"$locale\" >> /etc/locale.gen; fi && "
+                "  else printf '%s UTF-8\\n' \"$locale\" >> /etc/locale.gen; fi && "
                 "  locale-gen || exit $?; "
+                "fi; "
+                "if [ "$locale" != "C.UTF-8" ] && command -v locale >/dev/null 2>&1; then "
+                "  locale_base=${locale%%.*}; "
+                "  locale -a | grep -Eiq "^$locale_base\\.(utf8|utf-8)$" || { echo "Locale generation did not produce $locale"; exit 1; }; "
                 "fi; "
                 "if command -v update-locale >/dev/null 2>&1; then "
                 "  update-locale LANG=\"$locale\" || exit $?; "
@@ -991,9 +1028,9 @@ private:
                 "else actual=$(sed -n 's/^[[:space:]]*LANG=//p' /etc/locale.conf | tail -n 1); fi; "
                 "actual=$(printf '%s' \"$actual\" | tr -d '\\\"'); "
                 "[ \"$actual\" = \"$locale\" ] || { echo \"Locale verification failed: configured LANG is $actual\"; exit 1; }";
-            run_tr_priv_cmd(cmd, "Setting region/locale...", "Locale saved: " + val + " (sign out and back in to apply session-wide)", [this, val]() {
+            run_tr_priv_cmd(cmd, "Setting region/locale...", "Locale saved: " + locale_value + " (sign out and back in to apply session-wide)", [this, locale_value]() {
                 cur_locale = read_cur_locale();
-                if (cur_locale != val) tr_status = "Locale verification failed; detected " + cur_locale;
+                if (cur_locale != locale_value) tr_status = "Locale verification failed; detected " + cur_locale;
             });
         }
     }
