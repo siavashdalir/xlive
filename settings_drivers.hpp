@@ -948,6 +948,17 @@ if [ -n "$PM" ]; then
     if [ "$gpu_count" -ge 2 ]; then
         emit_component "Dual-GPU Power" "GPU" "Hybrid GPU Power & Switching Control" "switcheroo-control"
     fi
+
+    polkit_agent_found=0
+    for pa in /usr/bin/polkit-gnome-authentication-agent-1 /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 /usr/libexec/polkit-gnome-authentication-agent-1 /usr/bin/lxqt-policykit-agent /usr/libexec/lxqt-policykit-agent /usr/bin/xfce-polkit /usr/lib/xfce-polkit/xfce-polkit /usr/libexec/xfce-polkit /usr/lib/x86_64-linux-gnu/libexec/polkit-kde-authentication-agent-1 /usr/libexec/polkit-kde-authentication-agent-1 /usr/bin/polkit-mate-authentication-agent-1 /usr/libexec/polkit-mate-authentication-agent-1 /usr/bin/hyprpolkitagent /usr/libexec/hyprpolkitagent; do
+        if [ -x "$pa" ]; then polkit_agent_found=1; break; fi
+    done
+    if [ "$polkit_agent_found" -eq 0 ]; then
+        case "$PM" in
+            apt) emit_component "Auth Agent" "System" "PolicyKit Authentication Agent (GUI)" "policykit-1-gnome" ;;
+            pacman|dnf|zypper) emit_component "Auth Agent" "System" "PolicyKit Authentication Agent (GUI)" "polkit-gnome" ;;
+        esac
+    fi
 fi
 )SH";
         return path;

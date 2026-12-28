@@ -641,6 +641,7 @@ Historical changes are incorporated into the main sections. This log retains con
 | #30 | `Makefile`, `handout.md` | Added an `ensure-7zip` bootstrap target to install and verify the `7z` command across supported package managers; wired it into the normal build and documented the Explorer archive runtime dependency. |
 
 | #31 | `settings_drivers.hpp`, `handout.md` | Added Missing Components (`SYS`) scanning to `DevicesPanel` for CPU microcode, firmware, thermal management, Intel/Mesa VA-API & VDPAU hardware video acceleration, OpenGL DRI, `vainfo`, GStreamer VA-API, and `switcheroo-control`, plus `Components` filter chip and `Install Missing (N)` batch action. |
+| #32 | `Makefile`, `settings_drivers.hpp`, `handout.md` | Fixed shell variable escaping (`$$agent`, `$$agent_found`) in `Makefile` `ensure-polkit` target and added PolicyKit authentication agent detection (`policykit-1-gnome` / `polkit-gnome`) to `DevicesPanel` Missing Components. |
 ### Future Updates
 For every architectural or documented behavior change:
 1. Update the affected main section(s)
