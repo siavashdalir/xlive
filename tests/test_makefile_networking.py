@@ -80,7 +80,11 @@ class NetworkingBootstrapTests(unittest.TestCase):
     def test_default_and_direct_builds_include_network_bootstrap(self):
         all_build = next(line for line in MAKEFILE.splitlines() if line.startswith("all-build:"))
         xlight = next(line for line in MAKEFILE.splitlines() if line.startswith("xlight:"))
-        phony = next(line for line in MAKEFILE.splitlines() if line.startswith(".PHONY:"))
+        phony = " ".join(
+            line.split(":", 1)[1]
+            for line in MAKEFILE.splitlines()
+            if line.startswith(".PHONY:")
+        )
         self.assertIn("ensure-networking", all_build)
         self.assertIn("ensure-networking", xlight)
         self.assertIn("ensure-networking", phony)
