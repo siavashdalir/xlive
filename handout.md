@@ -199,9 +199,13 @@ Phase B adds provider modules and a poll-loop adapter. The current XDG FileChoos
 - The UI supplies a `SecretPrompt` callback. Its completion must return accepted/cancelled status and a secret; implementations should use a masked InputBox and clear the prompt buffer on every exit. The provider distinguishes unavailable/no-agent/authorization/credential/IP-configuration failures when NetworkManager reports a recognizable cause; a generic supplicant failure cannot be proven to mean an incorrect password.
 - Without `libdbus-1`, scanning and operations that do not require interactive credentials may still be available, but Xlight's SecretAgent reports `Unsupported`; secured Wi-Fi requiring interaction must not be presented as ready.
 
-#### `polkit_agent.hpp`
+#### `polkit_agent.hpp` and `privilege.hpp`
 - `services::PolkitAgentSupervisor` inspects only the current user's processes for known desktop authentication agents and can start an installed supported external agent when none is found and a session D-Bus address exists.
-- Process detection and successful `exec` are deliberately marked **unverified**: neither proves registration with the polkit authority. The supervisor does not implement the polkit authentication protocol, grant privileges, run `sudo`, or replace the system authorization service. It only stops a process it launched itself.
+- Process detection and successful `exec` are advisory only: neither proves registration with the polkit authority. The supervisor does not implement the authentication protocol, grant privileges, or replace the system authorization service. It only stops a process it launched itself.
+- `services::ensure_session_polkit_agent()` checks for `pkexec` and a supported session authentication agent, attempting to start an installed agent when necessary. The final authorization decision is always made by PolicyKit when `pkexec` runs.
+- `services::privileged_shell_command()` is the shared elevation boundary used by Settings time/region operations and Devices & Drivers package/module actions. It invokes `pkexec`; it never falls back to `sudo -n`, never reads a password itself, and refuses to run when PolicyKit or a usable session agent is unavailable.
+- The password dialog is presented by the registered desktop PolicyKit authentication agent. This deliberately avoids a second password-entry implementation inside Xlight: passwords must not be collected into an ordinary Xlight input field, placed in argv/environment/shell text, or stored by Xlight. Cancellation or failed authorization leaves the operation unexecuted and is reported by the existing asynchronous action status.
+- Any new privileged action initiated by the Start Menu or Settings must use this shared boundary (or a direct system API that performs its own PolicyKit authorization). Do not add direct `sudo`, `sudo -n`, root shell fallbacks, or unprivileged-looking controls that silently fail for lack of authorization.
 
 #### `phase_b_runtime.hpp`
 - `xlight::phase_b::Runtime` is an adapter for the existing single-threaded X11/`poll()` loop. It contributes provider poll descriptors and timeout, routes chooser/RandR X events, dispatches scans/D-Bus/process readiness, and ticks preview/child lifetimes.
@@ -434,7 +438,7 @@ The taskbar consumes `theme::active_tokens()` at draw time. The shared `theme::n
 - All/Issues/PCI/USB filters and `fw::InputBox` search
 - Scan, Check Updates, Install/Update/Load, Update All
 - Animated busy indicator
-- Privileged actions using `pkexec`/`sudo` mechanisms through asynchronous execution
+- Privileged actions through the shared PolicyKit elevation boundary and asynchronous execution; the desktop authentication agent presents the password dialog, with no `sudo -n` fallback
 
 ### Native File Explorer
 
