@@ -95,7 +95,10 @@ public:
     }
 
     void open_at(int anchor_cx, int anchor_y, TaskbarSide side) {
-        if (open_) close();
+        if (open_) {
+            if (wm().active_popup == this) wm().close_popup(this);
+            else close();
+        }
         ensure_apps_loaded();
         in_settings = false;
         settings.reset();
