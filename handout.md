@@ -57,7 +57,7 @@ This handout gives AI assistants sufficient project context to modify Xlight wit
 - Expose events re-blit existing Pixmap contents without Cairo re-rendering
 - Slow external commands and file operations must execute asynchronously (`AsyncRunner` is defined in `wm_types.hpp`; Phase B providers use `service_process.hpp`, with shell-free `fork()`/`execv()`, non-blocking pipes and deadlines)
 - Each popup or major feature should remain in its own header
-- All editable single-line UI controls use `fw::InputBox`; legacy `sysutil::SearchBox` has been removed
+- All editable single-line UI controls use `fw::InputBox`; mouse activation explicitly assigns X11 keyboard focus to the owning client window, rather than relying only on the widget's logical focus flag
 - All Cairo text, arc, circle, and rounded-rectangle drawing uses `fw::Cairo`
 - Normal Cairo UI text must pass through the active SQLite localization dictionary
 - Theme changes invalidate every registered `ui::Canvas` and refresh its X11 background/border immediately
@@ -166,6 +166,7 @@ Stored geometry: `x`, `y`, `w`, `h`, and `s` (has-size flag), including per-inst
    - Active Alt+Tab takes keyboard/mouse priority.
    - Global shortcuts intercept input unless shortcut recording is active.
    - Taskbar handles owned X11 selections, active popups, and tooltips.
+   - Active popups own their pointer grab and receive keyboard focus; replacing an open popup must close it through `wm().close_popup()` first so the old pointer grab is released before the new window is mapped.
    - Remaining events reach WM handlers.
 2. Run `ui::ctx().sched.run(now_ms)`.
 3. Flush dirty Canvas regions.
@@ -213,6 +214,7 @@ Phase B adds provider modules and a poll-loop adapter. The current XDG FileChoos
 - `xlight::services::AuthModal` provides Xlive's native in-window sudo/su password prompt modal using `fw::InputBox` (masked password mode with reveal toggle and buffer zeroization), matching Explorer's `AuthPrompt` elevation pattern.
 - `run_privileged_with_password()` executes privileged shell commands asynchronously via `sudo -S -k -p '' /bin/sh -c` (or `su` via `python3` PTY when the user is not in `sudo`/`wheel`/`admin`).
 - When `AuthModal::run_privileged()` is invoked, it checks `geteuid() == 0` and `sudo -n true` first; if interactive authentication is required, it opens the in-window `AuthModal` overlay inside `SettingsView` without dismissing `SettingsApp` or `StartMenu`, keeping Settings open while authenticating and after the command resolves.
+- `SettingsView` supplies the actual host X11 window to `AuthModal`; when the asynchronous authorization probe opens the prompt, the modal explicitly restores keyboard focus to that host before accepting the password.
 - PolicyKit (`pkexec`, `ensure-polkit`, external session authentication agents) is not used or required by Settings / Devices & Drivers.
 
 #### `phase_b_runtime.hpp`
@@ -356,6 +358,7 @@ Features:
 - Horizontal scrolling through mouse buttons 4–7
 - `draw(cairo_t*)`
 - `handle_xevent(Display*, Window, XEvent&)` for pointer, keyboard, drag/release, and X11 selection events
+- On Button1/Button2 activation, explicitly call `XSetInputFocus()` for the owning client window before treating the control as focused; the widget's internal focus flag alone does not redirect X11 `KeyPress` events.
 
 Compatibility contract used by current consumers:
 - `set_validation(fw::InputValidation::{Normal, Warning, Error})` controls the visual validation state.
