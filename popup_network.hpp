@@ -18,7 +18,7 @@
 class NetworkPopup : public PopupBase {
 public:
     enum class NMType { NetworkManager, ConnMan, SystemdNetworkd, Wicked, Ifupdown, Raw };
-    enum class WifiType { None, NetworkManager, Iwd, ConnMan };
+    enum class WifiType { Unavailable, NetworkManager, Iwd, ConnMan };
 
     struct WiredIf {
         std::string iface;
@@ -46,7 +46,7 @@ private:
     static constexpr int HDR_H = 44;
 
     NMType nm = NMType::Raw;
-    WifiType wifi_manager = WifiType::None;
+    WifiType wifi_manager = WifiType::Unavailable;
     std::string nm_label = "Linux networking";
     bool scanning = false;
     int scroll_y = 0;
@@ -247,7 +247,7 @@ private:
         if (has_nm) wifi_manager = WifiType::NetworkManager;
         else if (has_connman) wifi_manager = WifiType::ConnMan;
         else if (has_iwd) wifi_manager = WifiType::Iwd;
-        else wifi_manager = WifiType::None;
+        else wifi_manager = WifiType::Unavailable;
 
         switch (nm) {
             case NMType::NetworkManager: nm_label = "NetworkManager"; break;
@@ -259,7 +259,7 @@ private:
         }
         if (wifi_manager == WifiType::Iwd) nm_label += " + iwd Wi-Fi";
         else if (wifi_manager == WifiType::ConnMan && nm != NMType::ConnMan) nm_label += " + ConnMan Wi-Fi";
-        else if (wifi_manager == WifiType::None) nm_label += " (no Wi-Fi provider)";
+        else if (wifi_manager == WifiType::Unavailable) nm_label += " (no Wi-Fi provider)";
     }
 
     void refresh_async(bool rescan) {
@@ -918,7 +918,7 @@ private:
         }
         if (!any_avail) {
             const char* empty_wifi = scanning ? "Searching for networks..." :
-                (wifi_manager == WifiType::None ? "No Wi-Fi service detected" : "No Wi-Fi networks found");
+                (wifi_manager == WifiType::Unavailable ? "No Wi-Fi service detected" : "No Wi-Fi networks found");
             c.text(16, y + 16, empty_wifi, 12.0, theme::text_inactive, false);
             y += 28;
         }
