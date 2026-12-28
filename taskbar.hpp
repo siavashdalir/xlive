@@ -1543,8 +1543,20 @@ private:
             if (cv) cv->invalidate_all();
         };
 
-        actions_popup.open_at(anchor_x, anchor_y, side, title, !snapshot.empty(),
-                              pinned, !snapshot.empty());
+        const std::vector<Frame*> live_snapshot = live_members(snapshot);
+        actions_popup.open_at(anchor_x, anchor_y, side, title, live_snapshot.size() > 1,
+                              pinned, !live_snapshot.empty());
+    }
+
+    void activate_task_frame(Frame* frame) {
+        if (!frame_is_live(frame)) return;
+        // Restore minimized windows and raise inactive ones; clicking the
+        // already-focused window follows the conventional minimize toggle.
+        if (frame->iconic || !frame->focused) {
+            if (wm().focus_frame) wm().focus_frame(frame);
+        } else if (wm().iconify_frame) {
+            wm().iconify_frame(frame);
+        }
     }
 
     void open_group_popup(int hs, int hi) {
@@ -1557,15 +1569,7 @@ private:
         const int anchor_y = side == TaskbarSide::Bottom ? (wm().scr_h - height()) : height();
 
         group_popup.on_activate = [this](Frame* frame) {
-            if (!frame_is_live(frame)) return;
-            // Apply the normal taskbar click behavior to the selected child:
-            // restore a minimized window, raise an inactive one, or minimize
-            // the already-focused window, then the popup closes in its handler.
-            if (frame->iconic || !frame->focused) {
-                if (wm().focus_frame) wm().focus_frame(frame);
-            } else if (wm().iconify_frame) {
-                wm().iconify_frame(frame);
-            }
+            activate_task_frame(frame);
         };
         group_popup.on_action = [this, key](TaskGroupPopup::Action action) {
             TaskItem* current = find_group_by_key(key);
@@ -1704,14 +1708,18 @@ private:
         if (final_index < 0 || final_index >= (int)vec.size()) return;
         TaskItem& item = vec[(size_t)final_index];
 
-        // Every live application entry represents an app group, even when
-        // it currently contains only one window. The user selects a child
-        // explicitly from the same consistent group popup.
-        if (!item.members.empty()) {
+        const std::vector<Frame*> members = live_members(item.members);
+        if (members.size() > 1) {
             open_group_popup(final_side, final_index);
             return;
         }
-        if (!item.exec.empty() && wm().spawn) wm().spawn(item.exec.c_str());
+        if (members.size() == 1) {
+            activate_task_frame(members.front());
+            return;
+        }
+        // A pinned item without a live window launches its configured command.
+        if (item.pinned && !item.exec.empty() && wm().spawn)
+            wm().spawn(item.exec.c_str());
     }
 
     // ---- Drawing
