@@ -171,7 +171,10 @@ ensure-bluetooth:
 # and Wicked. Preserve an existing provider; install NetworkManager only when
 # none of those managers is present. The popup also uses iproute2's "ip" tool.
 ensure-networking:
-	@manager=none; active=0; \
+	@if [ "${XLIVE_SKIP_NETWORK_BOOTSTRAP:-0}" = "1" ]; then \
+		echo "Host network bootstrap skipped by XLIVE_SKIP_NETWORK_BOOTSTRAP=1."; \
+	else \
+		manager=none; active=0; \
 	if command -v nmcli >/dev/null 2>&1 && { pgrep -x NetworkManager >/dev/null 2>&1 || (command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet NetworkManager.service); }; then \
 		manager=NetworkManager; active=1; \
 	elif command -v iwctl >/dev/null 2>&1 && { pgrep -x iwd >/dev/null 2>&1 || (command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet iwd.service); }; then \
@@ -248,6 +251,7 @@ ensure-networking:
 		echo "Network provider '$manager' detected; iproute2 is ready and host interfaces are visible."; \
 	else \
 		echo "WARNING: network software is installed, but no non-loopback network interface is visible. Check the adapter, kernel driver and firmware."; \
+	fi; \
 	fi
 
 
