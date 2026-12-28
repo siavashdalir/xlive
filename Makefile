@@ -325,12 +325,16 @@ ensure-gtk3-picker-build-deps:
 	fi
 
 xlight-files: ensure-build-deps ensure-7zip ensure-dbus ensure-sqlite languages.sqlite3 xlight_files.cpp $(EXPLORER_HEADERS)
+	$(MAKE) --no-print-directory xlight-files-build
+
+.PHONY: xlight-files-build
+xlight-files-build:
 	@EX_FLAGS="$(CXXFLAGS)"; EX_LIBS="$(PKG_LIBS)"; \
 	if pkg-config --exists dbus-1 2>/dev/null; then \
 		EX_FLAGS="$$EX_FLAGS -DHAVE_DBUS"; \
 		case " $$EX_LIBS " in *" dbus-1 "*) ;; *) EX_LIBS="$$EX_LIBS dbus-1" ;; esac; \
 	fi; \
-	$(CXX) $$EX_FLAGS $$(pkg-config --cflags $$EX_LIBS) -o $@ xlight_files.cpp $$(pkg-config --libs $$EX_LIBS) $(SQLITE_LIBS)
+	$(CXX) $$EX_FLAGS $$(pkg-config --cflags $$EX_LIBS) -o xlight-files xlight_files.cpp $$(pkg-config --libs $$EX_LIBS) $(SQLITE_LIBS)
 
 ensure-picom:
 	@if ! command -v picom >/dev/null 2>&1; then \
