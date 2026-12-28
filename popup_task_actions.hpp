@@ -31,13 +31,13 @@ private:
     std::vector<Action> actions;
     int hover = -1;
 
-    static const char* label(Action action, bool group) {
+    static const char* label(Action action, bool group, bool fullscreen) {
         switch (action) {
             case Action::Minimize: return group ? "Minimize all" : "Minimize";
             case Action::ToggleMaximize: return group ? "Maximize / restore all" : "Maximize / restore";
             case Action::ToggleFullscreen:
-                if (group) return all_fullscreen ? "Exit full screen for all" : "Enter full screen for all";
-                return all_fullscreen ? "Exit full screen" : "Enter full screen";
+                if (group) return fullscreen ? "Exit full screen for all" : "Enter full screen for all";
+                return fullscreen ? "Exit full screen" : "Enter full screen";
             case Action::Close: return group ? "Close all" : "Close";
             case Action::ForceQuit: return group ? "Force quit all" : "Force quit";
             case Action::TogglePin: return "Pin / unpin";
@@ -163,7 +163,7 @@ private:
                 : theme::active_tokens().surface_elevated;
             c.fill_rounded_rect(r.x, r.y, r.w, r.h, 5.0, bg);
             c.text_ellipsized(r.x + 10, r.y + 1, r.w - 20, r.h - 2,
-                               label(action, is_group), 11.5,
+                               label(action, is_group, all_fullscreen), 11.5,
                                danger ? ui::Color::hex(0xFCA5A5) : theme::text_active, false);
         }
     }
