@@ -12,6 +12,7 @@
 #include <X11/cursorfont.h>
 #include <X11/keysym.h>
 #include <algorithm>
+#include <array>
 #include <poll.h>
 #include <signal.h>
 #include <sys/wait.h>
@@ -45,8 +46,9 @@ using ui::Rect;
 
 // ------------------------------------------------------------------ tunables
 static constexpr int TH = 30;          // titlebar height
-static constexpr int BW = 4;           // resize border inside the frame
-static constexpr int BORDER_PX = 1;    // native X border (no blue outline)
+static constexpr int BW = 0;           // no visible inner border
+static constexpr int BORDER_PX = 0;    // no visible X border
+static constexpr int RESIZE_HIT_PX = 8; // invisible resize target inside the window edge
 static constexpr int BTN = 22;         // titlebar button size
 static constexpr int SNAP = 10;        // edge snapping distance while dragging
 static constexpr int GRIP = 14;        // corner grip length
@@ -67,6 +69,7 @@ static std::string g_exe_path;
 static std::vector<Frame*> frames;                       // creation order
 static std::vector<Frame*> mru;                          // focus history
 static std::unordered_map<Window, Frame*> by_client, by_frame;
+static std::unordered_map<Window, std::pair<Frame*, unsigned>> by_resize_handle;
 static Frame* focused = nullptr;
 static std::vector<Window> desktop_hidden;
 
@@ -77,7 +80,7 @@ static struct {
     Atom wm_protocols, wm_delete, wm_take_focus, wm_state, wm_change_state, utf8, net_wm_name, net_wm_icon;
     Atom net_supported, net_check, net_client_list, net_active, net_close, net_wm_state, net_fullscreen,
         net_max_v, net_max_h, net_skip_taskbar, net_wtype, net_wt_dock, net_wt_desktop, net_wt_splash, net_wt_notif, net_wt_dialog,
-        net_ndesk, net_cdesk, net_geom, net_workarea;
+        net_ndesk, net_cdesk, net_geom, net_workarea, gtk_frame_extents, motif_hints;
 } A;
 
 static AltTabSwitcher alt_tab;
@@ -497,6 +500,41 @@ static bool should_skip_taskbar(Window w, Window& transient_for) {
     return transient || skip_hint || dialog_type;
 }
 
+static bool has_client_side_decorations(Window w) {
+    // GTK publishes this property for client-side-decorated windows.
+    Atom type = None;
+    int format = 0;
+    unsigned long count = 0, remaining = 0;
+    unsigned char* data = nullptr;
+    bool gtk_csd = XGetWindowProperty(dpy, w, A.gtk_frame_extents, 0, 4, False,
+                                      XA_CARDINAL, &type, &format, &count,
+                                      &remaining, &data) == Success &&
+                   data && type == XA_CARDINAL && format == 32 && count >= 4;
+    if (data) XFree(data);
+    if (gtk_csd) return true;
+
+    // Respect an explicit Motif request for no window-manager decorations.
+    struct MotifHints {
+        unsigned long flags, functions, decorations;
+        long input_mode;
+        unsigned long status;
+    };
+    data = nullptr;
+    type = None; format = 0; count = remaining = 0;
+    const bool got_motif = XGetWindowProperty(dpy, w, A.motif_hints, 0, 5, False,
+                                               A.motif_hints, &type, &format,
+                                               &count, &remaining, &data) == Success &&
+                           data && format == 32 && count >= 3;
+    bool motif_csd = false;
+    if (got_motif) {
+        const auto* hints = reinterpret_cast<const MotifHints*>(data);
+        constexpr unsigned long MWM_HINTS_DECORATIONS = 1UL << 1;
+        motif_csd = (hints->flags & MWM_HINTS_DECORATIONS) && hints->decorations == 0;
+    }
+    if (data) XFree(data);
+    return motif_csd;
+}
+
 static void spawn(const char* cmd) {
     if (fork() == 0) {
         setsid();
@@ -517,8 +555,8 @@ static ui::Rect compute_workarea(bool for_fullscreen) {
 static void send_configure(Frame* f) {
     XConfigureEvent ce; memset(&ce, 0, sizeof ce);
     ce.type = ConfigureNotify; ce.display = dpy; ce.event = f->client; ce.window = f->client;
-    ce.x = f->x + (f->maximized || f->fullscreen ? 0 : BORDER_PX) + f->bw;
-    ce.y = f->y + (f->maximized || f->fullscreen ? 0 : BORDER_PX) + f->th;
+    ce.x = f->x + f->bw;
+    ce.y = f->y + f->th;
     ce.width = std::max(1, f->cw()); ce.height = std::max(1, f->ch());
     ce.border_width = 0; ce.above = None; ce.override_redirect = False;
     XSendEvent(dpy, f->client, False, StructureNotifyMask, (XEvent*)&ce);
@@ -539,14 +577,70 @@ static void layout(Frame* f) {
     f->cv->invalidate_all();
 }
 
+static const unsigned RESIZE_EDGE_MASKS[8] = {
+    E_L, E_R, E_T, E_B, E_T | E_L, E_T | E_R, E_B | E_L, E_B | E_R
+};
+
+static void create_resize_handles(Frame* f) {
+    XSetWindowAttributes a{};
+    a.override_redirect = True;
+    a.event_mask = ButtonPressMask | ButtonReleaseMask | PointerMotionMask |
+                   EnterWindowMask | LeaveWindowMask;
+    for (size_t i = 0; i < f->resize_handles.size(); ++i) {
+        Window handle = XCreateWindow(dpy, root, 0, 0, 1, 1, 0, 0, InputOnly,
+                                      CopyFromParent, CWOverrideRedirect | CWEventMask, &a);
+        f->resize_handles[i] = handle;
+        by_resize_handle[handle] = {f, RESIZE_EDGE_MASKS[i]};
+        XDefineCursor(dpy, handle, cur_edge[RESIZE_EDGE_MASKS[i]]);
+    }
+}
+
+static void sync_resize_handles(Frame* f) {
+    const bool visible = !f->iconic && !f->maximized && !f->fullscreen;
+    const int hit = RESIZE_HIT_PX;
+    const int side_h = std::max(1, f->h - 2 * hit);
+    const int side_w = std::max(1, f->w - 2 * hit);
+    const int rects[8][4] = {
+        {f->x, f->y + hit, hit, side_h},
+        {f->x + f->w - hit, f->y + hit, hit, side_h},
+        {f->x + hit, f->y, side_w, hit},
+        {f->x + hit, f->y + f->h - hit, side_w, hit},
+        {f->x, f->y, hit, hit},
+        {f->x + f->w - hit, f->y, hit, hit},
+        {f->x, f->y + f->h - hit, hit, hit},
+        {f->x + f->w - hit, f->y + f->h - hit, hit, hit}
+    };
+    for (size_t i = 0; i < f->resize_handles.size(); ++i) {
+        Window handle = f->resize_handles[i];
+        if (!handle) continue;
+        if (visible) {
+            XMoveResizeWindow(dpy, handle, rects[i][0], rects[i][1],
+                              (unsigned)rects[i][2], (unsigned)rects[i][3]);
+            XMapWindow(dpy, handle);
+        } else {
+            XUnmapWindow(dpy, handle);
+        }
+    }
+}
+
+static void destroy_resize_handles(Frame* f) {
+    for (Window& handle : f->resize_handles) {
+        if (!handle) continue;
+        by_resize_handle.erase(handle);
+        XDestroyWindow(dpy, handle);
+        handle = None;
+    }
+}
+
 static void apply_geometry(Frame* f) {
-    bool bare = f->maximized || f->fullscreen;
-    f->bw = bare ? 0 : BW;
-    f->th = f->fullscreen ? 0 : TH;
-    XSetWindowBorderWidth(dpy, f->frame, bare ? 0 : BORDER_PX);
+    f->bw = BW;
+    if (f->fullscreen || f->client_decorated) f->th = 0;
+    else f->th = TH;
+    XSetWindowBorderWidth(dpy, f->frame, 0);
     XMoveResizeWindow(dpy, f->frame, f->x, f->y, (unsigned)f->w, (unsigned)f->h);
     XMoveResizeWindow(dpy, f->client, f->bw, f->th, (unsigned)std::max(1, f->cw()), (unsigned)std::max(1, f->ch()));
     layout(f);
+    sync_resize_handles(f);
     send_configure(f);
 }
 
@@ -604,7 +698,7 @@ static void set_focused(Frame* f, bool on) {
     f->focused = on;
     f->cv->focus.go(on ? 1 : 0, 180, anim::Ease::OutCubic);
     f->cv->wake();
-    XSetWindowBorder(dpy, f->frame, theme::border_inactive.pixel());
+    // Frames have no visible X border; resize affordances are separate InputOnly windows.
     grab_buttons(f);
     taskbar.on_frame_updated(f);
     taskbar.invalidate();
@@ -612,6 +706,7 @@ static void set_focused(Frame* f, bool on) {
 
 static void raise_frame(Frame* f) {
     XRaiseWindow(dpy, f->frame);
+    for (Window handle : f->resize_handles) if (handle) XRaiseWindow(dpy, handle);
     if (!f->fullscreen || !taskbar.is_collapsed()) taskbar.raise();
 }
 
@@ -619,6 +714,8 @@ static void restore_frame(Frame* f) {
     if (!f->iconic) return;
     f->iconic = false;
     XMapWindow(dpy, f->frame);
+    sync_resize_handles(f);
+    raise_frame(f);
     set_wm_state(f->client, NormalState);
 }
 
@@ -717,6 +814,7 @@ static void iconify(Frame* f) {
     if (f->iconic) return;
     f->iconic = true;
     XUnmapWindow(dpy, f->frame);
+    sync_resize_handles(f);
     set_wm_state(f->client, IconicState);
     if (focused == f) { set_focused(f, false); focused = nullptr; focus_frame(first_visible()); }
     taskbar.invalidate();
@@ -795,31 +893,33 @@ static void manage(Window w, bool existing, const ReloadEntry* re = nullptr, boo
 
     auto* f = new Frame;
     f->client = w;
+    f->client_decorated = has_client_side_decorations(w);
     f->title = get_title(w);
     f->wm_class = sysutil::get_wm_class(dpy, w);
     f->skip_taskbar = should_skip_taskbar(w, f->transient_for);
 
-    // Ensure decoration geometry is always initialized.
+    // Client-side-decorated windows keep their own titlebar and controls.
+    // All windows use a zero-width visible border; resize hit targets live inside the frame edge.
     f->bw = BW;
-    f->th = TH;
+    f->th = f->client_decorated ? 0 : TH;
 
     if (re && re->instance_idx >= 0) f->instance_idx = re->instance_idx;
     else assign_instance_idx(f);
 
     ui::Rect area = compute_workarea(false);
 
-    int cw = std::min(wa.width, std::max(1, area.w - 2 * BW - 2 * BORDER_PX));
-    int ch = std::min(wa.height, std::max(1, area.h - TH - BW - 2 * BORDER_PX));
-    f->w = cw + 2 * BW;
-    f->h = ch + TH + BW;
+    int cw = std::min(wa.width, std::max(1, area.w - 2 * f->bw));
+    int ch = std::min(wa.height, std::max(1, area.h - f->th - f->bw));
+    f->w = cw + 2 * f->bw;
+    f->h = ch + f->th + f->bw;
 
     XSizeHints sh;
     long sup = 0;
     bool user_pos = XGetWMNormalHints(dpy, w, &sh, &sup) && (sh.flags & (USPosition | PPosition));
 
     if (existing) {
-        f->x = wa.x - BORDER_PX - BW;
-        f->y = wa.y - BORDER_PX - TH;
+        f->x = wa.x - f->bw;
+        f->y = wa.y - f->th;
     } else {
         std::string key = placement_key(f->wm_class, f->title);
         auto pit = placements.find(key);
@@ -827,44 +927,44 @@ static void manage(Window w, bool existing, const ReloadEntry* re = nullptr, boo
         if (pit != placements.end() && f->instance_idx >= 0 && f->instance_idx < (int)pit->second.size()) {
             const auto& sp = pit->second[(size_t)f->instance_idx];
 
-            if (sp.has_size && sp.w > 2 * BW && sp.h > TH + BW) {
-                int ncw = sp.w - 2 * BW;
-                int nch = sp.h - TH - BW;
+            if (sp.has_size && sp.w > 2 * f->bw && sp.h > f->th + f->bw) {
+                int ncw = sp.w - 2 * f->bw;
+                int nch = sp.h - f->th - f->bw;
                 constrain_client(f, ncw, nch);
 
-                cw = std::min(ncw, std::max(1, area.w - 2 * BW - 2 * BORDER_PX));
-                ch = std::min(nch, std::max(1, area.h - TH - BW - 2 * BORDER_PX));
-                f->w = cw + 2 * BW;
-                f->h = ch + TH + BW;
+                cw = std::min(ncw, std::max(1, area.w - 2 * f->bw));
+                ch = std::min(nch, std::max(1, area.h - f->th - f->bw));
+                f->w = cw + 2 * f->bw;
+                f->h = ch + f->th + f->bw;
             }
 
             f->x = sp.x;
             f->y = sp.y;
         } else if (user_pos) {
-            f->x = wa.x - BORDER_PX - BW;
-            f->y = wa.y - BORDER_PX - TH;
+            f->x = wa.x - f->bw;
+            f->y = wa.y - f->th;
         } else {
             static int cascade = 0;
-            int fw = f->w + 2 * BORDER_PX;
-            int fh = f->h + 2 * BORDER_PX;
+            int fw = f->w;
+            int fh = f->h;
             f->x = area.x + (area.w - fw) / 2 + cascade;
             f->y = area.y + (area.h - fh) / 2 + cascade;
             cascade = (cascade + 28) % 140;
         }
     }
 
-    int fw = f->w + 2 * BORDER_PX;
-    int fh = f->h + 2 * BORDER_PX;
+    int fw = f->w;
+    int fh = f->h;
     f->x = std::clamp(f->x, area.x, std::max(area.x, area.x + area.w - fw));
     f->y = std::clamp(f->y, area.y, std::max(area.y, area.y + area.h - fh));
 
     XSetWindowAttributes a;
     a.background_pixel = theme::frame_bg.pixel();
-    a.border_pixel = theme::border_inactive.pixel();
+    a.border_pixel = theme::frame_bg.pixel();
     a.event_mask = SubstructureRedirectMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask |
                    EnterWindowMask | LeaveWindowMask | ExposureMask;
 
-    f->frame = XCreateWindow(dpy, root, f->x, f->y, (unsigned)f->w, (unsigned)f->h, BORDER_PX,
+    f->frame = XCreateWindow(dpy, root, f->x, f->y, (unsigned)f->w, (unsigned)f->h, 0,
                              ui::ctx().depth, InputOutput, ui::ctx().vis,
                              CWBackPixel | CWBorderPixel | CWEventMask, &a);
 
@@ -907,12 +1007,13 @@ static void manage(Window w, bool existing, const ReloadEntry* re = nullptr, boo
         f->ignore_unmap = (wa.map_state == IsViewable || wa.map_state == IsUnviewable) ? 2 : 1;
     }
 
-    XReparentWindow(dpy, w, f->frame, BW, TH);
-    XMoveResizeWindow(dpy, w, BW, TH, (unsigned)std::max(1, cw), (unsigned)std::max(1, ch));
+    XReparentWindow(dpy, w, f->frame, f->bw, f->th);
+    XMoveResizeWindow(dpy, w, f->bw, f->th, (unsigned)std::max(1, cw), (unsigned)std::max(1, ch));
     read_hints(f);
 
     by_client[w] = f;
     by_frame[f->frame] = f;
+    create_resize_handles(f);
 
     frames.push_back(f);
     mru.push_back(f);
@@ -926,10 +1027,12 @@ static void manage(Window w, bool existing, const ReloadEntry* re = nullptr, boo
     if (start_iconic) {
         f->iconic = true;
         XUnmapWindow(dpy, w);
+        sync_resize_handles(f);
         set_wm_state(w, IconicState);
     } else {
         XMapWindow(dpy, w);
         XMapWindow(dpy, f->frame);
+        sync_resize_handles(f);
         set_wm_state(w, NormalState);
     }
 
@@ -995,8 +1098,8 @@ static void unmanage(Frame* f, bool destroyed, bool for_reload = false) {
         XSelectInput(dpy, f->client, NoEventMask);
         XUngrabButton(dpy, AnyButton, AnyModifier, f->client);
 
-        int rx = bare ? (f->x + f->bw) : (f->x + BORDER_PX + f->bw);
-        int ry = bare ? (f->y + f->th) : (f->y + BORDER_PX + f->th);
+        int rx = f->x + f->bw;
+        int ry = f->y + f->th;
 
         // The reload state file already contains maximized/fullscreen state.
         // Remove stale EWMH hints so a fallback scan does not misinterpret them.
@@ -1023,6 +1126,7 @@ static void unmanage(Frame* f, bool destroyed, bool for_reload = false) {
         XRemoveFromSaveSet(dpy, f->client);
     }
 
+    destroy_resize_handles(f);
     XDestroyWindow(dpy, f->frame);
     delete f;
 
@@ -1052,17 +1156,20 @@ static void set_edge_cursor(Frame* f, unsigned edges) {
 static void begin_drag(Frame* f, bool resize, unsigned edges, int rx, int ry, unsigned button) {
     if (f->maximized || f->fullscreen) return;
     drag = {true, f, resize, edges, rx, ry, {f->x, f->y, f->w, f->h}, button};
+    Cursor cursor = resize && edges ? cur_edge[edges] : cur_arrow;
+    XGrabPointer(dpy, root, False, PointerMotionMask | ButtonReleaseMask,
+                 GrabModeAsync, GrabModeAsync, None, cursor, CurrentTime);
 }
 
 static void do_drag(int rx, int ry) {
     Frame* f = drag.f;
     int dx = rx - drag.rx, dy = ry - drag.ry;
     if (!drag.resize) {
-        int nx = drag.o.x + dx, ny = drag.o.y + dy, fw = f->w + 2 * BORDER_PX, fh = f->h + 2 * BORDER_PX;
+        int nx = drag.o.x + dx, ny = drag.o.y + dy, fw = f->w, fh = f->h;
         ui::Rect wa = compute_workarea(false);
         if (std::abs(nx) < SNAP) nx = 0; else if (std::abs(nx + fw - scr_w) < SNAP) nx = scr_w - fw;
         if (std::abs(ny - wa.y) < SNAP) ny = wa.y; else if (std::abs(ny + fh - (wa.y + wa.h)) < SNAP) ny = wa.y + wa.h - fh;
-        ny = std::clamp(ny, wa.y, std::max(wa.y, wa.y + wa.h - TH));
+        ny = std::clamp(ny, wa.y, std::max(wa.y, wa.y + wa.h - f->th));
         f->x = nx; f->y = ny;
         XMoveWindow(dpy, f->frame, nx, ny);
         return;
@@ -1072,9 +1179,9 @@ static void do_drag(int rx, int ry) {
     if (drag.edges & E_R) nw += dx;
     if (drag.edges & E_T) { ny += dy; nh -= dy; }
     if (drag.edges & E_B) nh += dy;
-    int cw = nw - 2 * BW, ch = nh - TH - BW;
+    int cw = nw - 2 * f->bw, ch = nh - f->th - f->bw;
     constrain_client(f, cw, ch);
-    nw = cw + 2 * BW; nh = ch + TH + BW;
+    nw = cw + 2 * f->bw; nh = ch + f->th + f->bw;
     if (drag.edges & E_L) nx = drag.o.x + drag.o.w - nw;
     if (drag.edges & E_T) ny = drag.o.y + drag.o.h - nh;
     if (nx == f->x && ny == f->y && nw == f->w && nh == f->h) return;
@@ -1083,6 +1190,7 @@ static void do_drag(int rx, int ry) {
 }
 
 static void end_drag() {
+    if (drag.active) XUngrabPointer(dpy, CurrentTime);
     if (drag.active && drag.f) {
         send_configure(drag.f);
         record_placement(drag.f, drag.resize);
@@ -1093,6 +1201,15 @@ static void end_drag() {
 // ------------------------------------------------------------------ event handlers
 static void on_button_press(XButtonEvent& e) {
     if (wm().active_popup) wm().close_popup();
+
+    auto hi = by_resize_handle.find(e.window);
+    if (hi != by_resize_handle.end()) {
+        if (e.button != Button1) return;
+        Frame* f = hi->second.first;
+        focus_frame(f);
+        begin_drag(f, true, hi->second.second, e.x_root, e.y_root, e.button);
+        return;
+    }
 
     auto ci = by_client.find(e.window);
     if (ci != by_client.end()) {
@@ -1163,12 +1280,12 @@ static void on_configure_request(XConfigureRequestEvent& e) {
     if (!f->maximized && !f->fullscreen) {
         ui::Rect area = compute_workarea(false);
         int cw = f->cw(), ch = f->ch();
-        if (e.value_mask & CWWidth)  cw = std::min(e.width, std::max(1, area.w - 2 * f->bw - 2 * BORDER_PX));
-        if (e.value_mask & CWHeight) ch = std::min(e.height, std::max(1, area.h - f->th - f->bw - 2 * BORDER_PX));
+        if (e.value_mask & CWWidth)  cw = std::min(e.width, std::max(1, area.w - 2 * f->bw));
+        if (e.value_mask & CWHeight) ch = std::min(e.height, std::max(1, area.h - f->th - f->bw));
         f->w = cw + 2 * f->bw; f->h = ch + f->th + f->bw;
-        if (e.value_mask & CWX) f->x = e.x - f->bw - BORDER_PX;
-        if (e.value_mask & CWY) f->y = e.y - f->th - BORDER_PX;
-        int fw = f->w + 2 * BORDER_PX, fh = f->h + 2 * BORDER_PX;
+        if (e.value_mask & CWX) f->x = e.x - f->bw;
+        if (e.value_mask & CWY) f->y = e.y - f->th;
+        int fw = f->w, fh = f->h;
         f->x = std::clamp(f->x, area.x, std::max(area.x, area.x + area.w - fw));
         f->y = std::clamp(f->y, area.y, std::max(area.y, area.y + area.h - fh));
     }
@@ -1265,6 +1382,8 @@ static void handle_event(XEvent& ev) {
             taskbar.on_frame_updated(f);
         } else if (a == XA_WM_HINTS || a == A.wm_protocols) {
             read_hints(f);
+        } else if (a == A.gtk_frame_extents || a == A.motif_hints) {
+            // Decoration mode is selected at initial management; do not reparent a live client for late hint changes.
         } else if (a == XA_WM_TRANSIENT_FOR || a == A.net_wm_state || a == A.net_wtype) {
             f->skip_taskbar = should_skip_taskbar(f->client, f->transient_for);
             taskbar.on_frame_updated(f);
@@ -1274,6 +1393,11 @@ static void handle_event(XEvent& ev) {
     case ButtonRelease: on_button_release(ev.xbutton); break;
     case MotionNotify:  on_motion(ev); break;
     case EnterNotify: {
+        auto rh = by_resize_handle.find(ev.xcrossing.window);
+        if (rh != by_resize_handle.end()) {
+            set_edge_cursor(rh->second.first, rh->second.second);
+            break;
+        }
         auto it = by_frame.find(ev.xcrossing.window);
         if (it != by_frame.end()) {
             it->second->cv->pointer_move(ev.xcrossing.x, ev.xcrossing.y);
@@ -1328,6 +1452,7 @@ static void setup_atoms() {
     A.net_wt_dialog = I("_NET_WM_WINDOW_TYPE_DIALOG");
     A.net_ndesk = I("_NET_NUMBER_OF_DESKTOPS"); A.net_cdesk = I("_NET_CURRENT_DESKTOP");
     A.net_geom = I("_NET_DESKTOP_GEOMETRY"); A.net_workarea = I("_NET_WORKAREA");
+    A.gtk_frame_extents = I("_GTK_FRAME_EXTENTS"); A.motif_hints = I("_MOTIF_WM_HINTS");
 }
 
 static void setup_ewmh() {
