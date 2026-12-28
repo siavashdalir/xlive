@@ -938,44 +938,63 @@ private:
     }
 
     void apply_region_item(const std::string& val) {
-        std::string qv = sysutil::shell_quote(val);
+        const std::string qv = sysutil::shell_quote(val);
         if (!reg_is_locale) {
-            // timedatectl is preferred, but some Ubuntu installs have a
-            // working zoneinfo database and no usable timedated service.
-            // Fall back only after validating the requested zone file.
+            // Ubuntu containers and minimal installations may not have a
+            // working systemd timedated service. Ensure tzdata exists, prefer
+            // timedatectl, then apply and verify the zoneinfo file directly.
             std::string cmd =
                 "zone=" + qv + "; "
-                "if command -v timedatectl >/dev/null 2>&1 && timedatectl set-timezone \"$zone\"; then "
-                "  :; "
-                "else "
-                "  test -f \"/usr/share/zoneinfo/$zone\" || { echo \"Unknown timezone: $zone\"; exit 1; }; "
-                "  ln -sfn \"/usr/share/zoneinfo/$zone\" /etc/localtime && "
-                "  printf '%s\\n' \"$zone\" > /etc/timezone; "
-                "fi";
-            run_tr_priv_cmd(cmd, "Setting timezone...", "Timezone: " + val, [this, val]() { cur_tz = val; });
+                "if [ ! -f \"/usr/share/zoneinfo/$zone\" ] && command -v apt-get >/dev/null 2>&1; then "
+                "  apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y tzdata || exit $?; "
+                "fi; "
+                "test -f \"/usr/share/zoneinfo/$zone\" || { echo \"Timezone data missing for $zone (install tzdata)\"; exit 1; }; "
+                "if command -v timedatectl >/dev/null 2>&1; then "
+                "  timedatectl set-timezone \"$zone\" >/dev/null 2>&1 || true; "
+                "fi; "
+                "if ! cmp -s /etc/localtime \"/usr/share/zoneinfo/$zone\"; then "
+                "  ln -sfn \"/usr/share/zoneinfo/$zone\" /etc/localtime || exit $?; "
+                "fi; "
+                "printf '%s\\n' \"$zone\" > /etc/timezone || exit $?; "
+                "cmp -s /etc/localtime \"/usr/share/zoneinfo/$zone\" || { echo \"Timezone verification failed: /etc/localtime was not updated\"; exit 1; }";
+            run_tr_priv_cmd(cmd, "Setting timezone...", "Timezone applied: " + val, [this, val]() {
+                tzset();
+                cur_tz = read_cur_timezone();
+                if (cur_tz != val) tr_status = "Timezone verification failed; detected " + cur_tz;
+            });
         } else {
-            // locale-gen makes selectable locales available on Debian/Ubuntu;
-            // update-locale writes their canonical /etc/default/locale file.
-            // On other systemd distributions, localectl remains the native path.
+            // Ubuntu/Debian require locale-gen configuration in /etc/locale.gen;
+            // update-locale persists LANG in /etc/default/locale. Install the
+            // locales package if this is a minimal Ubuntu image.
             std::string cmd =
                 "locale=" + qv + "; "
+                "if command -v apt-get >/dev/null 2>&1 && ! command -v locale-gen >/dev/null 2>&1; then "
+                "  apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y locales || exit $?; "
+                "fi; "
                 "locale_source=$(printf '%s' \"$locale\" | cut -d. -f1); "
-                "if command -v locale-gen >/dev/null 2>&1 && [ -f /etc/locale.gen ] && "
-                "[ -f \"/usr/share/i18n/locales/$locale_source\" ]; then "
+                "if command -v locale-gen >/dev/null 2>&1 && [ -f /etc/locale.gen ] && [ \"$locale\" != \"C.UTF-8\" ]; then "
                 "  if grep -Fq \"$locale UTF-8\" /etc/locale.gen; then "
-                "    sed -i -E \"s/^[[:space:]]*#[[:space:]]*($locale[[:space:]]+UTF-8)/\\1/\" /etc/locale.gen; "
-                "  else printf '%s UTF-8\\n' \"$locale\" >> /etc/locale.gen; fi && "
+                "    sed -i -E \"s/^[[:space:]]*#[[:space:]]*($locale[[:space:]]+UTF-8)/\\\\1/\" /etc/locale.gen; "
+                "  else printf '%s UTF-8\\\\n' \"$locale\" >> /etc/locale.gen; fi && "
                 "  locale-gen || exit $?; "
                 "fi; "
                 "if command -v update-locale >/dev/null 2>&1; then "
-                "  update-locale LANG=\"$locale\"; "
+                "  update-locale LANG=\"$locale\" || exit $?; "
                 "elif command -v localectl >/dev/null 2>&1; then "
-                "  localectl set-locale \"LANG=$locale\"; "
+                "  localectl set-locale \"LANG=$locale\" || exit $?; "
                 "else "
-                "  printf 'LANG=%s\\n' \"$locale\" > /etc/locale.conf && "
-                "  if [ -d /etc/default ]; then printf 'LANG=%s\\n' \"$locale\" > /etc/default/locale; fi; "
-                "fi";
-            run_tr_priv_cmd(cmd, "Setting region/locale...", "Region: " + val, [this, val]() { cur_locale = val; });
+                "  printf 'LANG=%s\\n' \"$locale\" > /etc/locale.conf || exit $?; "
+                "  if [ -d /etc/default ]; then printf 'LANG=%s\\n' \"$locale\" > /etc/default/locale || exit $?; fi; "
+                "fi; "
+                "if command -v update-locale >/dev/null 2>&1; then "
+                "  actual=$(sed -n 's/^[[:space:]]*LANG=//p' /etc/default/locale | tail -n 1); "
+                "else actual=$(sed -n 's/^[[:space:]]*LANG=//p' /etc/locale.conf | tail -n 1); fi; "
+                "actual=$(printf '%s' \"$actual\" | tr -d '\\\"'); "
+                "[ \"$actual\" = \"$locale\" ] || { echo \"Locale verification failed: configured LANG is $actual\"; exit 1; }";
+            run_tr_priv_cmd(cmd, "Setting region/locale...", "Locale saved: " + val + " (sign out and back in to apply session-wide)", [this, val]() {
+                cur_locale = read_cur_locale();
+                if (cur_locale != val) tr_status = "Locale verification failed; detected " + cur_locale;
+            });
         }
     }
 
