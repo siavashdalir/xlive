@@ -797,7 +797,8 @@ private:
 
         c.text(14, 17, "Network", 13.0, theme::text_active, true);
         // Keep provider metadata in its own bounded line so it never runs
-        // underneath the Scan control on narrow taskbar popups.\n        c.text(14, 34, nm_label.substr(0, 34), 9.0, theme::text_inactive, false);
+        // underneath the Scan control on narrow taskbar popups.
+        c.text(14, 34, nm_label.substr(0, 34), 9.0, theme::text_inactive, false);
 
         r_rescan = {pw - 76, 10, 64, 24};
         c.fill_rounded_rect(r_rescan.x, r_rescan.y, r_rescan.w, r_rescan.h, 5,
