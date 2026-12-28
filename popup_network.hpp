@@ -231,7 +231,7 @@ private:
         const bool has_networkd =
             system("command -v networkctl >/dev/null 2>&1 && systemctl is-active --quiet systemd-networkd.service") == 0;
         const bool has_wicked =
-            system("command -v ifup >/dev/null 2>&1 && command -v ifdown >/dev/null 2>&1 && (pgrep -x wickedd >/dev/null 2>&1 || systemctl is-active --quiet wicked.service || systemctl is-active --quiet wickedd.service)") == 0;
+            system("command -v wicked >/dev/null 2>&1 && (pgrep -x wickedd >/dev/null 2>&1 || systemctl is-active --quiet wicked.service || systemctl is-active --quiet wickedd.service)") == 0;
         const bool has_ifupdown =
             system("command -v ifquery >/dev/null 2>&1 && command -v ifup >/dev/null 2>&1 && command -v ifdown >/dev/null 2>&1 && [ -f /etc/network/interfaces ] && ifquery --list 2>/dev/null | grep -qv '^lo'") == 0;
 
@@ -554,6 +554,8 @@ private:
                 cmd = std::string("networkctl ") + (w.connected ? "down " : "up ") + iface;
                 break;
             case NMType::Wicked:
+                cmd = std::string("wicked ") + (w.connected ? "ifdown " : "ifup ") + iface;
+                break;
             case NMType::Ifupdown:
                 cmd = std::string(w.connected ? "ifdown " : "ifup ") + iface;
                 break;
