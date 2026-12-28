@@ -13,15 +13,12 @@
 
 class TaskGroupPopup : public PopupBase {
 public:
-    enum class Action { MinimizeAll, MaximizeAll, FullscreenAll, CloseAll, ForceQuitAll };
     std::function<void(Frame*)> on_activate;
-    std::function<void(Action)> on_action;
 
 private:
-    static constexpr int POP_W = 364;
-    static constexpr int HEADER_H = 38;
-    static constexpr int ROW_H = 32;
-    static constexpr int FOOTER_H = 72;
+    static constexpr int POP_W = 390;
+    static constexpr int HEADER_H = 40;
+    static constexpr int ROW_H = 40;
     static constexpr int MAX_VISIBLE_ROWS = 7;
 
     Window win_id = 0;
@@ -32,39 +29,11 @@ private:
     std::vector<Frame*> frames;
     int scroll_offset = 0;
     int hover_row = -1;
-    int hover_action = -1;
     int visible_rows = 1;
     int list_height = ROW_H;
 
-    static const char* action_label(Action action) {
-        switch (action) {
-            case Action::MinimizeAll: return "Minimize all";
-            case Action::MaximizeAll: return "Maximize / restore all";
-            case Action::FullscreenAll: return "Full screen all";
-            case Action::CloseAll: return "Close all";
-            case Action::ForceQuitAll: return "Force quit all";
-        }
-        return "";
-    }
-
-    ui::Rect action_rect(int index) const {
-        const int col = index % 3;
-        const int row = index / 3;
-        const int gap = 6;
-        const int pad = 8;
-        const int width = (POP_W - 2 * pad - 2 * gap) / 3;
-        const int y = HEADER_H + list_height + 5 + row * 30;
-        return {pad + col * (width + gap), y, width, 26};
-    }
-
     int current_height() const {
-        return HEADER_H + list_height + FOOTER_H;
-    }
-
-    int hit_action(int x, int y) const {
-        for (int i = 0; i < 5; ++i)
-            if (action_rect(i).contains(x, y)) return i;
-        return -1;
+        return HEADER_H + list_height + 8;
     }
 
     void update_geometry() {
@@ -95,7 +64,7 @@ public:
         group_key = key;
         frames = group_frames;
         scroll_offset = 0;
-        hover_row = hover_action = -1;
+        hover_row = -1;
         update_geometry();
 
         auto& api = wm();
@@ -124,8 +93,11 @@ public:
     void set_frames(const std::vector<Frame*>& updated) {
         if (!open_state) return;
         frames = updated;
+        if (frames.size() <= 1) {
+            wm().close_popup(this);
+            return;
+        }
         update_geometry();
-        if (frames.empty()) wm().close_popup(this);
     }
 
     void close() override {
@@ -148,8 +120,8 @@ public:
             return true;
         }
         if (ev.type == LeaveNotify && ev.xcrossing.window == win_id) {
-            if (hover_row != -1 || hover_action != -1) {
-                hover_row = hover_action = -1;
+            if (hover_row != -1) {
+                hover_row = -1;
                 if (cv) cv->invalidate_all();
             }
             return true;
@@ -159,10 +131,8 @@ public:
             int row = -1;
             if (y >= HEADER_H && y < HEADER_H + list_height)
                 row = (y - HEADER_H) / ROW_H + scroll_offset;
-            const int action = hit_action(ev.xmotion.x, y);
-            if (row != hover_row || action != hover_action) {
+            if (row != hover_row) {
                 hover_row = row;
-                hover_action = action;
                 if (cv) cv->invalidate_all();
             }
             return true;
@@ -191,12 +161,6 @@ public:
                     return true;
                 }
             }
-            const int action = hit_action(ev.xbutton.x, y);
-            if (action >= 0) {
-                const Action chosen = (Action)action;
-                wm().close_popup(this);
-                if (on_action) on_action(chosen);
-            }
             return true;
         }
         if (ev.type == KeyPress) {
@@ -212,44 +176,39 @@ private:
     void draw(cairo_t* cr) {
         fw::Cairo c(cr);
         c.fill_rect(0, 0, POP_W, current_height(), theme::frame_bg);
-        c.text_ellipsized_raw(12, 4, POP_W - 110, HEADER_H - 8, app_title, 13.0,
+        c.text_ellipsized_raw(14, 4, POP_W - 112, HEADER_H - 8, app_title, 14.0,
                               theme::text_active, true);
-        c.text(POP_W - 92, 24, std::to_string(frames.size()) + " windows", 11.0,
-               theme::text_inactive, false);
+        c.text(POP_W - 98, 25, std::to_string(frames.size()), 12.0,
+               theme::text_secondary, true);
 
         const int end = std::min((int)frames.size(), scroll_offset + visible_rows);
         for (int index = scroll_offset; index < end; ++index) {
             const int row = index - scroll_offset;
             const int y = HEADER_H + row * ROW_H;
             if (hover_row == index)
-                c.fill_rect(6, y, POP_W - 12, ROW_H, theme::active_tokens().surface_hover);
+                c.fill_rounded_rect(6, y + 1, POP_W - 12, ROW_H - 2, 5.0,
+                                    theme::active_tokens().surface_hover);
             Frame* frame = frames[(size_t)index];
+            if (frame && frame->icon && cairo_surface_status(frame->icon) == CAIRO_STATUS_SUCCESS) {
+                constexpr int icon_size = 24;
+                const int iw = cairo_image_surface_get_width(frame->icon);
+                const int ih = cairo_image_surface_get_height(frame->icon);
+                if (iw > 0 && ih > 0) {
+                    cairo_save(cr);
+                    cairo_translate(cr, 16, y + (ROW_H - icon_size) / 2);
+                    cairo_scale(cr, (double)icon_size / iw, (double)icon_size / ih);
+                    cairo_set_source_surface(cr, frame->icon, 0, 0);
+                    cairo_paint(cr);
+                    cairo_restore(cr);
+                }
+            }
             std::string title = frame && !frame->title.empty() ? frame->title : "Untitled window";
-            c.text_ellipsized_raw(14, y + 1, POP_W - 110, ROW_H - 2,
-                                  title, 11.8, theme::text_active, frame && frame->focused);
-            const char* state = !frame ? "" : frame->iconic ? "Minimized"
-                                : frame->fullscreen ? "Full screen"
-                                : frame->maximized ? "Maximized" : "Open";
-            c.text_ellipsized(POP_W - 96, y + 1, 82, ROW_H - 2,
-                               state, 10.5, theme::text_inactive, false);
-        }
-
-        const Action actions[] = {Action::MinimizeAll, Action::MaximizeAll,
-                                  Action::FullscreenAll, Action::CloseAll, Action::ForceQuitAll};
-        for (int i = 0; i < 5; ++i) {
-            const ui::Rect r = action_rect(i);
-            const bool danger = i >= 3;
-            const ui::Color bg = hover_action == i
-                ? (danger ? ui::Color::hex(0x48262B) : theme::active_tokens().surface_hover)
-                : theme::active_tokens().surface_elevated;
-            c.fill_rounded_rect(r.x, r.y, r.w, r.h, 5.0, bg);
-            c.text_ellipsized(r.x + 4, r.y + 1, r.w - 8, r.h - 2,
-                               action_label(actions[i]), 10.2,
-                               danger ? ui::Color::hex(0xFCA5A5) : theme::text_active, true);
+            c.text_ellipsized_raw(50, y + 1, POP_W - 66, ROW_H - 2,
+                                  title, 13.0, theme::text_active, frame && frame->focused);
         }
         if (frames.size() > (size_t)visible_rows) {
-            c.text(POP_W - 88, current_height() - 4, "Scroll for more", 9.5,
-                   theme::text_inactive, false);
+            c.text(POP_W - 108, current_height() - 4, "Scroll for more", 10.5,
+                   theme::text_muted, false);
         }
     }
 };
