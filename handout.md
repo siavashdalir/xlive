@@ -4,7 +4,7 @@
 
 This handout gives AI assistants sufficient project context to modify Xlight without reading the entire codebase.
 
-**Mandatory:** Any change to architecture, public interfaces, widgets, configuration, or documented behavior must update this handout and append a changelog entry.
+**Mandatory:** Any change to architecture, public interfaces, widgets, configuration, or documented behavior must update this handout. Keep the main sections authoritative and avoid redundant changelog or session-log entries.
 
 ### Output Rules
 - Return only changed files.
@@ -81,11 +81,12 @@ C++17: `-O2 -std=c++17 -Wall -Wextra`
 | XRandR / `libxrandr-dev` | Optional; detected with `pkg-config` | Monitor discovery, modes, layout preview/rollback and software gamma (`HAVE_XRANDR`) |
 | `picom` | Makefile-managed | Compositor/animations |
 | `7zip` (provides `7z`) | Required runtime utility; Makefile ensures availability (`ensure-7zip`) | Explorer archive listing, testing, compression and extraction |
+| BlueZ (`bluez`; Arch also `bluez-utils`; Alpine also `bluez-openrc`) | Required runtime stack for the Bluetooth popup; Makefile ensures `bluetoothctl` and `bluetoothd` (`ensure-bluetooth`) and configures the service | Bluetooth discovery, pairing, connection and controller access |
 
 Without `librsvg`, PNG loading and Cairo vector icon fallbacks remain available.
 
 ### Build Commands
-- `make`: builds `./xlight` and `./xlight-files`; ensures SQLite, 7-Zip (`7z`), D-Bus, and picom; detects optional XRandR; generates `languages.sqlite3`; installs user configuration, desktop/MIME defaults, and FileManager1 service registration
+- `make`: builds `./xlight` and `./xlight-files`; ensures SQLite, 7-Zip (`7z`), BlueZ (`bluetoothctl` and `bluetoothd`), D-Bus, and picom; enables/starts the Bluetooth service when the host init system supports it; detects optional XRandR; generates `languages.sqlite3`; installs user configuration, desktop/MIME defaults, and FileManager1 service registration
 - Install `libxrandr-dev` (or the distribution equivalent) to enable display controls; without it the display provider returns `Unsupported` rather than presenting working controls
 - `sudo make install`: installs binaries under `/usr/local/bin`, desktop entry under `/usr/local/share/applications`, D-Bus service, and picom configuration under `/etc/xdg/picom.conf`
 - `make clean`: cleans build outputs
@@ -406,7 +407,7 @@ Shared utilities:
 | `popup_volume.hpp` | Volume and mute via `wpctl`/`pactl`/`amixer` |
 | `popup_lang.hpp` | Keyboard layout switcher/picker via `setxkbmap`; search uses `fw::InputBox` |
 | `popup_network.hpp` | Wired/Wi-Fi management; Wi-Fi password prompt uses masked `fw::InputBox` |
-| `popup_bluetooth.hpp` | Bluetooth scan, pairing, connections |
+| `popup_bluetooth.hpp` | Bluetooth scan, pairing and connections through BlueZ `bluetoothctl` |
 | `theme.hpp` | Runtime semantic theme tokens, palette/mode resolution, validation, listeners, persistence; invalidates all registered canvases on change |
 | `widgets_controls.hpp` | Shared themed controls and capability/async state presentations |
 | `language.hpp` | SQLite translation service (API/namespace documented in `LANGUAGES.md`) |
@@ -646,7 +647,7 @@ For every architectural or documented behavior change:
 1. Update the affected main section(s)
 2. Resolve obsolete or conflicting descriptions
 3. Update file ownership/dependencies when applicable
-4. Append a concise numbered changelog entry identifying changed files and behavior
+4. Keep the canonical sections current; avoid redundant changelog and session-log entries
 5. Return the updated `handout.md` alongside modified source files
 
 The latest saved handout is authoritative; the changelog provides history, not competing specifications. Distinguish installed/runtime-verified behavior from proposed or unverified patches; a proposal must not be described as implemented until its source, build, installation, and runtime path have been checked.
