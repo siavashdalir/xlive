@@ -60,9 +60,9 @@ PORTAL_SESSION_FILE := $(PORTAL_SESSION_DIR)/xlight.desktop
 all: ensure-build-deps
 	$(MAKE) --no-print-directory all-build
 
-all-build: ensure-build-deps ensure-sqlite ensure-7zip languages.sqlite3 xlight ensure-dbus xlight-files xlight-gtk-picker.so ensure-picom $(PICOM_GENERATED) install-picom-user-conf install-user-desktop
+all-build: ensure-build-deps ensure-sqlite ensure-7zip ensure-bluetooth languages.sqlite3 xlight ensure-dbus xlight-files xlight-gtk-picker.so ensure-picom $(PICOM_GENERATED) install-picom-user-conf install-user-desktop
 
-xlight: xlight.cpp $(HEADERS) languages.sqlite3 | ensure-build-deps ensure-sqlite ensure-dbus
+xlight: xlight.cpp $(HEADERS) languages.sqlite3 | ensure-build-deps ensure-sqlite ensure-dbus ensure-bluetooth
 	@DBUS_FLAGS=""; DBUS_LIBS=""; \
 	if pkg-config --exists dbus-1 2>/dev/null; then \
 		case " $(PKG_LIBS) " in *" dbus-1 "*) ;; *) DBUS_FLAGS="-DHAVE_DBUS $$(pkg-config --cflags dbus-1)"; DBUS_LIBS="$$(pkg-config --libs dbus-1)" ;; esac; \
@@ -119,6 +119,53 @@ ensure-7zip:
 	fi; \
 	command -v 7z >/dev/null 2>&1 || { echo "ERROR: 7-Zip installation did not provide the '7z' command." >&2; exit 1; }
 
+
+# The taskbar Bluetooth popup uses BlueZ's bluetoothctl client and bluetoothd.
+# Check both sides of the stack, install the distro-specific packages if either
+# is missing, then enable/start the host service when the init system supports it.
+ensure-bluetooth:
+	@missing=0; \
+	command -v bluetoothctl >/dev/null 2>&1 || missing=1; \
+	command -v bluetoothd >/dev/null 2>&1 || missing=1; \
+	if [ "$missing" -eq 1 ]; then \
+		echo "BlueZ Bluetooth client/daemon not found; installing..."; \
+		if command -v apt-get >/dev/null 2>&1; then \
+			$(SUDO) apt-get update && $(SUDO) apt-get install -y bluez; \
+		elif command -v pacman >/dev/null 2>&1; then \
+			$(SUDO) pacman -S --needed --noconfirm bluez bluez-utils; \
+		elif command -v dnf >/dev/null 2>&1; then \
+			$(SUDO) dnf install -y bluez; \
+		elif command -v zypper >/dev/null 2>&1; then \
+			$(SUDO) zypper install -y bluez; \
+		elif command -v apk >/dev/null 2>&1; then \
+			$(SUDO) apk add bluez bluez-openrc; \
+		else \
+			echo "ERROR: unsupported package manager. Install BlueZ (bluetoothctl and bluetoothd) manually." >&2; exit 1; \
+		fi; \
+	fi; \
+	command -v bluetoothctl >/dev/null 2>&1 && command -v bluetoothd >/dev/null 2>&1 || { echo "ERROR: BlueZ client/daemon are still unavailable after installation." >&2; exit 1; }; \
+	if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then \
+		$(SUDO) systemctl enable bluetooth.service >/dev/null 2>&1 || echo "WARNING: could not enable bluetooth.service for startup."; \
+		$(SUDO) systemctl start bluetooth.service >/dev/null 2>&1 || echo "WARNING: could not start bluetooth.service in this session."; \
+	elif command -v rc-update >/dev/null 2>&1 && command -v rc-service >/dev/null 2>&1 && [ -x /etc/init.d/bluetooth ]; then \
+		$(SUDO) rc-update add bluetooth default >/dev/null 2>&1 || true; \
+		$(SUDO) rc-service bluetooth start >/dev/null 2>&1 || echo "WARNING: could not start the OpenRC Bluetooth service."; \
+	elif [ -x /etc/init.d/bluetooth ]; then \
+		if command -v update-rc.d >/dev/null 2>&1; then $(SUDO) update-rc.d bluetooth defaults >/dev/null 2>&1 || true; fi; \
+		if command -v service >/dev/null 2>&1; then \
+			$(SUDO) service bluetooth start >/dev/null 2>&1 || echo "WARNING: could not start the SysV Bluetooth service."; \
+		else \
+			$(SUDO) /etc/init.d/bluetooth start >/dev/null 2>&1 || echo "WARNING: could not start the SysV Bluetooth service."; \
+		fi; \
+	else \
+		echo "WARNING: BlueZ is installed, but no supported Bluetooth service manager/init script was found."; \
+	fi; \
+	controllers="$(bluetoothctl list 2>/dev/null || true)"; \
+	if printf '%s\\n' "$controllers" | grep -q 'Controller '; then \
+		echo "BlueZ is ready; a Bluetooth controller is detected."; \
+	else \
+		echo "WARNING: BlueZ is installed, but no Bluetooth controller is currently visible. Check adapter hardware, kernel driver/firmware, rfkill, and the system D-Bus."; \
+	fi
 
 ensure-sqlite:
 	@if ! command -v sqlite3 >/dev/null 2>&1 || ! pkg-config --exists sqlite3 2>/dev/null; then \
@@ -417,7 +464,7 @@ diagnose-file-picker: install-file-picker
 clean:
 	rm -f xlight xlight-files xlight-gtk-picker.so gtk3-picker-smoke $(PICOM_GENERATED)
 
-.PHONY: all all-build ensure-build-deps ensure-7zip ensure-sqlite ensure-dbus ensure-picom ensure-file-portal-runtime ensure-gtk3-picker-build-deps \
+.PHONY: all all-build ensure-build-deps ensure-7zip ensure-bluetooth ensure-sqlite ensure-dbus ensure-picom ensure-file-portal-runtime ensure-gtk3-picker-build-deps \
         install-picom-user-conf install-user-desktop build-as-user install-binaries \
         install-file-picker install-gtk3-picker install-firefox-portal-preference ensure-qt-portal-themes diagnose-file-picker install clean
 
