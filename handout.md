@@ -62,6 +62,7 @@ This handout gives AI assistants sufficient project context to modify Xlight wit
 - `fw::Cairo` renders text with PangoCairo for UTF-8, complex-script shaping, bidirectional layout, glyph-aware measurement/ellipsis, and system font fallback
 - Normal UI phrases pass through SQLite localization; dynamic titles, filenames, and tooltip content use raw shaped text and are never translated
 - Theme changes invalidate every registered `ui::Canvas` and refresh its X11 background/border immediately
+- Runtime semantic theme colors are read from `theme::active_tokens()` (for example, `text_primary`, `text_secondary`, and `text_muted`); only explicitly declared legacy compatibility names may be accessed directly from the `theme` namespace.
 - Reduced motion is centralized in `anim::reduced_motion()` and is honored by `anim::Animated::go()`
 
 ---
