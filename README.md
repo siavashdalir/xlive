@@ -14,7 +14,7 @@ The current source snapshot includes the window manager, retained Cairo UI frame
 - `*.hpp` — window manager, UI framework, taskbar, settings, explorer, device and portal components
 - `Makefile` — build and installation targets
 - `language_seed.sql` — source localization database
-- `handout.md` — detailed architecture, behavior, constraints, development rules, and changelog
+- `handout.md` — canonical architecture, behavior, dependency, constraint and development guide
 - `FILE_PICKER_INTEGRATION.md` — file chooser and portal integration notes
 - `LANGUAGES.md` — localization architecture and database schema
 - `tests/` — currently included smoke test sources
@@ -32,7 +32,7 @@ sudo apt install -y \
   libx11-dev libcairo2-dev \
   sqlite3 libsqlite3-dev \
   libdbus-1-dev libxrandr-dev librsvg2-dev \
-  libgtk-3-dev bluez
+  libgtk-3-dev bluez network-manager iproute2 wpasupplicant
 ```
 
 Build the main binaries and GTK 3 compatibility module:
@@ -41,13 +41,13 @@ Build the main binaries and GTK 3 compatibility module:
 make -j"$(nproc)" xlight xlight-files xlight-gtk-picker.so
 ```
 
-The Makefile also checks the BlueZ runtime (`bluetoothctl` and `bluetoothd`), installs it when missing, and enables/starts the Bluetooth service when supported by the host init system. A missing physical Bluetooth adapter is reported separately and does not block the build. The Makefile also contains broader `all`, install, and cleanup targets. Review those targets before running them: some install system/session files or adjust the current user's desktop configuration.
+The Makefile checks BlueZ (`bluetoothctl` and `bluetoothd`) and networking dependencies. For networking it preserves an existing NetworkManager, iwd, ConnMan, systemd-networkd, Wicked, or configured ifupdown setup; only when none is detected does it install NetworkManager and the appropriate Wi-Fi support. It also ensures the `ip` utility and enables/starts newly selected services when the host init system supports them. A missing physical Bluetooth adapter or network interface is reported separately and does not by itself fail the build. `XLIVE_SKIP_NETWORK_BOOTSTRAP=1` skips host network installation/service changes in CI or containers. The Makefile also contains broader `all`, install, and cleanup targets. Review those targets before running them: some install system/session files or adjust the current user's desktop configuration.
 
 ## Development notes
 
 1. Read `handout.md` before changing architecture or shared interfaces.
 2. Keep changes scoped and build/test the affected targets.
-3. Update `handout.md` whenever architecture, public interfaces, widgets, configuration, or documented behavior changes; append a changelog entry.
+3. Update the relevant `handout.md` sections in place whenever architecture, public interfaces, widgets, dependencies, configuration, or documented behavior changes; avoid redundant changelogs and session logs.
 4. Add or update tests when changing behavior.
 5. Do not commit generated binaries, local installation logs, or generated databases. The Makefile regenerates the excluded build outputs from tracked source files.
 
@@ -62,7 +62,7 @@ The `.gitignore` excludes:
 
 ## Project handout
 
-See [`handout.md`](handout.md) for the detailed component map, architectural constraints, build behavior, runtime notes, development gotchas, and handout changelog.
+See [`handout.md`](handout.md) for the component map, architectural constraints, build behavior, runtime notes, dependency bootstrap rules and development gotchas.
 
 ## License
 
