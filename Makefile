@@ -60,7 +60,7 @@ PORTAL_SESSION_FILE := $(PORTAL_SESSION_DIR)/xlight.desktop
 all: ensure-build-deps
 	$(MAKE) --no-print-directory all-build
 
-all-build: ensure-sqlite ensure-7zip languages.sqlite3 xlight ensure-dbus xlight-files xlight-gtk-picker.so ensure-picom $(PICOM_GENERATED) install-picom-user-conf install-user-desktop
+all-build: ensure-build-deps ensure-sqlite ensure-7zip ensure-polkit languages.sqlite3 xlight ensure-dbus xlight-files xlight-gtk-picker.so ensure-picom $(PICOM_GENERATED) install-picom-user-conf install-user-desktop
 
 xlight: xlight.cpp $(HEADERS) languages.sqlite3 | ensure-sqlite ensure-dbus
 	@DBUS_FLAGS=""; DBUS_LIBS=""; \
@@ -140,6 +140,28 @@ ensure-sqlite:
 
 languages.sqlite3: language_seed.sql | ensure-sqlite
 	@tmp="$@.tmp"; rm -f "$$tmp"; sqlite3 "$$tmp" < language_seed.sql && mv "$$tmp" "$@"
+
+# PolicyKit provides pkexec; a desktop authentication agent supplies the
+# trusted password dialog for Xlight's privileged Settings / Start Menu actions.
+ensure-polkit:
+	@if ! command -v pkexec >/dev/null 2>&1; then \
+		echo "PolicyKit pkexec not found; installing PolicyKit and a desktop authentication agent..."; \
+		if command -v apt-get >/dev/null 2>&1; then \
+			$(SUDO) apt-get update && $(SUDO) apt-get install -y polkitd pkexec policykit-1-gnome; \
+		elif command -v pacman >/dev/null 2>&1; then \
+			$(SUDO) pacman -S --needed --noconfirm polkit polkit-gnome; \
+		elif command -v dnf >/dev/null 2>&1; then \
+			$(SUDO) dnf install -y polkit polkit-gnome; \
+		elif command -v zypper >/dev/null 2>&1; then \
+			$(SUDO) zypper install -y polkit polkit-gnome; \
+		elif command -v apk >/dev/null 2>&1; then \
+			$(SUDO) apk add polkit polkit-gnome; \
+		else \
+			echo "ERROR: unsupported package manager. Install PolicyKit (pkexec) and a graphical authentication agent manually." >&2; exit 1; \
+		fi; \
+	fi; \
+	command -v pkexec >/dev/null 2>&1 || { echo "ERROR: PolicyKit pkexec is still unavailable after installation." >&2; exit 1; }
+
 
 ensure-dbus:
 	@if ! pkg-config --exists dbus-1 2>/dev/null; then \
@@ -416,7 +438,7 @@ diagnose-file-picker: install-file-picker
 clean:
 	rm -f xlight xlight-files xlight-gtk-picker.so gtk3-picker-smoke $(PICOM_GENERATED)
 
-.PHONY: all all-build ensure-build-deps ensure-7zip ensure-sqlite ensure-dbus ensure-picom ensure-file-portal-runtime ensure-gtk3-picker-build-deps \
+.PHONY: all all-build ensure-build-deps ensure-7zip ensure-sqlite ensure-dbus ensure-polkit ensure-picom ensure-file-portal-runtime ensure-gtk3-picker-build-deps \
         install-picom-user-conf install-user-desktop build-as-user install-binaries \
         install-file-picker install-gtk3-picker install-firefox-portal-preference ensure-qt-portal-themes diagnose-file-picker install clean
 
