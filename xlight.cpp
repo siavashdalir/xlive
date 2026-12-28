@@ -745,8 +745,26 @@ static void show_desktop() {
 }
 
 static void close_frame(Frame* f) {
+    if (!f) return;
     if (has_protocol(f->client, A.wm_delete)) send_protocol(f->client, A.wm_delete);
     else XKillClient(dpy, f->client);
+}
+
+static void close_frames(const std::vector<Frame*>& group) {
+    // Queue every graceful close request before flushing. This avoids relying
+    // on taskbar membership while the first window is already disappearing.
+    std::vector<Window> clients;
+    for (Frame* frame : group) {
+        if (!frame || !frame->client ||
+            std::find(clients.begin(), clients.end(), frame->client) != clients.end())
+            continue;
+        clients.push_back(frame->client);
+        if (has_protocol(frame->client, A.wm_delete))
+            send_protocol(frame->client, A.wm_delete);
+        else
+            XKillClient(dpy, frame->client);
+    }
+    XFlush(dpy);
 }
 
 // ------------------------------------------------------------------ manage / unmanage
@@ -1372,6 +1390,7 @@ static void setup_wm_bridge() {
     api.set_maximized_frame = [](Frame* f, bool on) { set_maximized(f, on); };
     api.set_fullscreen_frame = [](Frame* f, bool on) { if (f) set_fullscreen(f, on); };
     api.close_frame = [](Frame* f) { if (f) close_frame(f); };
+    api.close_frames = [](const std::vector<Frame*>& group) { close_frames(group); };
     api.force_quit_frame = [](Frame* f) { if (f) XKillClient(dpy, f->client); };
     api.spawn = [](const char* c) { spawn(c); };
     api.update_workarea = []() { update_workarea_all(); };
