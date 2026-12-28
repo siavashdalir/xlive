@@ -25,6 +25,9 @@ jobs:
             libdbus-1-dev libxrandr-dev librsvg2-dev \
             libgtk-3-dev
 
+      - name: Test VPN and remote desktop dependency bootstrap
+        run: python3 -m unittest discover -s tests -p 'test_makefile_connectivity.py' -v
+
       - name: Test Bluetooth dependency bootstrap
         run: python3 -m unittest discover -s tests -p 'test_makefile_bluetooth.py' -v
 
@@ -47,7 +50,7 @@ jobs:
           python3 -m unittest discover -s tests -p 'test_taskbar_grouping.py' -v
 
       - name: Build Xlight targets
-        run: env XLIVE_SKIP_NETWORK_BOOTSTRAP=1 make -j2 xlight xlight-files xlight-gtk-picker.so
+        run: env XLIVE_SKIP_NETWORK_BOOTSTRAP=1 XLIVE_SKIP_CONNECTIVITY_BOOTSTRAP=1 make -j2 xlight xlight-files xlight-gtk-picker.so
 
       - name: Verify generated outputs
         run: |
