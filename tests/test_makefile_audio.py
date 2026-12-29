@@ -135,7 +135,8 @@ class AudioBootstrapTests(unittest.TestCase):
     def test_pipewire_profile_selection_waits_for_the_real_sink(self):
         popup = (ROOT / "popup_volume.hpp").read_text(encoding="utf-8")
         for marker in (
-            "attempt=0; while", "__XLIVE_AUDIO_RC=", "persist_selection(persisted)",
+            "command = \"( pw-cli set-param", "exit 11 )", "attempt=0; while",
+            "__XLIVE_AUDIO_RC=", "persist_selection(persisted)",
             "wpctl set-default", "refresh_state();",
         ):
             with self.subTest(marker=marker):
