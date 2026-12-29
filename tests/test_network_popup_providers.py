@@ -52,6 +52,12 @@ class NetworkPopupProviderTests(unittest.TestCase):
         self.assertIn('c.text(14, 17, "Network"', POPUP)
         self.assertIn("nm_label.substr(0, 34)", POPUP)
 
+    def test_live_status_is_streamed(self):
+        self.assertIn("refresh_stream_buffer_", POPUP)
+        self.assertIn("parse_refresh(refresh_stream_buffer_)", POPUP)
+        self.assertIn("connection_state", POPUP)
+        self.assertIn("Refreshing connection status...", POPUP)
+
     def test_no_stale_single_iwd_network_manager_enum_remains(self):
         self.assertNotIn("NMType::Iwd", POPUP)
 
