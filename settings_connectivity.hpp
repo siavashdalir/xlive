@@ -152,22 +152,26 @@ public:
             return true;
         }
         if (mode_ == Mode::Vpn) {
-            for (size_t i = 0; i < vpn_profiles_.size(); ++i) {
+            for (size_t i = 0; i < row_primary_.size(); ++i) {
+                const size_t profile_index = (size_t)list_scroll_ + i;
+                if (profile_index >= vpn_profiles_.size()) continue;
                 if (row_primary_[i].contains(x, y)) {
-                    const auto p = vpn_profiles_[i];
+                    const auto p = vpn_profiles_[profile_index];
                     if (p.active) vpn_down(p.uuid);
                     else vpn_up(p.uuid);
                     return true;
                 }
                 if (row_delete_[i].contains(x, y)) {
-                    delete_vpn(vpn_profiles_[i].uuid);
+                    delete_vpn(vpn_profiles_[profile_index].uuid);
                     return true;
                 }
             }
         } else {
-            for (size_t i = 0; i < remote_profiles_.size(); ++i) {
-                if (row_primary_[i].contains(x, y)) { launch_remote(remote_profiles_[i]); return true; }
-                if (row_delete_[i].contains(x, y)) { delete_remote(i); return true; }
+            for (size_t i = 0; i < row_primary_.size(); ++i) {
+                const size_t profile_index = (size_t)list_scroll_ + i;
+                if (profile_index >= remote_profiles_.size()) continue;
+                if (row_primary_[i].contains(x, y)) { launch_remote(remote_profiles_[profile_index]); return true; }
+                if (row_delete_[i].contains(x, y)) { delete_remote(profile_index); return true; }
             }
         }
         return false;
@@ -358,7 +362,7 @@ private:
         if (args.empty()) { if (completion) completion(false, "No command was supplied."); return; }
         const std::string command = join_args(args) +
             " 2>&1; rc=$?; printf '\\n__XLIVE_RC=%d__\\n' \"$rc\"";
-        if (!wm().async.run(command, [completion = std::move(completion)](const std::string& output) {
+        wm().async.run(command, [completion = std::move(completion)](const std::string& output) {
             const std::string marker = "__XLIVE_RC=";
             size_t p = output.rfind(marker);
             if (p == std::string::npos) { if (completion) completion(false, output); return; }
@@ -366,9 +370,7 @@ private:
             std::string detail = output.substr(0, p);
             while (!detail.empty() && (detail.back() == '\n' || detail.back() == '\r')) detail.pop_back();
             if (completion) completion(rc == 0, detail);
-        })) {
-            if (completion) completion(false, "Could not start the operation.");
-        }
+        });
     }
 
     static std::vector<std::string> split_escaped(const std::string& line) {
