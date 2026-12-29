@@ -178,20 +178,30 @@ inline const char* standard_xkb_key_name(KeySym ks) {
 
 inline KeyCode resolve_keycode_by_xkb_name(Display* dpy, const char* wanted_name) {
     if (!dpy || !wanted_name) return 0;
-    XkbDescPtr xkb = XkbGetMap(dpy, 0, XkbUseCoreKbd);
-    if (!xkb) return 0;
-    KeyCode resolved = 0;
-    if (XkbGetNames(dpy, XkbKeyNamesMask, xkb) == Success &&
-        xkb->names && xkb->names->keys) {
-        for (int code = xkb->min_key_code; code <= xkb->max_key_code; ++code) {
-            if (std::memcmp(xkb->names->keys[code].name, wanted_name, 4) == 0) {
-                resolved = static_cast<KeyCode>(code);
-                break;
+    struct NameCache {
+        Display* display = nullptr;
+        std::vector<std::pair<std::string, KeyCode>> keys;
+    };
+    static NameCache cache;
+    if (cache.display != dpy) {
+        cache.display = dpy;
+        cache.keys.clear();
+        XkbDescPtr xkb = XkbGetMap(dpy, 0, XkbUseCoreKbd);
+        if (xkb) {
+            if (XkbGetNames(dpy, XkbKeyNamesMask, xkb) == Success &&
+                xkb->names && xkb->names->keys) {
+                for (int code = xkb->min_key_code; code <= xkb->max_key_code; ++code) {
+                    const char* name = xkb->names->keys[code].name;
+                    if (name[0]) cache.keys.emplace_back(std::string(name, 4), static_cast<KeyCode>(code));
+                }
             }
+            XkbFreeKeyboard(xkb, 0, True);
         }
     }
-    XkbFreeKeyboard(xkb, 0, True);
-    return resolved;
+    for (const auto& entry : cache.keys) {
+        if (entry.first == wanted_name) return entry.second;
+    }
+    return 0;
 }
 
 // Resolve symbolic defaults across all XKB groups/levels. For example, the
