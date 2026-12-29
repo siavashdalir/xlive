@@ -1445,7 +1445,7 @@ private:
                 }
             }
             cairo_save(cr);
-            cairo_rectangle(cr, ix + 38, r.y + 5, std::max(0.0, r.w - 54), r.h - 8);
+            cairo_rectangle(cr, ix + 38, r.y + 5, std::max(0, r.w - 54), r.h - 8);
             cairo_clip(cr);
             c.text(ix + 40, r.y + 25, title, 14.0, theme::text_active, true);
             c.text(ix + 40, r.y + 43, sub, 12.5, theme::text_inactive, false);
