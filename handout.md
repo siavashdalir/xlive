@@ -140,12 +140,19 @@ Base directory: `$XDG_CONFIG_HOME/xlight/` or `~/.config/xlight/`.
 | `languages.sqlite3` | Locales, translations, selected language |
 | `appearance.json` | Versioned theme mode, palette, optional accent/token overrides, reduced motion, translucency, and text scale |
 | `appearance.json.bak` | Last-known-good appearance configuration backup |
+| `audio-output` | Selected PulseAudio/PipeWire sink name, restored when that output is available at the next Xlight login |
 | `display-layout.json` | Last user-confirmed RandR display layout (written only after Keep) |
 | `file-dialog-bookmarks.txt` | Native file chooser bookmarks |
 | `file-dialog-recent.txt` | Recent folders; written only when the caller opts in |
 | `file-dialog-recent-files.txt` | Recent file paths; written only when the caller opts in |
 | `autostart` | Executable startup script; skipped during hot reload |
 | `icons/*.svg` | Custom close/minimize/maximize/restore icons |
+
+### Audio Output Configuration
+- The taskbar volume popup lists available PulseAudio-compatible output sinks through `pactl list short sinks`; the active output is highlighted.
+- Selecting a sink immediately changes the session default with `pactl set-default-sink` and stores its stable sink name in `$XDG_CONFIG_HOME/xlight/audio-output` (normally `~/.config/xlight/audio-output`).
+- The session launcher retries restoration while the audio server and saved sink are becoming available. It restores only when the exact saved sink name is present; if a USB/Bluetooth device is disconnected or renamed, the current system default is left untouched.
+- `ensure-audio` installs the small `pactl` client utility when missing without installing or replacing a PulseAudio server on an existing PipeWire host. ALSA-only setups retain volume control but do not expose sink selection until a PulseAudio-compatible server is available.
 
 ### Taskbar Configuration
 - Side: `top` or `bottom`.
