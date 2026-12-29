@@ -510,19 +510,18 @@ private:
                 [](unsigned char ch) { return std::isdigit(ch); })) return;
             const std::string quoted_device_id = shell_quote(it->id);
             command = "pw-cli set-param " + it->id +
-                " Profile '{ index: " + index + ", save: true }' >/dev/null 2>&1 && "
-                "sleep 0.8 && "
-                "wpctl status 2>/dev/null | awk '"
+                " Profile '{ index: " + index + ", save: true }' >/dev/null 2>&1 || exit 10; "
+                "attempt=0; while [ \"$attempt\" -lt 24 ]; do "
+                "for sink_id in $(wpctl status 2>/dev/null | awk '"
                 "/Sinks:/ { in_sinks=1; next } "
                 "/Sink endpoints:/ { in_sinks=0 } "
                 "in_sinks { line=$0; sub(/^[^0-9]*/, \"\", line); "
-                "if (match(line, /^[0-9]+\\./)) "
-                "print substr(line, 1, RLENGTH-1) \"|\" substr(line, RLENGTH+1) }' | "
-                "while IFS='|' read -r sink_id sink_label; do "
+                "if (match(line, /^[0-9]+\\./)) print substr(line, 1, RLENGTH-1) }'); do "
                 "sink_device_id=$(wpctl inspect \"$sink_id\" 2>/dev/null | "
                 "sed -n 's/^[[:space:]]*device.id = \"\\(.*\\)\"[[:space:]]*$/\\1/p' | sed -n '1p'); "
                 "if [ \"$sink_device_id\" = " + quoted_device_id + " ]; then "
-                "wpctl set-default \"$sink_id\" >/dev/null 2>&1; break; fi; done";
+                "wpctl set-default \"$sink_id\" >/dev/null 2>&1 && exit 0; fi; "
+                "done; attempt=$((attempt + 1)); sleep 0.25; done; exit 11";
         } else if (key.rfind("profile|", 0) == 0) {
             const std::string target = key.substr(8);
             const auto split = target.find('|');
@@ -544,17 +543,39 @@ private:
                 "awk '{print $1}' | while IFS= read -r input; do pactl move-sink-input \"$input\" " +
                 quoted_name + " >/dev/null 2>&1; done";
         }
+        if (key.rfind("pwprofile|", 0) == 0) {
+            const std::string marker = "__XLIVE_AUDIO_RC=";
+            const std::string checked_command = command +
+                " 2>&1; rc=$?; printf '\\n__XLIVE_AUDIO_RC=%d__\\n' \"$rc\"";
+            wm().async.run(checked_command, [this, persisted, marker](const std::string& output) {
+                const size_t pos = output.rfind(marker);
+                if (pos == std::string::npos ||
+                    std::atoi(output.c_str() + pos + marker.size()) != 0) {
+                    refresh_state();
+                    return;
+                }
+                persist_selection(persisted);
+                refresh_state();
+            });
+            return;
+        }
         if (wm().spawn) wm().spawn(command.c_str());
-        std::string path = config_path();
-        size_t slash = path.find_last_of('/');
-        std::string dir = slash == std::string::npos ? "." : path.substr(0, slash);
-        std::string make_dir = "mkdir -p " + shell_quote(dir) + " >/dev/null 2>&1";
+        persist_selection(persisted);
+    }
+
+    void persist_selection(const std::string& key) {
+        const std::string path = config_path();
+        const size_t slash = path.find_last_of('/');
+        const std::string dir = slash == std::string::npos ? "." : path.substr(0, slash);
+        const std::string make_dir = "mkdir -p " + shell_quote(dir) + " >/dev/null 2>&1";
         if (std::system(make_dir.c_str()) != 0) return;
         std::ofstream saved(path, std::ios::trunc);
-        if (saved) saved << persisted << '\n';
+        if (!saved) return;
+        saved << key << '\\n';
         saved.close();
+        if (!saved) return;
         chmod(path.c_str(), 0600);
-        default_sink_ = persisted;
+        default_sink_ = key;
         if (cv) cv->invalidate_all();
         if (on_state_changed) on_state_changed();
     }
