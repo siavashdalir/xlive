@@ -69,7 +69,7 @@ public:
         if (open_) { wm().close_popup(this); return; }
         refresh_state();
         ph = 132 + std::min(5, (int)sinks_.size()) * 27;
-        if (sinks_.empty()) ph = 112;
+        if (sinks_.empty()) ph = 150;
         auto& api = wm();
         int x = std::clamp(anchor_cx - pw / 2, 8, std::max(8, api.scr_w - pw - 8));
         int y = side == TaskbarSide::Bottom ? anchor_y - ph - 8 : anchor_y + 8;
