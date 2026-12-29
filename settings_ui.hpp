@@ -89,6 +89,13 @@ public:
     void open_page(Page next) {
         reset();
         page = next;
+        if (next == Page::TimeRegion) {
+            // SettingsApp enters every page through open_page(). Initialize the
+            // timezone/locale providers here rather than relying on the legacy
+            // TimeRegion sidebar click path.
+            open_time_region();
+            return;
+        }
         if (next == Page::Appearance) wallpaper_input.set_text(theme::preferences().wallpaper_path,false);
         if (next == Page::Devices) devices_panel.open();
         redraw();
