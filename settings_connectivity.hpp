@@ -70,8 +70,8 @@ public:
         c.text(16, 28, mode_ == Mode::Vpn ? "VPN connections" : "Remote desktop connections",
                17, t.text_primary, true);
         c.text(16, 49, mode_ == Mode::Vpn
-            ? "Manage NetworkManager VPN profiles without changing your current network provider."
-            : "Save connection details locally and launch the upstream remote desktop client.",
+            ? "Uses existing NetworkManager; VPN credentials need an active secret agent."
+            : "Profiles are private; credentials are entered in the remote desktop client.",
             10.5, t.text_secondary);
 
         if (mode_ == Mode::Vpn) draw_vpn(cr, w, h);
@@ -532,7 +532,18 @@ private:
         run_command({nm, "--wait", "45", "connection", "up", "uuid", uuid},
             [this](bool ok, const std::string& detail) {
                 busy_ = false;
-                status_ = ok ? "VPN connected." : (detail.empty() ? "VPN connection failed. Check the VPN plugin and credentials." : detail);
+                if (ok) status_ = "VPN connected.";
+                else {
+                    std::string lower = detail;
+                    std::transform(lower.begin(), lower.end(), lower.begin(),
+                                   [](unsigned char c) { return (char)std::tolower(c); });
+                    if (lower.find("secret") != std::string::npos || lower.find("agent") != std::string::npos ||
+                        lower.find("password") != std::string::npos) {
+                        status_ = "VPN authentication needs an active NetworkManager SecretAgent. Xlight does not store VPN secrets.";
+                        if (!detail.empty()) status_ += " " + detail;
+                    } else status_ = detail.empty()
+                        ? "VPN connection failed. Check the VPN plugin and server settings." : detail;
+                }
                 refresh_vpn();
             });
     }
