@@ -86,14 +86,14 @@ _xlight_restore_audio_output() {
                                 in_devices {
                                     line=$0
                                     sub(/^[^0-9]*/, "", line)
-                                    if (match(line, /^[0-9]+\\./))
+                                    if (match(line, /^[0-9]+\./))
                                         print substr(line, 1, RLENGTH-1)
                                 }' |
                             while IFS= read -r _xlight_candidate_id; do
                                 _xlight_candidate_name=$(wpctl inspect "$_xlight_candidate_id" 2>/dev/null |
-                                    sed -n 's/^[[:space:]]*device.name = "\\(.*\\)"[[:space:]]*$/\\1/p' | sed -n '1p')
+                                    sed -n 's/^[[:space:]]*device.name = "\(.*\)"[[:space:]]*$/\1/p' | sed -n '1p')
                                 if [ "$_xlight_candidate_name" = "$_xlight_profile_device" ]; then
-                                    printf '%s\\n' "$_xlight_candidate_id"
+                                    printf '%s\n' "$_xlight_candidate_id"
                                     break
                                 fi
                             done
