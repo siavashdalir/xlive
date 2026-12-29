@@ -82,6 +82,25 @@ class AudioBootstrapTests(unittest.TestCase):
             self.assertIn("detected active PulseAudio", result.stdout)
             self.assertNotIn("installing PipeWire", result.stdout)
 
+    def test_audio_output_selection_and_persistence(self):
+        popup = (ROOT / "popup_volume.hpp").read_text(encoding="utf-8")
+        for marker in ("pactl list short sinks", "pactl set-default-sink",
+                       "XDG_CONFIG_HOME", "xlight/audio-output", "select_sink"):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, popup)
+        for marker in ("_xlight_restore_audio_output", "audio-output",
+                       "pactl list short sinks", "pactl set-default-sink"):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, SESSION)
+        self.assertIn("_xlight_restore_audio_output", SESSION[SESSION.index("xlight_session_run()"):])
+
+    def test_pactl_client_is_provisioned_without_replacing_audio_server(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("ensure_pactl_client", source)
+        for marker in ("pulseaudio-utils", "libpulse"):
+            self.assertIn(marker, source)
+        self.assertLess(source.index("ensure_pactl_client ||"), source.index("if detected=$(active_audio_stack)"))
+
     def test_makefile_and_shell_syntax(self):
         dry_run = subprocess.run(
             ["make", "-n", "ensure-audio"], cwd=ROOT, text=True,
