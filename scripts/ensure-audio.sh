@@ -116,6 +116,7 @@ install_pulseaudio_fallback() {
 # device list and default-sink API. Install only the client utilities; do not
 # replace or enable a PulseAudio server on PipeWire hosts.
 ensure_pactl_client() {
+    [ "${XLIVE_SKIP_AUDIO_OPTIONAL_TOOLS:-0}" = "1" ] && return 0
     command -v pactl >/dev/null 2>&1 && return 0
     log "pactl client is missing; installing audio output selection utilities."
     if command -v apt-get >/dev/null 2>&1; then run_root apt-get update && run_root apt-get install -y pulseaudio-utils
@@ -131,6 +132,7 @@ ensure_pactl_client || log "WARNING: pactl client installation failed; output se
 # aplay is useful for diagnosing hardware/HDMI endpoints beneath PipeWire and
 # PulseAudio. It is not used for desktop routing, so keep it as a runtime tool.
 ensure_alsa_utils() {
+    [ "${XLIVE_SKIP_AUDIO_OPTIONAL_TOOLS:-0}" = "1" ] && return 0
     command -v aplay >/dev/null 2>&1 && return 0
     log "ALSA diagnostic utilities are missing; installing alsa-utils."
     if command -v apt-get >/dev/null 2>&1; then run_root apt-get install -y alsa-utils
@@ -154,6 +156,7 @@ pipewire_bluetooth_plugin_present() {
 }
 
 ensure_pipewire_bluetooth_plugin() {
+    [ "${XLIVE_SKIP_AUDIO_OPTIONAL_TOOLS:-0}" = "1" ] && return 0
     pipewire_bluetooth_plugin_present && return 0
     log "PipeWire Bluetooth audio plugin is missing; installing it."
     if command -v apt-get >/dev/null 2>&1; then
@@ -178,6 +181,7 @@ ensure_pipewire_bluetooth_plugin() {
 }
 
 ensure_pulseaudio_bluetooth_plugin() {
+    [ "${XLIVE_SKIP_AUDIO_OPTIONAL_TOOLS:-0}" = "1" ] && return 0
     if command -v apt-get >/dev/null 2>&1; then
         package_installed pulseaudio-module-bluetooth && return 0
         run_root apt-get install -y pulseaudio-module-bluetooth
