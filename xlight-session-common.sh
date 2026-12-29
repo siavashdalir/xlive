@@ -101,23 +101,29 @@ _xlight_restore_audio_output() {
                         if [ -n "$_xlight_profile_id" ] &&
                            pw-cli set-param "$_xlight_profile_id" Profile \
                                "{ index: $_xlight_profile_index, save: true }" >/dev/null 2>&1; then
-                            sleep 0.8
-                            wpctl status 2>/dev/null | awk '
-                                /Sinks:/ { in_sinks=1; next }
-                                /Sink endpoints:/ { in_sinks=0 }
-                                in_sinks {
-                                    line=$0
-                                    sub(/^[^0-9]*/, "", line)
-                                    if (match(line, /^[0-9]+\./))
-                                        print substr(line, 1, RLENGTH-1) "|" substr(line, RLENGTH+1)
-                                }' |
-                            while IFS='|' read -r _xlight_sink_id _xlight_sink_label; do
-                                _xlight_sink_device_id=$(wpctl inspect "$_xlight_sink_id" 2>/dev/null |
-                                    sed -n 's/^[[:space:]]*device.id = "\(.*\)"[[:space:]]*$/\1/p' | sed -n '1p')
-                                if [ "$_xlight_sink_device_id" = "$_xlight_profile_id" ]; then
-                                    wpctl set-default "$_xlight_sink_id" >/dev/null 2>&1
-                                    break
-                                fi
+                            _xlight_sink_try=0
+                            while [ "$_xlight_sink_try" -lt 24 ]; do
+                                _xlight_sink_found=0
+                                for _xlight_sink_id in $(wpctl status 2>/dev/null | awk '
+                                    /Sinks:/ { in_sinks=1; next }
+                                    /Sink endpoints:/ { in_sinks=0 }
+                                    in_sinks {
+                                        line=$0
+                                        sub(/^[^0-9]*/, "", line)
+                                        if (match(line, /^[0-9]+\\./))
+                                            print substr(line, 1, RLENGTH-1)
+                                    }'); do
+                                    _xlight_sink_device_id=$(wpctl inspect "$_xlight_sink_id" 2>/dev/null |
+                                        sed -n 's/^[[:space:]]*device.id = "\\(.*\\)"[[:space:]]*$/\\1/p' | sed -n '1p')
+                                    if [ "$_xlight_sink_device_id" = "$_xlight_profile_id" ] &&
+                                       wpctl set-default "$_xlight_sink_id" >/dev/null 2>&1; then
+                                        _xlight_sink_found=1
+                                        break
+                                    fi
+                                done
+                                [ "$_xlight_sink_found" -eq 1 ] && exit 0
+                                _xlight_sink_try=$((_xlight_sink_try + 1))
+                                sleep 0.25
                             done
                             exit 0
                         fi
