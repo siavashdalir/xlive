@@ -245,31 +245,37 @@ private:
             const std::string cards = sysutil::exec_sync("pactl list cards 2>/dev/null");
             std::istringstream card_lines(cards);
             std::string line, card_name, card_description, active_profile;
+            std::vector<std::string> card_profiles;
             bool in_profiles = false;
-            auto add_profile = [&](const std::string& profile_line) {
-                const auto sep = profile_line.find(": ");
-                if (sep == std::string::npos || card_name.empty()) return;
-                const std::string profile_name = trim_line_value(profile_line.substr(0, sep));
-                const std::string details = profile_line.substr(sep + 2);
-                if (profile_name.empty() || profile_name == active_profile) return;
-                if (details.find("sinks: 0") != std::string::npos) return;
-                if (details.find("available: no") != std::string::npos) return;
-
-                std::string profile_description = details;
-                const auto metadata = profile_description.find(" (sinks:");
-                if (metadata != std::string::npos) profile_description.resize(metadata);
-                profile_description = trim_line_value(profile_description);
-                if (profile_description.empty()) profile_description = profile_name;
-
+            auto flush_card_profiles = [&]() {
+                if (card_name.empty()) return;
                 std::string device_label = card_description.empty() ? "Audio device" : card_description;
                 if (card_name.rfind("bluez_card", 0) == 0)
                     device_label = "Bluetooth — " + device_label;
-                const std::string label = device_label + " — " + profile_description;
-                sinks_.push_back({label, {}, "profile|" + card_name + "|" + profile_name, true});
+                for (const auto& profile_line : card_profiles) {
+                    const auto sep = profile_line.find(": ");
+                    if (sep == std::string::npos) continue;
+                    const std::string profile_name = trim_line_value(profile_line.substr(0, sep));
+                    const std::string details = profile_line.substr(sep + 2);
+                    if (profile_name.empty() || profile_name == active_profile) continue;
+                    if (details.find("sinks: 0") != std::string::npos) continue;
+                    if (details.find("available: no") != std::string::npos) continue;
+
+                    std::string profile_description = details;
+                    const auto metadata = profile_description.find(" (sinks:");
+                    if (metadata != std::string::npos) profile_description.resize(metadata);
+                    profile_description = trim_line_value(profile_description);
+                    if (profile_description.empty()) profile_description = profile_name;
+
+                    const std::string label = device_label + " — " + profile_description;
+                    sinks_.push_back({label, {}, "profile|" + card_name + "|" + profile_name, true});
+                }
+                card_profiles.clear();
             };
             while (std::getline(card_lines, line)) {
                 const std::string trimmed = trim_line_value(line);
                 if (trimmed.rfind("Card #", 0) == 0) {
+                    flush_card_profiles();
                     card_name.clear();
                     card_description.clear();
                     active_profile.clear();
@@ -284,11 +290,11 @@ private:
                     active_profile = trim_line_value(trimmed.substr(15));
                     in_profiles = false;
                 } else if (in_profiles && !trimmed.empty()) {
-                    add_profile(trimmed);
+                    card_profiles.push_back(trimmed);
                 }
             }
+            flush_card_profiles();
         }
-
         // Native PulseAudio and PipeWire-Pulse: use each sink's Description
         // for the visible label, and Name only as its routing identifier.
         if (sinks_.empty() && system("command -v pactl >/dev/null 2>&1") == 0) {
