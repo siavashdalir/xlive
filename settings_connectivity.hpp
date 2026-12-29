@@ -319,7 +319,7 @@ private:
     void draw_vpn(cairo_t* cr, int w, int h) {
         fw::Cairo c(cr);
         const auto& t = theme::active_tokens();
-        const bool compact = w < 620;
+        const bool compact = w < 760;
         protocol_rect_ = {16, 70, 244, 36};
         draw_button(c, protocol_rect_, std::string("VPN type: ") + vpn_protocol_name(vpn_protocol_) + "  v",
                     hover_ == 1);
@@ -403,7 +403,7 @@ private:
     void draw_remote(cairo_t* cr, int w, int h) {
         fw::Cairo c(cr);
         const auto& t = theme::active_tokens();
-        const bool compact = w < 620;
+        const bool compact = w < 760;
         protocol_rect_ = {16, 70, 180, 36};
         draw_button(c, protocol_rect_, std::string("Protocol: ") + remote_protocol_name(remote_protocol_) + "  v",
                     hover_ == 1);
