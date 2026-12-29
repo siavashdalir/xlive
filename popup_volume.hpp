@@ -167,12 +167,17 @@ private:
     }
     void select_sink(const std::string& name) {
         if (name.empty() || name == default_sink_) return;
-        std::string command = "pactl set-default-sink " + shell_quote(name) + " >/dev/null 2>&1";
+        const std::string quoted_name = shell_quote(name);
+        std::string command = "pactl set-default-sink " + quoted_name +
+            " >/dev/null 2>&1 && pactl list short sink-inputs 2>/dev/null | " 
+            "awk '{print $1}' | while IFS= read -r input; do pactl move-sink-input \"$input\" " +
+            quoted_name + " >/dev/null 2>&1; done";
         if (wm().spawn) wm().spawn(command.c_str());
         std::string path = config_path();
         size_t slash = path.find_last_of('/');
         std::string dir = slash == std::string::npos ? "." : path.substr(0, slash);
-        mkdir(dir.c_str(), 0700);
+        std::string make_dir = "mkdir -p " + shell_quote(dir) + " >/dev/null 2>&1";
+        std::system(make_dir.c_str());
         std::ofstream saved(path, std::ios::trunc);
         if (saved) saved << name << '\n';
         saved.close();
