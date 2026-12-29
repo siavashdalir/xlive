@@ -28,7 +28,7 @@ LDFLAGS_EXTRA := $(shell pkg-config --libs $(PKG_LIBS))
 
 HEADERS := anim.hpp ui.hpp widgets.hpp wm_types.hpp sys_utils.hpp \
            language.hpp framework.hpp shortcuts.hpp alt_tab.hpp settings_shortcuts.hpp \
-           settings_drivers.hpp settings_ui.hpp start_menu.hpp popup_volume.hpp \
+           settings_drivers.hpp settings_connectivity.hpp settings_ui.hpp start_menu.hpp popup_volume.hpp \
            popup_lang.hpp popup_network.hpp popup_bluetooth.hpp popup_task_item.hpp \
            popup_task_group.hpp popup_task_actions.hpp taskbar.hpp theme.hpp explorer_types.hpp explorer_ops.hpp popup_explorer_ctx.hpp \
            explorer_dnd.hpp file_explorer.hpp service_process.hpp display_manager.hpp \
