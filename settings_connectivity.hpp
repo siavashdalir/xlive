@@ -454,7 +454,7 @@ private:
                     if (type == "vpn" && !f[1].empty()) vpn_profiles_.push_back({f[0], f[1], type, false});
                 }
                 run_command({nm, "--terse", "--escape", "yes", "--fields", "UUID", "connection", "show", "--active"},
-                    [this](bool active_ok, const std::string& active_output) {
+                    [this, final_status](bool active_ok, const std::string& active_output) {
                         if (active_ok) {
                             std::istringstream active_lines(active_output); std::string uuid;
                             while (std::getline(active_lines, uuid)) {
@@ -665,7 +665,7 @@ private:
         server += ":" + port;
         std::string contents = "[remmina]\nname=" + name + "\nprotocol=" + p.protocol +
             "\nserver=" + server + "\nusername=" + user + "\n";
-        int fd = open(p.path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+        int fd = ::open(p.path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
         if (fd < 0) { status_ = "Could not safely create the profile file."; redraw(); return; }
         if (fchmod(fd, 0600) != 0) {
             close(fd); unlink(p.path.c_str());
