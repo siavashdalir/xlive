@@ -87,14 +87,15 @@ class AudioBootstrapTests(unittest.TestCase):
     def test_audio_output_selection_and_persistence(self):
         popup = (ROOT / "popup_volume.hpp").read_text(encoding="utf-8")
         for marker in ("wpctl status 2>/dev/null", "wpctl inspect", "node.description",
-                       "wpctl set-default", "pactl list cards", "pactl set-card-profile",
+                       "wpctl set-default", "pw-cli enum-params", "pw-cli set-param",
+                       "pwprofile|", "Audio/Sink", "pactl list cards", "pactl set-card-profile",
                        "profile|", "available: no", "sinks: 0", "pactl list sinks", "pactl list short sinks",
                        "pactl set-default-sink", "pactl move-sink-input",
                        "XDG_CONFIG_HOME", "xlight/audio-output", "select_sink"):
             with self.subTest(marker=marker):
                 self.assertIn(marker, popup)
         for marker in ("_xlight_restore_audio_output", "audio-output",
-                       "profile|", "pactl set-card-profile",
+                       "pwprofile|", "pw-cli set-param", "profile|", "pactl set-card-profile",
                        "wpctl status -n", "wpctl set-default",
                        "pactl list short sinks", "pactl set-default-sink"):
             with self.subTest(marker=marker):
@@ -106,6 +107,9 @@ class AudioBootstrapTests(unittest.TestCase):
     def test_pipewire_native_and_pulse_compatibility_output_paths_exist(self):
         popup = (ROOT / "popup_volume.hpp").read_text(encoding="utf-8")
         self.assertIn('key.rfind("wpctl:", 0)', popup)
+        self.assertIn('key.rfind("pwprofile|", 0)', popup)
+        self.assertIn('pw-cli enum-params', popup)
+        self.assertIn('spa_property(profile_block, "index", "Int ")', popup)
         self.assertIn('sink.key == key', popup)
         self.assertIn('Sink sink{display, id, "wpctl:" + node_name}', popup)
         self.assertIn('property_value(inspect, "node.description")', popup)
@@ -127,6 +131,7 @@ class AudioBootstrapTests(unittest.TestCase):
             self.assertIn(marker, source)
         self.assertLess(source.index("ensure_pactl_client ||"), source.index("if detected=$(active_audio_stack)"))
         for marker in ("ensure_alsa_utils", "alsa-utils", "ensure_pipewire_pulse_bridge",
+                       "native PipeWire controls are available", "pw-cli",
                        "pipewire-pulse", "libspa-0.2-bluetooth",
                        "pipewire-spa-bluez", "pipewire-spa-plugins-0_2",
                        "pulseaudio-module-bluetooth", "XLIVE_SKIP_AUDIO_OPTIONAL_TOOLS"):
