@@ -139,7 +139,8 @@ ensure-fonts:
 	if [ "$$missing" -eq 1 ]; then \
 		echo "Installing compact Noto language and color-emoji fallback fonts..."; \
 		if command -v apt-get >/dev/null 2>&1; then \
-			$(SUDO) apt-get update && $(SUDO) apt-get install -y fontconfig fonts-noto-core fonts-noto-color-emoji; \
+			$(SUDO) apt-get update || echo "WARNING: apt metadata refresh failed (possibly due to an unrelated third-party repository); trying cached package indexes." >&2; \
+			$(SUDO) apt-get install -y fontconfig fonts-noto-core fonts-noto-color-emoji; \
 		elif command -v pacman >/dev/null 2>&1; then \
 			$(SUDO) pacman -S --needed --noconfirm fontconfig noto-fonts noto-fonts-extra noto-fonts-emoji; \
 		elif command -v dnf >/dev/null 2>&1; then \
