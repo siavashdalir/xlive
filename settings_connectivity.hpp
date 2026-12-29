@@ -249,46 +249,47 @@ private:
         protocol_rect_ = {16, 67, 178, 30};
         draw_button(c, protocol_rect_, std::string("Protocol: ") + vpn_protocol_name(vpn_protocol_),
                     hover_ == 1);
-        draw_input(c, vpn_name_, {16, 124, 198, 32}, "PROFILE NAME");
-        draw_input(c, vpn_gateway_, {228, 124, 248, 32},
-                   vpn_protocol_ == 1 || vpn_protocol_ == 2 ? "IMPORT CONFIGURATION FILE" : "VPN SERVER / GATEWAY");
-        draw_input(c, vpn_user_, {16, 181, 198, 32}, "USERNAME");
+        draw_input(c, vpn_name_, {16, 105, 198, 32}, "PROFILE NAME");
         if (vpn_protocol_ == 1 || vpn_protocol_ == 2)
-            draw_input(c, vpn_file_, {228, 181, 360, 32}, "CONFIG FILE PATH");
+            draw_input(c, vpn_file_, {228, 105, 360, 32}, "CONFIG FILE PATH");
         else
-            c.text(228, 197, "Credentials are requested by the VPN secret agent.", 9.5, t.text_muted);
-        add_rect_ = {16, 222, 112, 30};
-        refresh_rect_ = {136, 222, 100, 30};
+            draw_input(c, vpn_gateway_, {228, 105, 248, 32}, "VPN SERVER / GATEWAY");
+        if (vpn_protocol_ != 1 && vpn_protocol_ != 2)
+            draw_input(c, vpn_user_, {16, 148, 198, 32}, "USERNAME");
+        else
+            c.text(16, 168, "The imported profile supplies its own peer and authentication settings.", 9.5, t.text_muted);
+        add_rect_ = {16, 188, 112, 30};
+        refresh_rect_ = {136, 188, 100, 30};
         draw_button(c, add_rect_, "Add VPN", hover_ == 2, true);
         draw_button(c, refresh_rect_, "Refresh", hover_ == 3);
-        c.text(16, 272, status_, 9.5, t.text_secondary);
-        c.text(16, 300, "SAVED VPN CONNECTIONS", 9.5, t.text_muted, true);
-        list_rect_ = {16, 310, w - 32, std::max(100, h - 322)};
+        c.text(16, 236, status_, 9.5, t.text_secondary);
+        c.text(16, 262, "SAVED VPN CONNECTIONS", 9.5, t.text_muted, true);
+        list_rect_ = {16, 270, w - 32, std::max(80, h - 280)};
         draw_vpn_rows(c, w, h);
     }
 
     void draw_vpn_rows(fw::Cairo& c, int w, int h) {
         const auto& t = theme::active_tokens();
         row_primary_.clear(); row_delete_.clear();
-        const int y0 = 316, row_h = 38;
-        visible_rows_ = std::max(1, std::min(6, (h - y0 - 12) / row_h));
+        const int y0 = 276, row_h = 36;
+        visible_rows_ = std::max(1, std::min(5, (h - y0 - 8) / 38));
         for (int r = 0; r < visible_rows_; ++r) {
             const int i = list_scroll_ + r;
             if (i >= (int)vpn_profiles_.size()) break;
             const auto& p = vpn_profiles_[(size_t)i];
-            ui::Rect row{16, y0 + r * row_h, w - 32, 34};
+            ui::Rect row{16, y0 + r * row_h, w - 32, 32};
             c.fill_stroke_rounded_rect(row.x, row.y, row.w, row.h, 5,
                 p.active ? t.surface_selected : t.surface_card, t.border, 1);
             c.text(row.x + 10, row.y + 22, p.name + "  (" + p.type + ")",
                    10.5, t.text_primary, p.active);
-            ui::Rect primary{row.x + row.w - 154, row.y + 4, 78, 26};
-            ui::Rect del{row.x + row.w - 68, row.y + 4, 58, 26};
+            ui::Rect primary{row.x + row.w - 154, row.y + 3, 78, 26};
+            ui::Rect del{row.x + row.w - 68, row.y + 3, 58, 26};
             row_primary_.push_back(primary); row_delete_.push_back(del);
             draw_button(c, primary, p.active ? "Disconnect" : "Connect", hover_ == 10 + i,
                         !p.active);
             draw_button(c, del, "Remove", hover_ == 100 + i);
         }
-        if (vpn_profiles_.empty()) c.text(18, y0 + 24, "No saved VPN profiles. Add one above or import an existing profile.", 10, t.text_muted);
+        if (vpn_profiles_.empty()) c.text(18, y0 + 22, "No saved VPN profiles. Add one above or import an existing profile.", 10, t.text_muted);
     }
 
     void draw_remote(cairo_t* cr, int w, int h) {
@@ -297,41 +298,41 @@ private:
         protocol_rect_ = {16, 67, 100, 30};
         draw_button(c, protocol_rect_, std::string("Protocol: ") + remote_protocol_name(remote_protocol_),
                     hover_ == 1);
-        draw_input(c, remote_name_, {16, 124, 198, 32}, "PROFILE NAME");
-        draw_input(c, remote_host_, {228, 124, 248, 32}, "HOSTNAME / IP");
-        draw_input(c, remote_port_, {490, 124, 90, 32}, "PORT");
-        draw_input(c, remote_user_, {16, 181, 198, 32}, "USERNAME (OPTIONAL)");
-        c.text(228, 197, "Passwords are entered in Remmina / VNC Viewer, not saved here.", 9.5, t.text_muted);
-        add_rect_ = {16, 222, 138, 30};
+        draw_input(c, remote_name_, {16, 105, 198, 32}, "PROFILE NAME");
+        draw_input(c, remote_host_, {228, 105, 248, 32}, "HOSTNAME / IP");
+        draw_input(c, remote_port_, {490, 105, 90, 32}, "PORT");
+        draw_input(c, remote_user_, {16, 148, 198, 32}, "USERNAME (OPTIONAL)");
+        c.text(228, 168, "Passwords are entered in Remmina / VNC Viewer, not saved here.", 9.5, t.text_muted);
+        add_rect_ = {16, 188, 138, 30};
         refresh_rect_ = {};
         draw_button(c, add_rect_, "Save connection", hover_ == 2, true);
-        c.text(16, 272, status_, 9.5, t.text_secondary);
-        c.text(16, 300, "SAVED REMOTE DESKTOP CONNECTIONS", 9.5, t.text_muted, true);
-        list_rect_ = {16, 310, w - 32, std::max(100, h - 322)};
+        c.text(16, 236, status_, 9.5, t.text_secondary);
+        c.text(16, 262, "SAVED REMOTE DESKTOP CONNECTIONS", 9.5, t.text_muted, true);
+        list_rect_ = {16, 270, w - 32, std::max(80, h - 280)};
         draw_remote_rows(c, w, h);
     }
 
     void draw_remote_rows(fw::Cairo& c, int w, int h) {
         const auto& t = theme::active_tokens();
         row_primary_.clear(); row_delete_.clear();
-        const int y0 = 316, row_h = 38;
-        visible_rows_ = std::max(1, std::min(6, (h - y0 - 12) / row_h));
+        const int y0 = 276, row_h = 36;
+        visible_rows_ = std::max(1, std::min(5, (h - y0 - 8) / 38));
         for (int r = 0; r < visible_rows_; ++r) {
             const int i = list_scroll_ + r;
             if (i >= (int)remote_profiles_.size()) break;
             const auto& p = remote_profiles_[(size_t)i];
-            ui::Rect row{16, y0 + r * row_h, w - 32, 34};
+            ui::Rect row{16, y0 + r * row_h, w - 32, 32};
             c.fill_stroke_rounded_rect(row.x, row.y, row.w, row.h, 5, t.surface_card, t.border, 1);
             c.text(row.x + 10, row.y + 22,
                    p.name + "  (" + p.protocol + ")  " + p.host + ":" + p.port,
                    10.5, t.text_primary, true);
-            ui::Rect primary{row.x + row.w - 154, row.y + 4, 78, 26};
-            ui::Rect del{row.x + row.w - 68, row.y + 4, 58, 26};
+            ui::Rect primary{row.x + row.w - 154, row.y + 3, 78, 26};
+            ui::Rect del{row.x + row.w - 68, row.y + 3, 58, 26};
             row_primary_.push_back(primary); row_delete_.push_back(del);
             draw_button(c, primary, "Connect", hover_ == 10 + i, true);
             draw_button(c, del, "Remove", hover_ == 100 + i);
         }
-        if (remote_profiles_.empty()) c.text(18, y0 + 24, "No saved remote desktop connections yet.", 10, t.text_muted);
+        if (remote_profiles_.empty()) c.text(18, y0 + 22, "No saved remote desktop connections yet.", 10, t.text_muted);
     }
 
     static std::string nmcli_path() {
@@ -454,12 +455,17 @@ private:
                 data = "gateway=" + gateway + ",user=" + user +
                        ",ipsec-enabled=yes,ipsec-psk-flags=2,password-flags=2";
             } else if (vpn_protocol_ == 3) {
-                data = "address=" + gateway + ",method=eap,user=" + user + ",virtual=yes";
+                data = "address=" + gateway + ",method=eap,user=" + user + ",virtual=yes,password-flags=2";
             } else {
-                data = "gateway=" + gateway + ",user=" + user + ",password-flags=2";
+                data = "gateway=" + gateway + ",cookie-flags=2";
             }
             args = {nm, "connection", "add", "type", "vpn", "con-name", name,
-                    "ifname", "--", "vpn-type", type, "vpn.data", data};
+                    "vpn-type", type};
+            if (vpn_protocol_ == 4) {
+                if (!user.empty()) { args.push_back("vpn.user-name"); args.push_back(user); }
+            } else {
+                args.push_back("vpn.data"); args.push_back(data);
+            }
         }
         busy_ = true; status_ = "Creating VPN profile..."; redraw();
         run_command(args, [this](bool ok, const std::string& detail) {
