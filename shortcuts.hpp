@@ -107,6 +107,8 @@ inline KeySym normalize_keysym(KeySym ks) {
     return ks;
 }
 
+inline bool is_modifier_keysym(KeySym ks);
+
 inline KeySym keycode_to_sym(Display* dpy, KeyCode kc) {
     if (!dpy || !kc) return NoSymbol;
     XKeyEvent fake{};
