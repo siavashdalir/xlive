@@ -176,6 +176,27 @@ private:
         value.erase(last + 1);
         return value;
     }
+
+    static std::string fallback_output_label(const std::string& node_name,
+                                             const std::string& nick) {
+        if (!nick.empty() && nick != node_name) return nick;
+        if (node_name.rfind("bluez_output.", 0) == 0)
+            return "Bluetooth audio output";
+        if (node_name.rfind("alsa_output.usb-", 0) == 0)
+            return "USB audio output";
+        if (node_name.rfind("alsa_output.", 0) == 0) {
+            const auto dot = node_name.find_last_of('.');
+            const std::string profile = dot == std::string::npos ? std::string() : node_name.substr(dot + 1);
+            if (profile.find("hdmi") != std::string::npos)
+                return "HDMI audio output";
+            if (profile.find("analog") != std::string::npos)
+                return "Built-in speakers";
+            if (profile.find("surround") != std::string::npos)
+                return "Built-in surround speakers";
+            return "Built-in audio output";
+        }
+        return "Audio output";
+    }
     void refresh_sinks() {
         sinks_.clear();
         default_sink_.clear();
@@ -224,7 +245,7 @@ private:
                         display = device_description + " — " + profile;
                     else if (!device_description.empty() && device_description != node_name)
                         display = device_description;
-                    else if (!nick.empty() && nick != node_name) display = nick;
+                    else display = fallback_output_label(node_name, nick);
                 }
                 if (node_name.empty()) node_name = display;
 
