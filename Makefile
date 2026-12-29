@@ -60,9 +60,9 @@ PORTAL_SESSION_FILE := $(PORTAL_SESSION_DIR)/xlight.desktop
 all: ensure-build-deps
 	$(MAKE) --no-print-directory all-build
 
-all-build: ensure-build-deps ensure-sqlite ensure-7zip ensure-screenshot ensure-bluetooth ensure-networking ensure-audio ensure-connectivity languages.sqlite3 xlight ensure-dbus xlight-files xlight-gtk-picker.so ensure-picom $(PICOM_GENERATED) install-picom-user-conf install-user-desktop
+all-build: ensure-build-deps ensure-fonts ensure-sqlite ensure-7zip ensure-screenshot ensure-bluetooth ensure-networking ensure-audio ensure-connectivity languages.sqlite3 xlight ensure-dbus xlight-files xlight-gtk-picker.so ensure-picom $(PICOM_GENERATED) install-picom-user-conf install-user-desktop
 
-xlight: xlight.cpp $(HEADERS) languages.sqlite3 | ensure-build-deps ensure-sqlite ensure-screenshot ensure-dbus ensure-bluetooth ensure-networking ensure-audio ensure-connectivity
+xlight: xlight.cpp $(HEADERS) languages.sqlite3 | ensure-build-deps ensure-fonts ensure-sqlite ensure-screenshot ensure-dbus ensure-bluetooth ensure-networking ensure-audio ensure-connectivity
 	$(MAKE) --no-print-directory xlight-build
 
 .PHONY: xlight-build
@@ -122,6 +122,42 @@ ensure-7zip:
 		fi; \
 	fi; \
 	command -v 7z >/dev/null 2>&1 || { echo "ERROR: 7-Zip installation did not provide the '7z' command." >&2; exit 1; }
+
+
+# Keep the existing generic Sans appearance while providing system fallback fonts
+# for scripts and color emoji that are absent from the base desktop installation.
+.PHONY: ensure-fonts
+ensure-fonts:
+	@missing=0; \
+	command -v fc-list >/dev/null 2>&1 || missing=1; \
+	if [ "$missing" -eq 0 ]; then \
+		families="$(fc-list : family 2>/dev/null)"; \
+		echo "$families" | grep -qi 'Noto Sans' || missing=1; \
+		echo "$families" | grep -qi 'Noto.*Arabic\|Arabic.*Noto' || missing=1; \
+		echo "$families" | grep -qi 'Noto Color Emoji' || missing=1; \
+	fi; \
+	if [ "$missing" -eq 1 ]; then \
+		echo "Installing compact Noto language and color-emoji fallback fonts..."; \
+		if command -v apt-get >/dev/null 2>&1; then \
+			$(SUDO) apt-get update && $(SUDO) apt-get install -y fontconfig fonts-noto-core fonts-noto-color-emoji; \
+		elif command -v pacman >/dev/null 2>&1; then \
+			$(SUDO) pacman -S --needed --noconfirm fontconfig noto-fonts noto-fonts-extra noto-fonts-emoji; \
+		elif command -v dnf >/dev/null 2>&1; then \
+			$(SUDO) dnf install -y fontconfig google-noto-sans-fonts google-noto-sans-arabic-fonts google-noto-naskh-arabic-fonts google-noto-color-emoji-fonts; \
+		elif command -v zypper >/dev/null 2>&1; then \
+			$(SUDO) zypper --non-interactive install fontconfig google-noto-fonts noto-naskharabic-fonts noto-coloremoji-fonts; \
+		elif command -v apk >/dev/null 2>&1; then \
+			$(SUDO) apk add fontconfig font-noto font-noto-extra font-noto-emoji; \
+		else \
+			echo "ERROR: unsupported package manager. Install Fontconfig, Noto core/script fonts and Noto Color Emoji manually." >&2; exit 1; \
+		fi; \
+	fi; \
+	if command -v fc-cache >/dev/null 2>&1; then $(SUDO) fc-cache -f >/dev/null; fi; \
+	families="$(fc-list : family 2>/dev/null)"; \
+	echo "$families" | grep -qi 'Noto Sans' || { echo "ERROR: Noto language fonts are unavailable after installation." >&2; exit 1; }; \
+	echo "$families" | grep -qi 'Noto.*Arabic\|Arabic.*Noto' || { echo "ERROR: Noto Arabic/Persian-capable fonts are unavailable after installation." >&2; exit 1; }; \
+	echo "$families" | grep -qi 'Noto Color Emoji' || { echo "ERROR: Noto Color Emoji is unavailable after installation." >&2; exit 1; }; \
+	echo "Unicode font fallback ready: Noto language fonts + Noto Color Emoji."
 
 
 # Print Screen supports several X11 capture backends. Do not make scrot a
@@ -650,7 +686,7 @@ diagnose-file-picker: install-file-picker
 clean:
 	rm -f xlight xlight-files xlight-gtk-picker.so gtk3-picker-smoke $(PICOM_GENERATED)
 
-.PHONY: all all-build ensure-build-deps ensure-7zip ensure-bluetooth ensure-networking ensure-audio ensure-connectivity ensure-sqlite ensure-dbus ensure-picom ensure-file-portal-runtime ensure-gtk3-picker-build-deps \
+.PHONY: all all-build ensure-build-deps ensure-fonts ensure-7zip ensure-bluetooth ensure-networking ensure-audio ensure-connectivity ensure-sqlite ensure-dbus ensure-picom ensure-file-portal-runtime ensure-gtk3-picker-build-deps \
         install-picom-user-conf install-user-desktop build-as-user install-binaries \
         install-file-picker install-gtk3-picker install-firefox-portal-preference ensure-qt-portal-themes diagnose-file-picker install clean
 
