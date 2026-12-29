@@ -28,6 +28,9 @@ jobs:
       - name: Test VPN and remote desktop dependency bootstrap
         run: python3 -m unittest discover -s tests -p 'test_makefile_connectivity.py' -v
 
+      - name: Test VPN and Remote Desktop Settings UI
+        run: python3 -m unittest discover -s tests -p 'test_settings_connectivity.py' -v
+
       - name: Test Bluetooth dependency bootstrap
         run: python3 -m unittest discover -s tests -p 'test_makefile_bluetooth.py' -v
 
