@@ -84,7 +84,8 @@ class AudioBootstrapTests(unittest.TestCase):
 
     def test_audio_output_selection_and_persistence(self):
         popup = (ROOT / "popup_volume.hpp").read_text(encoding="utf-8")
-        for marker in ("wpctl status -n", "wpctl set-default", "pactl list short sinks",
+        for marker in ("wpctl status 2>/dev/null", "wpctl inspect", "node.description",
+                       "wpctl set-default", "pactl list sinks", "pactl list short sinks",
                        "pactl set-default-sink", "pactl move-sink-input",
                        "XDG_CONFIG_HOME", "xlight/audio-output", "select_sink"):
             with self.subTest(marker=marker):
@@ -101,8 +102,10 @@ class AudioBootstrapTests(unittest.TestCase):
     def test_pipewire_native_and_pulse_compatibility_output_paths_exist(self):
         popup = (ROOT / "popup_volume.hpp").read_text(encoding="utf-8")
         self.assertIn('name.rfind("wpctl:", 0)', popup)
-        self.assertIn('sink.key == name', popup)
-        self.assertIn('sinks_.push_back({name, id, "wpctl:" + name})', popup)
+        self.assertIn('sink.key == key', popup)
+        self.assertIn('Sink sink{display, id, "wpctl:" + node_name}', popup)
+        self.assertIn('property_value(inspect, "node.description")', popup)
+        self.assertNotIn('wpctl status -n 2>/dev/null', popup)
         self.assertIn('sinks_.push_back({name, index, name})', popup)
         self.assertIn("ALSA/JACK-only sessions", popup)
 
