@@ -84,17 +84,27 @@ class AudioBootstrapTests(unittest.TestCase):
 
     def test_audio_output_selection_and_persistence(self):
         popup = (ROOT / "popup_volume.hpp").read_text(encoding="utf-8")
-        for marker in ("pactl list short sinks", "pactl set-default-sink", "pactl move-sink-input",
+        for marker in ("wpctl status -n", "wpctl set-default", "pactl list short sinks",
+                       "pactl set-default-sink", "pactl move-sink-input",
                        "XDG_CONFIG_HOME", "xlight/audio-output", "select_sink"):
             with self.subTest(marker=marker):
                 self.assertIn(marker, popup)
         for marker in ("_xlight_restore_audio_output", "audio-output",
+                       "wpctl status -n", "wpctl set-default",
                        "pactl list short sinks", "pactl set-default-sink"):
             with self.subTest(marker=marker):
                 self.assertIn(marker, SESSION)
         session_start = SESSION.index("_xlight_start_audio_session", SESSION.index("xlight_session_run()"))
         restore_start = SESSION.index("_xlight_restore_audio_output", session_start)
         self.assertGreater(restore_start, session_start)
+
+    def test_pipewire_native_and_pulse_compatibility_output_paths_exist(self):
+        popup = (ROOT / "popup_volume.hpp").read_text(encoding="utf-8")
+        self.assertIn('name.rfind("wpctl:", 0)', popup)
+        self.assertIn('sink.key == name', popup)
+        self.assertIn('sinks_.push_back({name, id, "wpctl:" + name})', popup)
+        self.assertIn('sinks_.push_back({name, index, name})', popup)
+        self.assertIn("ALSA/JACK-only sessions", popup)
 
     def test_pactl_client_is_provisioned_without_replacing_audio_server(self):
         source = SCRIPT.read_text(encoding="utf-8")
