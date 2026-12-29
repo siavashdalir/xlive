@@ -250,12 +250,14 @@ private:
         draw_button(c, protocol_rect_, std::string("Protocol: ") + vpn_protocol_name(vpn_protocol_),
                     hover_ == 1);
         if (compact) {
-            draw_input(c, vpn_name_, {16, 105, w - 32, 32}, vpn_protocol_ == 1 || vpn_protocol_ == 2 ? "PROFILE NAME (FROM CONFIG)" : "PROFILE NAME");
             if (vpn_protocol_ == 1 || vpn_protocol_ == 2) {
+                vpn_name_.set_rect({}); vpn_name_.set_focused(false);
                 vpn_gateway_.set_rect({}); vpn_user_.set_rect({});
                 vpn_gateway_.set_focused(false); vpn_user_.set_focused(false);
-                draw_input(c, vpn_file_, {16, 148, w - 32, 32}, "CONFIG FILE PATH");
+                draw_input(c, vpn_file_, {16, 105, w - 32, 32}, "CONFIG FILE PATH");
+                c.text(16, 168, "Imported profile name and settings come from the file.", 9.5, t.text_muted);
             } else {
+                draw_input(c, vpn_name_, {16, 105, w - 32, 32}, "PROFILE NAME");
                 vpn_file_.set_rect({}); vpn_file_.set_focused(false);
                 draw_input(c, vpn_gateway_, {16, 148, w - 32, 32}, "VPN SERVER / GATEWAY");
                 draw_input(c, vpn_user_, {16, 191, w - 32, 32}, "USERNAME");
@@ -266,12 +268,13 @@ private:
             c.text(16, 296, "SAVED VPN CONNECTIONS", 9.5, t.text_muted, true);
             list_y_ = 304;
         } else {
-            draw_input(c, vpn_name_, {16, 105, 198, 32}, vpn_protocol_ == 1 || vpn_protocol_ == 2 ? "PROFILE NAME (FROM CONFIG)" : "PROFILE NAME");
             if (vpn_protocol_ == 1 || vpn_protocol_ == 2) {
+                vpn_name_.set_rect({}); vpn_name_.set_focused(false);
                 vpn_gateway_.set_rect({}); vpn_user_.set_rect({});
                 vpn_gateway_.set_focused(false); vpn_user_.set_focused(false);
-                draw_input(c, vpn_file_, {228, 105, 360, 32}, "CONFIG FILE PATH");
+                draw_input(c, vpn_file_, {16, 105, w - 32, 32}, "CONFIG FILE PATH");
             } else {
+                draw_input(c, vpn_name_, {16, 105, 198, 32}, "PROFILE NAME");
                 vpn_file_.set_rect({}); vpn_file_.set_focused(false);
                 draw_input(c, vpn_gateway_, {228, 105, 248, 32}, "VPN SERVER / GATEWAY");
                 draw_input(c, vpn_user_, {16, 148, 198, 32}, "USERNAME");
@@ -475,11 +478,12 @@ private:
         const std::string name = sysutil::trim(vpn_name_.text());
         const std::string gateway = sysutil::trim(vpn_gateway_.text());
         const std::string user = sysutil::trim(vpn_user_.text());
-        if (name.empty() || name.size() > 80 || name.find_first_of("\r\n") != std::string::npos) {
+        const bool importing = vpn_protocol_ == 1 || vpn_protocol_ == 2;
+        if (!importing && (name.empty() || name.size() > 80 || name.find_first_of("\r\n") != std::string::npos)) {
             status_ = "Enter a valid connection name."; redraw(); return;
         }
         std::vector<std::string> args;
-        if (vpn_protocol_ == 1 || vpn_protocol_ == 2) {
+        if (importing) {
             const std::string path = sysutil::trim(vpn_file_.text());
             struct stat st{};
             if (path.empty() || stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || access(path.c_str(), R_OK) != 0) {
