@@ -33,6 +33,7 @@ private:
 
     bool powered = false;
     bool scanning = false;
+    std::string scan_stream_buffer_;
     int scroll_y = 0;
     int total_h = 0;
     std::vector<BtDev> paired_devs;
@@ -356,10 +357,32 @@ private:
     void scan_new_devices() {
         if (!powered || scanning) return;
         scanning = true;
+        scan_stream_buffer_.clear();
         if (cv) cv->invalidate_all();
-        wm().async.run("bluetoothctl --timeout 6 scan on >/dev/null 2>&1", [this](const std::string&) {
+        wm().async.run("bluetoothctl --timeout 8 scan on 2>&1", [this](const std::string&) {
             scanning = false;
             if (open_) refresh_async();
+            if (cv) cv->invalidate_all();
+        }, [this](const std::string& chunk) {
+            if (!open_) return;
+            scan_stream_buffer_ += strip_ansi(chunk);
+            size_t nl = 0;
+            while ((nl = scan_stream_buffer_.find('\\n')) != std::string::npos) {
+                std::string line = sysutil::trim(scan_stream_buffer_.substr(0, nl));
+                scan_stream_buffer_.erase(0, nl + 1);
+                auto entries = parse_dev_lines(line);
+                for (const auto& entry : entries) {
+                    auto paired = std::find_if(paired_devs.begin(), paired_devs.end(),
+                        [&](const BtDev& d) { return d.mac == entry.first; });
+                    if (paired != paired_devs.end()) continue;
+                    auto found = std::find_if(found_devs.begin(), found_devs.end(),
+                        [&](const BtDev& d) { return d.mac == entry.first; });
+                    if (found == found_devs.end())
+                        found_devs.push_back({entry.first, entry.second.empty() ? entry.first : entry.second, false, false});
+                    else if (!entry.second.empty()) found->display_name = entry.second;
+                    if (cv) cv->invalidate_all();
+                }
+            }
         });
     }
 
@@ -406,7 +429,9 @@ private:
         c.fill_rect(0, 0, pw, HDR_H, theme::title_active);
         c.fill_rect(0, HDR_H - 1, pw, 1, theme::border_inactive);
 
-        c.text(14, 27, "Bluetooth", 13.0, theme::text_active, true);
+        c.text(14, 19, "Bluetooth", 13.0, theme::text_active, true);
+        c.text(14, 35, powered ? (scanning ? "Powered · Discovering nearby devices" : "Powered · Ready") : "Powered off",
+               9.0, scanning ? theme::accent : theme::text_inactive, false);
 
         draw_btn(cr, {pw - 64, 10, 52, 24}, powered ? "ON" : "OFF",
                  powered ? theme::accent : theme::btn_neutral,
