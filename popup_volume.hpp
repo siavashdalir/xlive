@@ -350,7 +350,7 @@ private:
                         profile_block.clear();
                     }
                     profile_block += profile_line;
-                    profile_block += '\\n';
+                    profile_block += '\n';
                 }
                 add_profile_block();
             }
