@@ -253,10 +253,6 @@ private:
                 if (is_default) default_sink_ = sink.key;
                 sinks_.push_back(std::move(sink));
             }
-            if (sinks_.empty()) {
-                std::ifstream saved(config_path());
-                std::getline(saved, default_sink_);
-            }
         }
 
         // Native PulseAudio and PipeWire-Pulse expose card profiles even on
@@ -354,11 +350,9 @@ private:
                     if (fields >> index >> name) sinks_.push_back({name, index, name});
                 }
             }
-            if (sinks_.empty()) {
-                const std::string pulse_default = trim_line_value(
-                    sysutil::exec_sync("pactl get-default-sink 2>/dev/null"));
-                if (!pulse_default.empty()) default_sink_ = pulse_default;
-            }
+            const std::string pulse_default = trim_line_value(
+                sysutil::exec_sync("pactl get-default-sink 2>/dev/null"));
+            if (!pulse_default.empty()) default_sink_ = pulse_default;
         }
 
         for (auto& profile_sink : profile_sinks)
