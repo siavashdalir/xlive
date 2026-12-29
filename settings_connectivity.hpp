@@ -227,8 +227,7 @@ private:
         c.fill_stroke_rounded_rect(r.x, r.y, r.w, r.h, 6,
             primary ? (hover ? t.accent_hover : t.accent) : (hover ? t.surface_hover : t.surface_card),
             primary ? t.accent : t.border, 1);
-        c.text(r.x + r.w / 2.0, r.y + r.h / 2.0 + 4, label, 10.5,
-               primary ? t.on_accent : t.text_primary, true, 0.5);
+        c.text_centered_raw(r, label, 10.5, primary ? t.on_accent : t.text_primary, true);
     }
     static void draw_input(fw::Cairo& c, fw::InputBox& input, const ui::Rect& r,
                            const char* label) {
@@ -249,15 +248,18 @@ private:
         protocol_rect_ = {16, 67, 178, 30};
         draw_button(c, protocol_rect_, std::string("Protocol: ") + vpn_protocol_name(vpn_protocol_),
                     hover_ == 1);
-        draw_input(c, vpn_name_, {16, 105, 198, 32}, "PROFILE NAME");
-        if (vpn_protocol_ == 1 || vpn_protocol_ == 2)
+        draw_input(c, vpn_name_, {16, 105, 198, 32}, vpn_protocol_ == 1 || vpn_protocol_ == 2 ? "PROFILE NAME (FROM CONFIG)" : "PROFILE NAME");
+        if (vpn_protocol_ == 1 || vpn_protocol_ == 2) {
+            vpn_gateway_.set_rect({});
+            vpn_user_.set_rect({});
+            vpn_gateway_.set_focused(false); vpn_user_.set_focused(false);
             draw_input(c, vpn_file_, {228, 105, 360, 32}, "CONFIG FILE PATH");
-        else
+            c.text(16, 168, "The imported profile keeps its name and authentication settings from the file.", 9.5, t.text_muted);
+        } else {
+            vpn_file_.set_rect({}); vpn_file_.set_focused(false);
             draw_input(c, vpn_gateway_, {228, 105, 248, 32}, "VPN SERVER / GATEWAY");
-        if (vpn_protocol_ != 1 && vpn_protocol_ != 2)
             draw_input(c, vpn_user_, {16, 148, 198, 32}, "USERNAME");
-        else
-            c.text(16, 168, "The imported profile supplies its own peer and authentication settings.", 9.5, t.text_muted);
+        }
         add_rect_ = {16, 188, 112, 30};
         refresh_rect_ = {136, 188, 100, 30};
         draw_button(c, add_rect_, "Add VPN", hover_ == 2, true);
@@ -285,9 +287,9 @@ private:
             ui::Rect primary{row.x + row.w - 154, row.y + 3, 78, 26};
             ui::Rect del{row.x + row.w - 68, row.y + 3, 58, 26};
             row_primary_.push_back(primary); row_delete_.push_back(del);
-            draw_button(c, primary, p.active ? "Disconnect" : "Connect", hover_ == 10 + i,
+            draw_button(c, primary, p.active ? "Disconnect" : "Connect", hover_ == 10 + r,
                         !p.active);
-            draw_button(c, del, "Remove", hover_ == 100 + i);
+            draw_button(c, del, "Remove", hover_ == 100 + r);
         }
         if (vpn_profiles_.empty()) c.text(18, y0 + 22, "No saved VPN profiles. Add one above or import an existing profile.", 10, t.text_muted);
     }
@@ -329,8 +331,8 @@ private:
             ui::Rect primary{row.x + row.w - 154, row.y + 3, 78, 26};
             ui::Rect del{row.x + row.w - 68, row.y + 3, 58, 26};
             row_primary_.push_back(primary); row_delete_.push_back(del);
-            draw_button(c, primary, "Connect", hover_ == 10 + i, true);
-            draw_button(c, del, "Remove", hover_ == 100 + i);
+            draw_button(c, primary, "Connect", hover_ == 10 + r, true);
+            draw_button(c, del, "Remove", hover_ == 100 + r);
         }
         if (remote_profiles_.empty()) c.text(18, y0 + 22, "No saved remote desktop connections yet.", 10, t.text_muted);
     }
@@ -527,13 +529,16 @@ private:
     }
     static std::string remote_dir() {
         std::string dir = sysutil::config_dir() + "/remote-desktop";
-        mkdir(dir.c_str(), 0700);
+        if (mkdir(dir.c_str(), 0700) != 0 && errno != EEXIST) return {};
+        struct stat st{};
+        if (lstat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != geteuid()) return {};
         chmod(dir.c_str(), 0700);
         return dir;
     }
     void load_remote_profiles() {
         remote_profiles_.clear();
         const std::string dir = remote_dir();
+        if (dir.empty()) { status_ = "The remote-desktop profile directory is unsafe or unavailable."; redraw(); return; }
         DIR* d = opendir(dir.c_str());
         if (!d) { status_ = "Could not open the Xlight remote-desktop profile directory."; redraw(); return; }
         while (dirent* ent = readdir(d)) {
@@ -584,6 +589,7 @@ private:
         p.name = name; p.protocol = remote_protocol(remote_protocol_);
         p.host = host; p.port = port; p.username = user;
         const std::string dir = remote_dir();
+        if (dir.empty()) { status_ = "The remote-desktop profile directory is unsafe or unavailable."; redraw(); return; }
         std::string base = "xlight-" + safe_component(name);
         p.path = dir + "/" + base + ".remmina";
         for (int n = 2; access(p.path.c_str(), F_OK) == 0; ++n)
