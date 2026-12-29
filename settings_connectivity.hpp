@@ -87,15 +87,23 @@ public:
     bool on_motion(int x, int y) {
         int next = -1;
         if (protocol_menu_open_) {
-            for (size_t i = 0; i < protocol_option_rects_.size(); ++i)
-                if (protocol_option_rects_[i].contains(x, y)) next = 200 + (int)i;
-        }
-        if (next < 0 && protocol_rect_.contains(x, y)) next = 1;
-        else if (add_rect_.contains(x, y)) next = 2;
-        else if (refresh_rect_.contains(x, y)) next = 3;
-        for (size_t i = 0; i < row_primary_.size(); ++i) {
-            if (row_primary_[i].contains(x, y)) next = 10 + (int)i;
-            if (row_delete_[i].contains(x, y)) next = 100 + (int)i;
+            if (protocol_rect_.contains(x, y)) next = 1;
+            else {
+                for (size_t i = 0; i < protocol_option_rects_.size(); ++i) {
+                    if (protocol_option_rects_[i].contains(x, y)) {
+                        next = 200 + (int)i;
+                        break;
+                    }
+                }
+            }
+        } else {
+            if (protocol_rect_.contains(x, y)) next = 1;
+            else if (add_rect_.contains(x, y)) next = 2;
+            else if (refresh_rect_.contains(x, y)) next = 3;
+            for (size_t i = 0; i < row_primary_.size(); ++i) {
+                if (row_primary_[i].contains(x, y)) next = 10 + (int)i;
+                if (row_delete_[i].contains(x, y)) next = 100 + (int)i;
+            }
         }
         if (next != hover_) { hover_ = next; redraw(); return true; }
         return false;
@@ -134,6 +142,12 @@ public:
                     redraw();
                     return true;
                 }
+            }
+            if (protocol_rect_.contains(x, y)) {
+                protocol_menu_open_ = false;
+                hover_ = -1;
+                redraw();
+                return true;
             }
             protocol_menu_open_ = false;
             hover_ = -1;
