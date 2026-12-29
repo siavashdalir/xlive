@@ -110,11 +110,11 @@ _xlight_restore_audio_output() {
                                     in_sinks {
                                         line=$0
                                         sub(/^[^0-9]*/, "", line)
-                                        if (match(line, /^[0-9]+\\./))
+                                        if (match(line, /^[0-9]+\./))
                                             print substr(line, 1, RLENGTH-1)
                                     }'); do
                                     _xlight_sink_device_id=$(wpctl inspect "$_xlight_sink_id" 2>/dev/null |
-                                        sed -n 's/^[[:space:]]*device.id = "\\(.*\\)"[[:space:]]*$/\\1/p' | sed -n '1p')
+                                        sed -n 's/^[[:space:]]*device.id = "\(.*\)"[[:space:]]*$/\1/p' | sed -n '1p')
                                     if [ "$_xlight_sink_device_id" = "$_xlight_profile_id" ] &&
                                        wpctl set-default "$_xlight_sink_id" >/dev/null 2>&1; then
                                         _xlight_sink_found=1
@@ -125,7 +125,6 @@ _xlight_restore_audio_output() {
                                 _xlight_sink_try=$((_xlight_sink_try + 1))
                                 sleep 0.25
                             done
-                            exit 0
                         fi
                     fi
                     ;;
