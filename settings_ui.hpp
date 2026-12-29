@@ -21,6 +21,7 @@
 #include "framework.hpp"
 #include "file_explorer.hpp"
 #include "settings_drivers.hpp"
+#include "settings_connectivity.hpp"
 #include "settings_shortcuts.hpp"
 #include "settings_appearance.hpp"
 #include "sys_utils.hpp"
@@ -31,7 +32,7 @@ enum class TaskbarSide { Bottom, Top };
 
 class SettingsView {
 public:
-    enum class Page { Main, Appearance, Taskbar, TimeRegion, Shortcuts, Devices };
+    enum class Page { Main, Appearance, Taskbar, TimeRegion, Shortcuts, Devices, Network, RemoteDesktop };
     enum class TrTab { Sync = 0, Manual = 1, Region = 2, Language = 3 };
     Page page = Page::Main;
 
@@ -65,6 +66,7 @@ public:
         shortcuts_panel.on_redraw = [this]() { redraw(); };
         devices_panel.on_redraw = [this]() { redraw(); };
         devices_panel.on_wake_anim = [this]() { wake(); };
+        connectivity_panel.on_redraw = [this]() { redraw(); };
         auth_modal.on_redraw = [this]() { redraw(); };
         devices_panel.on_run_privileged = [this](const std::string& desc, const std::string& inner,
                                                  std::function<void(int, const std::string&)> cb) {
@@ -84,6 +86,7 @@ public:
         wallpaper_input.set_focused(false);
         shortcuts_panel.reset();
         devices_panel.reset();
+        connectivity_panel.reset();
     }
 
     void open_page(Page next) {
@@ -98,6 +101,8 @@ public:
         }
         if (next == Page::Appearance) wallpaper_input.set_text(theme::preferences().wallpaper_path,false);
         if (next == Page::Devices) devices_panel.open();
+        if (next == Page::Network) connectivity_panel.open(ConnectivityPanel::Mode::Vpn);
+        if (next == Page::RemoteDesktop) connectivity_panel.open(ConnectivityPanel::Mode::RemoteDesktop);
         redraw();
     }
 
@@ -129,8 +134,10 @@ public:
         appearance_accent_input.set_focused(false);
         shortcuts_panel.reset();
         devices_panel.reset();
+        connectivity_panel.reset();
         if (page == Page::Appearance || page == Page::Taskbar || page == Page::TimeRegion ||
-            page == Page::Shortcuts || page == Page::Devices) {
+            page == Page::Shortcuts || page == Page::Devices || page == Page::Network ||
+            page == Page::RemoteDesktop) {
             page = Page::Main;
             hover_idx = -1;
             redraw();
@@ -225,6 +232,8 @@ public:
         else if (page == Page::TimeRegion) title = "Settings  /  Time, Region & Language";
         else if (page == Page::Shortcuts) title = "Settings  /  Shortcuts";
         else if (page == Page::Devices) title = "Settings  /  Devices & Drivers";
+        else if (page == Page::Network) title = "Settings  /  Network & Internet / VPN";
+        else if (page == Page::RemoteDesktop) title = "Settings  /  Remote Desktop";
         c.text(72, 28, title, 14.0, theme::text_active, true);
         cairo_restore(cr);
 
@@ -239,7 +248,8 @@ public:
         else if (page == Page::Taskbar) draw_taskbar_page(cr, w);
         else if (page == Page::TimeRegion) draw_time_region_page(cr, w, h);
         else if (page == Page::Shortcuts) shortcuts_panel.draw(cr, w, h);
-        else devices_panel.draw(cr, w, h);
+        else if (page == Page::Devices) devices_panel.draw(cr, w, h);
+        else connectivity_panel.draw(cr, w, h);
         if (auth_modal.is_open()) auth_modal.draw(cr, w, h);
     }
 
@@ -271,6 +281,14 @@ public:
                 KeySym ks = XLookupKeysym(&ev.xkey, 0);
                 if (ks == XK_Escape && can_handle_escape()) { go_back(); return true; }
             }
+            return false;
+        }
+        if (page == Page::Network || page == Page::RemoteDesktop) {
+            if (ev.type == ButtonPress && ev.xbutton.button == Button1 &&
+                (r_back.contains(ev.xbutton.x, ev.xbutton.y) || r_reload.contains(ev.xbutton.x, ev.xbutton.y)))
+                return on_click(ev.xbutton.x, ev.xbutton.y, win);
+            if (connectivity_panel.handle_xevent(win, ev)) return true;
+            if (ev.type == KeyPress && XLookupKeysym(&ev.xkey, 0) == XK_Escape) { go_back(); return true; }
             return false;
         }
         if (ev.type == SelectionRequest || ev.type == SelectionNotify || ev.type == SelectionClear) {
@@ -422,6 +440,8 @@ public:
             if (shortcuts_panel.on_motion(x, y)) return true;
         } else if (page == Page::Devices) {
             if (devices_panel.on_motion(x, y)) return true;
+        } else if (page == Page::Network || page == Page::RemoteDesktop) {
+            if (connectivity_panel.on_motion(x, y)) return true;
         }
         if ((nh == 0 || nh == 5 || x < 0 || y < 0) && page == Page::Devices) {
             devices_panel.on_motion(-1, -1);
@@ -576,6 +596,8 @@ public:
             }
         } else if (page == Page::TimeRegion) {
             return click_tr(x, y);
+        } else if (page == Page::Network || page == Page::RemoteDesktop) {
+            return connectivity_panel.on_click(x, y);
         }
         return false;
     }
@@ -595,6 +617,7 @@ private:
 
     ShortcutsPanel shortcuts_panel;
     DevicesPanel devices_panel;
+    ConnectivityPanel connectivity_panel;
     xlight::services::AuthModal auth_modal;
     fw::InputBox appearance_accent_input;
     fw::InputBox wallpaper_input;
