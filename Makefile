@@ -60,9 +60,9 @@ PORTAL_SESSION_FILE := $(PORTAL_SESSION_DIR)/xlight.desktop
 all: ensure-build-deps
 	$(MAKE) --no-print-directory all-build
 
-all-build: ensure-build-deps ensure-sqlite ensure-7zip ensure-bluetooth ensure-networking ensure-audio ensure-connectivity languages.sqlite3 xlight ensure-dbus xlight-files xlight-gtk-picker.so ensure-picom $(PICOM_GENERATED) install-picom-user-conf install-user-desktop
+all-build: ensure-build-deps ensure-sqlite ensure-7zip ensure-screenshot ensure-bluetooth ensure-networking ensure-audio ensure-connectivity languages.sqlite3 xlight ensure-dbus xlight-files xlight-gtk-picker.so ensure-picom $(PICOM_GENERATED) install-picom-user-conf install-user-desktop
 
-xlight: xlight.cpp $(HEADERS) languages.sqlite3 | ensure-build-deps ensure-sqlite ensure-dbus ensure-bluetooth ensure-networking ensure-audio ensure-connectivity
+xlight: xlight.cpp $(HEADERS) languages.sqlite3 | ensure-build-deps ensure-sqlite ensure-screenshot ensure-dbus ensure-bluetooth ensure-networking ensure-audio ensure-connectivity
 	$(MAKE) --no-print-directory xlight-build
 
 .PHONY: xlight-build
@@ -122,6 +122,29 @@ ensure-7zip:
 		fi; \
 	fi; \
 	command -v 7z >/dev/null 2>&1 || { echo "ERROR: 7-Zip installation did not provide the '7z' command." >&2; exit 1; }
+
+
+# Print-screen needs at least one working X11 screenshot utility. Keep this
+# runtime dependency explicit so the default global shortcut always has a backend.
+.PHONY: ensure-screenshot
+ensure-screenshot:
+	@if ! command -v scrot >/dev/null 2>&1; then \
+		echo "Screenshot utility (scrot) not found, installing..."; \
+		if command -v apt-get >/dev/null 2>&1; then \
+			$(SUDO) apt-get update && $(SUDO) apt-get install -y scrot; \
+		elif command -v pacman >/dev/null 2>&1; then \
+			$(SUDO) pacman -S --needed --noconfirm scrot; \
+		elif command -v dnf >/dev/null 2>&1; then \
+			$(SUDO) dnf install -y scrot; \
+		elif command -v zypper >/dev/null 2>&1; then \
+			$(SUDO) zypper install -y scrot; \
+		elif command -v apk >/dev/null 2>&1; then \
+			$(SUDO) apk add scrot; \
+		else \
+			echo "ERROR: unsupported package manager. Install scrot manually." >&2; exit 1; \
+		fi; \
+	fi; \
+	command -v scrot >/dev/null 2>&1 || { echo "ERROR: scrot is unavailable; Print Screen cannot capture screenshots." >&2; exit 1; }
 
 
 # The taskbar Bluetooth popup uses BlueZ's bluetoothctl client and bluetoothd.
