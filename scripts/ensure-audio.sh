@@ -112,6 +112,26 @@ install_pulseaudio_fallback() {
     fi
 }
 
+# PipeWire's native profile enumeration uses pw-cli. On minimal installs
+# the server and wpctl can be present while the PipeWire command-line tools
+# are not, so provision the correct tools package before using the pactl fallback.
+ensure_pipewire_tools() {
+    [ "${XLIVE_SKIP_AUDIO_OPTIONAL_TOOLS:-0}" = "1" ] && return 0
+    command -v wpctl >/dev/null 2>&1 || return 0
+    run_as_target wpctl status >/dev/null 2>&1 || return 0
+    command -v pw-cli >/dev/null 2>&1 && return 0
+    log "pw-cli is missing; installing native PipeWire profile tools."
+    if command -v apt-get >/dev/null 2>&1; then run_root apt-get install -y pipewire-bin
+    elif command -v pacman >/dev/null 2>&1; then run_root pacman -S --needed --noconfirm pipewire
+    elif command -v dnf >/dev/null 2>&1; then run_root dnf install -y pipewire-utils
+    elif command -v zypper >/dev/null 2>&1; then run_root zypper install -y pipewire-tools
+    elif command -v apk >/dev/null 2>&1; then run_root apk add pipewire-tools
+    else log "WARNING: install the PipeWire tools package manually to enable native profile selection."; return 0
+    fi
+    command -v pw-cli >/dev/null 2>&1
+}
+ensure_pipewire_tools || log "WARNING: native PipeWire profile tools could not be installed."
+
 # The output selector uses pactl for a stable cross-PipeWire/PulseAudio
 # device list and default-sink API. Install only the client utilities; do not
 # replace or enable a PulseAudio server on PipeWire hosts.
