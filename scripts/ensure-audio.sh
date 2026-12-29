@@ -128,8 +128,80 @@ ensure_pactl_client() {
 }
 ensure_pactl_client || log "WARNING: pactl client installation failed; output selection may be unavailable."
 
+# aplay is useful for diagnosing hardware/HDMI endpoints beneath PipeWire and
+# PulseAudio. It is not used for desktop routing, so keep it as a runtime tool.
+ensure_alsa_utils() {
+    command -v aplay >/dev/null 2>&1 && return 0
+    log "ALSA diagnostic utilities are missing; installing alsa-utils."
+    if command -v apt-get >/dev/null 2>&1; then run_root apt-get install -y alsa-utils
+    elif command -v pacman >/dev/null 2>&1; then run_root pacman -S --needed --noconfirm alsa-utils
+    elif command -v dnf >/dev/null 2>&1; then run_root dnf install -y alsa-utils
+    elif command -v zypper >/dev/null 2>&1; then run_root zypper install -y alsa-utils
+    elif command -v apk >/dev/null 2>&1; then run_root apk add alsa-utils
+    else log "WARNING: install alsa-utils manually to use aplay for hardware diagnostics."; return 0
+    fi
+}
+ensure_alsa_utils || log "WARNING: alsa-utils installation failed."
+
+pipewire_bluetooth_plugin_present() {
+    for plugin in \
+        /usr/lib/spa-0.2/bluez5/libspa-bluez5.so \
+        /usr/lib64/spa-0.2/bluez5/libspa-bluez5.so \
+        /usr/lib/*-linux-gnu/spa-0.2/bluez5/libspa-bluez5.so; do
+        [ -r "$plugin" ] && return 0
+    done
+    return 1
+}
+
+ensure_pipewire_bluetooth_plugin() {
+    pipewire_bluetooth_plugin_present && return 0
+    log "PipeWire Bluetooth audio plugin is missing; installing it."
+    if command -v apt-get >/dev/null 2>&1; then
+        run_root apt-get update && run_root apt-get install -y libspa-0.2-bluetooth
+    elif command -v pacman >/dev/null 2>&1; then
+        run_root pacman -S --needed --noconfirm pipewire-audio
+    elif command -v dnf >/dev/null 2>&1; then
+        run_root dnf install -y pipewire-libs
+    elif command -v zypper >/dev/null 2>&1; then
+        run_root zypper install -y pipewire-spa-plugins-0_2
+    elif command -v apk >/dev/null 2>&1; then
+        run_root apk add pipewire-spa-bluez
+    else
+        log "WARNING: install the PipeWire BlueZ SPA plugin manually."
+        return 0
+    fi
+    if pipewire_bluetooth_plugin_present; then
+        log "PipeWire Bluetooth audio plugin installed; restart WirePlumber or log out and back in to load it."
+    else
+        log "WARNING: PipeWire Bluetooth audio plugin is still unavailable."
+    fi
+}
+
+ensure_pulseaudio_bluetooth_plugin() {
+    if command -v apt-get >/dev/null 2>&1; then
+        package_installed pulseaudio-module-bluetooth && return 0
+        run_root apt-get install -y pulseaudio-module-bluetooth
+    elif command -v pacman >/dev/null 2>&1; then
+        package_installed pulseaudio-bluetooth && return 0
+        run_root pacman -S --needed --noconfirm pulseaudio-bluetooth
+    elif command -v dnf >/dev/null 2>&1; then
+        package_installed pulseaudio-module-bluetooth && return 0
+        run_root dnf install -y pulseaudio-module-bluetooth
+    elif command -v zypper >/dev/null 2>&1; then
+        package_installed pulseaudio-module-bluetooth && return 0
+        run_root zypper install -y pulseaudio-module-bluetooth
+    elif command -v apk >/dev/null 2>&1; then
+        package_installed pulseaudio-bluez && return 0
+        run_root apk add pulseaudio-bluez
+    fi
+}
+
 # Preserve a server that actually answers in the target user's session.
 if detected=$(active_audio_stack); then
+    case "$detected" in
+        *PipeWire*) ensure_pipewire_bluetooth_plugin || log "WARNING: PipeWire Bluetooth support setup failed." ;;
+        *PulseAudio*) ensure_pulseaudio_bluetooth_plugin || log "WARNING: PulseAudio Bluetooth support setup failed." ;;
+    esac
     log "detected active $detected audio stack; leaving host configuration unchanged."
     exit 0
 fi
@@ -137,6 +209,7 @@ fi
 # intentionally configured. ALSA alone is a device layer, not a sound server.
 if package_installed_any pipewire-pulse pipewire-pulseaudio || \
    { package_installed pipewire && package_installed wireplumber; }; then
+    ensure_pipewire_bluetooth_plugin || log "WARNING: PipeWire Bluetooth support setup failed."
     log "PipeWire audio packages are already installed; configuring user-session startup."
     enable_pipewire_user_units
     exit 0
