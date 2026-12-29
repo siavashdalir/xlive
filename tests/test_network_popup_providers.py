@@ -57,6 +57,8 @@ class NetworkPopupProviderTests(unittest.TestCase):
         self.assertIn("parse_refresh(refresh_stream_buffer_)", POPUP)
         self.assertIn("connection_state", POPUP)
         self.assertIn("Refreshing connection status...", POPUP)
+        self.assertIn("nmcli device wifi rescan", POPUP)
+        self.assertIn("for pass in 1 2 3 4 5 6 7 8", POPUP)
 
     def test_no_stale_single_iwd_network_manager_enum_remains(self):
         self.assertNotIn("NMType::Iwd", POPUP)
