@@ -203,7 +203,7 @@ private:
             }
             default_sink_ = sysutil::exec_sync("pactl get-default-sink 2>/dev/null");
             while (!default_sink_.empty() &&
-                   (default_sink_.back() == '\\n' || default_sink_.back() == '\\r'))
+                   (default_sink_.back() == '\n' || default_sink_.back() == '\r'))
                 default_sink_.pop_back();
             if (!sinks_.empty()) {
                 if (default_sink_.empty()) {
@@ -246,7 +246,7 @@ private:
         std::string make_dir = "mkdir -p " + shell_quote(dir) + " >/dev/null 2>&1";
         if (std::system(make_dir.c_str()) != 0) return;
         std::ofstream saved(path, std::ios::trunc);
-        if (saved) saved << persisted << '\\n';
+        if (saved) saved << persisted << '\n';
         saved.close();
         chmod(path.c_str(), 0600);
         default_sink_ = persisted;
