@@ -18,7 +18,7 @@
 
 class VolumePopup : public PopupBase {
     enum class Backend { NoBackend, Wpctl, Pactl, Amixer };
-    struct Sink { std::string name; std::string id; };
+    struct Sink { std::string name; std::string id; std::string key; };
     Backend backend = Backend::NoBackend;
     Window w_ = 0;
     std::unique_ptr<ui::Canvas> cv;
@@ -118,7 +118,7 @@ public:
                 if (r_slider.contains(x, y)) { dragging = true; update_from_x(x); return true; }
                 if (r_sink_list.contains(x, y) && !sinks_.empty()) {
                     int row = (y - r_sink_list.y) / 27 + sink_scroll_;
-                    if (row >= 0 && row < (int)sinks_.size()) select_sink(sinks_[(size_t)row].name);
+                    if (row >= 0 && row < (int)sinks_.size()) select_sink(sinks_[(size_t)row].key);
                     return true;
                 }
             }
@@ -159,6 +159,7 @@ private:
             std::string line;
             bool in_sinks = false;
             while (std::getline(input, line)) {
+                const bool is_default = line.find('*') != std::string::npos;
                 const auto first = line.find_first_not_of(" \t│├└─*");
                 if (first == std::string::npos) continue;
                 const std::string trimmed = line.substr(first);
@@ -176,12 +177,10 @@ private:
                 const auto meta = name.find(" [vol:");
                 if (meta != std::string::npos) name.resize(meta);
                 if (name.empty()) continue;
-                if (!name.empty() && name[0] == '*') {
-                    name.erase(0, 1);
-                    while (!name.empty() && name[0] == ' ') name.erase(0, 1);
+                if (is_default) {
                     default_sink_ = "wpctl:" + name;
                 }
-                sinks_.push_back({name, id});
+                sinks_.push_back({name, id, "wpctl:" + name});
             }
             if (!sinks_.empty()) {
                 if (default_sink_.empty()) {
@@ -200,7 +199,7 @@ private:
             while (std::getline(input, line)) {
                 std::istringstream fields(line);
                 std::string index, name;
-                if (fields >> index >> name) sinks_.push_back({name, index});
+                if (fields >> index >> name) sinks_.push_back({name, index, name});
             }
             default_sink_ = sysutil::exec_sync("pactl get-default-sink 2>/dev/null");
             while (!default_sink_.empty() &&
@@ -228,12 +227,11 @@ private:
         std::string command;
         std::string persisted = name;
         if (name.rfind("wpctl:", 0) == 0) {
-            const std::string node_name = name.substr(6);
             auto it = std::find_if(sinks_.begin(), sinks_.end(),
-                [&](const Sink& sink) { return sink.name == node_name; });
+                [&](const Sink& sink) { return sink.key == name; });
             if (it == sinks_.end() || it->id.empty()) return;
             command = "wpctl set-default " + it->id + " >/dev/null 2>&1";
-            persisted = "wpctl:" + node_name;
+            persisted = name;
         } else {
             const std::string quoted_name = shell_quote(name);
             command = "pactl set-default-sink " + quoted_name +
