@@ -197,6 +197,32 @@ private:
         }
         return "Audio output";
     }
+
+    static std::string spa_property(const std::string& block, const std::string& property,
+                                    const std::string& value_type) {
+        std::istringstream lines(block);
+        std::string line;
+        const std::string marker = "Profile:" + property;
+        while (std::getline(lines, line)) {
+            if (line.find(marker) == std::string::npos) continue;
+            const auto value_pos = line.find(value_type);
+            if (value_pos == std::string::npos) return {};
+            std::string value = trim_line_value(line.substr(value_pos + value_type.size()));
+            if (value.size() >= 2 && value.front() == '"' && value.back() == '"')
+                value = value.substr(1, value.size() - 2);
+            return value;
+        }
+        return {};
+    }
+
+    static bool profile_has_output(const std::string& name, const std::string& block) {
+        if (block.find("Audio/Sink") != std::string::npos) return true;
+        return name.find("output") != std::string::npos ||
+               name.find("a2dp") != std::string::npos ||
+               name.find("headset") != std::string::npos ||
+               name.find("handsfree") != std::string::npos ||
+               name == "pro-audio";
+    }
     void refresh_sinks() {
         sinks_.clear();
         default_sink_.clear();
@@ -255,12 +281,85 @@ private:
             }
         }
 
-        // Native PulseAudio and PipeWire-Pulse expose card profiles even on
-        // older WirePlumber releases that do not implement "wpctl get-profile".
-        // These profile rows allow enabling currently inactive HDMI outputs
-        // and Bluetooth playback modes that are available on a detected card.
+        // Enumerate native PipeWire device profiles. This works on older
+        // WirePlumber versions where wpctl has set-profile but no get-profile,
+        // and does not require the PulseAudio compatibility bridge.
         std::vector<Sink> profile_sinks;
-        if (system("command -v pactl >/dev/null 2>&1") == 0) {
+        if (system("command -v pw-cli >/dev/null 2>&1") == 0 &&
+            system("command -v wpctl >/dev/null 2>&1") == 0) {
+            const std::string status = sysutil::exec_sync("wpctl status 2>/dev/null");
+            std::istringstream device_lines(status);
+            std::string line;
+            bool in_devices = false;
+            while (std::getline(device_lines, line)) {
+                const auto first = line.find_first_not_of(" \\t│├└─*");
+                if (first == std::string::npos) continue;
+                const std::string trimmed = line.substr(first);
+                if (trimmed.rfind("Devices:", 0) == 0) { in_devices = true; continue; }
+                if (trimmed.rfind("Sinks:", 0) == 0) { in_devices = false; continue; }
+                if (!in_devices) continue;
+
+                size_t digit_end = 0;
+                while (digit_end < trimmed.size() &&
+                       std::isdigit((unsigned char)trimmed[digit_end])) ++digit_end;
+                if (digit_end == 0 || digit_end >= trimmed.size() || trimmed[digit_end] != '.')
+                    continue;
+                const std::string device_id = trimmed.substr(0, digit_end);
+                const std::string inspect = sysutil::exec_sync(
+                    ("wpctl inspect " + device_id + " 2>/dev/null").c_str());
+                const std::string media_class = property_value(inspect, "media.class");
+                const std::string device_api = property_value(inspect, "device.api");
+                const std::string device_name = property_value(inspect, "device.name");
+                const std::string device_description = property_value(inspect, "device.description");
+                const std::string active_profile = property_value(inspect, "device.profile.name");
+                const bool audio_device = media_class == "Audio/Device" ||
+                    device_name.rfind("alsa_card.", 0) == 0 ||
+                    device_name.rfind("bluez_card.", 0) == 0 ||
+                    device_api == "alsa" || device_api == "bluez5";
+                if (!audio_device) continue;
+
+                const std::string stable_device_name = device_name.empty()
+                    ? property_value(inspect, "node.name") : device_name;
+                if (stable_device_name.empty()) continue;
+
+                const std::string enum_output = sysutil::exec_sync(
+                    ("pw-cli enum-params " + device_id + " EnumProfile 2>/dev/null").c_str());
+                std::istringstream profile_lines(enum_output);
+                std::string profile_line, profile_block;
+                auto add_profile_block = [&]() {
+                    if (profile_block.empty()) return;
+                    const std::string index = spa_property(profile_block, "index", "Int ");
+                    const std::string name = spa_property(profile_block, "name", "String ");
+                    const std::string description = spa_property(profile_block, "description", "String ");
+                    if (index.empty() || name.empty() || name == "off" ||
+                        name == active_profile || !profile_has_output(name, profile_block) ||
+                        profile_block.find("ParamAvailability:no") != std::string::npos)
+                        return;
+
+                    std::string label = device_description.empty() ? "Audio device" : device_description;
+                    if (stable_device_name.rfind("bluez_card.", 0) == 0)
+                        label = "Bluetooth — " + label;
+                    if (!description.empty()) label += " — " + description;
+                    else label += " — " + name;
+                    profile_sinks.push_back({label, device_id,
+                        "pwprofile|" + stable_device_name + "|" + index, true});
+                };
+                while (std::getline(profile_lines, profile_line)) {
+                    if (profile_line.rfind("Object:", 0) == 0) {
+                        add_profile_block();
+                        profile_block.clear();
+                    }
+                    profile_block += profile_line;
+                    profile_block += '\\n';
+                }
+                add_profile_block();
+            }
+        }
+
+        // PulseAudio-compatible profile discovery remains as the fallback
+        // for native PulseAudio and for PipeWire installations without pw-cli.
+        if (profile_sinks.empty() &&
+            system("command -v pactl >/dev/null 2>&1") == 0) {
             const std::string cards = sysutil::exec_sync("pactl list cards 2>/dev/null");
             std::istringstream card_lines(cards);
             std::string line, card_name, card_description, active_profile;
@@ -279,13 +378,11 @@ private:
                     if (profile_name.empty() || profile_name == active_profile) continue;
                     if (details.find("sinks: 0") != std::string::npos) continue;
                     if (details.find("available: no") != std::string::npos) continue;
-
                     std::string profile_description = details;
                     const auto metadata = profile_description.find(" (sinks:");
                     if (metadata != std::string::npos) profile_description.resize(metadata);
                     profile_description = trim_line_value(profile_description);
                     if (profile_description.empty()) profile_description = profile_name;
-
                     const std::string label = device_label + " — " + profile_description;
                     profile_sinks.push_back({label, {}, "profile|" + card_name + "|" + profile_name, true});
                 }
@@ -314,6 +411,7 @@ private:
             }
             flush_card_profiles();
         }
+
         // Native PulseAudio and PipeWire-Pulse: use each sink's Description
         // for the visible label, and Name only as its routing identifier.
         if (sinks_.empty() && system("command -v pactl >/dev/null 2>&1") == 0) {
@@ -378,7 +476,18 @@ private:
         if (key.empty() || key == default_sink_) return;
         std::string command;
         const std::string persisted = key;
-        if (key.rfind("profile|", 0) == 0) {
+        if (key.rfind("pwprofile|", 0) == 0) {
+            auto it = std::find_if(sinks_.begin(), sinks_.end(),
+                [&](const Sink& sink) { return sink.key == key; });
+            if (it == sinks_.end() || it->id.empty()) return;
+            const auto split = key.find_last_of('|');
+            if (split == std::string::npos) return;
+            const std::string index = key.substr(split + 1);
+            if (index.empty() || !std::all_of(index.begin(), index.end(),
+                [](unsigned char ch) { return std::isdigit(ch); })) return;
+            command = "pw-cli set-param " + it->id +
+                " Profile '{ index: " + index + ", save: true }' >/dev/null 2>&1";
+        } else if (key.rfind("profile|", 0) == 0) {
             const std::string target = key.substr(8);
             const auto split = target.find('|');
             if (split == std::string::npos) return;
