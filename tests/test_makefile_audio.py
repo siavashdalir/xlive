@@ -95,7 +95,7 @@ class AudioBootstrapTests(unittest.TestCase):
             with self.subTest(marker=marker):
                 self.assertIn(marker, popup)
         for marker in ("_xlight_restore_audio_output", "audio-output",
-                       "pwprofile|", "pw-cli set-param", "profile|", "pactl set-card-profile",
+                       "pwprofile|", "pw-cli set-param", "wpctl set-default", "profile|", "pactl set-card-profile",
                        "wpctl status -n", "wpctl set-default",
                        "pactl list short sinks", "pactl set-default-sink"):
             with self.subTest(marker=marker):
@@ -110,6 +110,9 @@ class AudioBootstrapTests(unittest.TestCase):
         self.assertIn('key.rfind("pwprofile|", 0)', popup)
         self.assertIn('pw-cli enum-params', popup)
         self.assertIn('spa_property(profile_block, "index", "Int ")', popup)
+        self.assertIn('const std::string marker = "Param:Profile:" + property;', popup)
+        self.assertIn('awaiting_value = true;', popup)
+        self.assertIn('line.find("Prop: key")', popup)
         self.assertIn('pw-cli enum-params " + device_id + " Profile', popup)
         self.assertIn('wpctl set-default \\"$sink_id\\"', popup)
         self.assertIn('profile_block.find("ParamAvailability:no")', popup)
