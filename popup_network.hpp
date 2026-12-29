@@ -43,12 +43,13 @@ private:
     std::unique_ptr<ui::Canvas> cv;
     bool open_ = false;
     int pw = 360, ph = 430;
-    static constexpr int HDR_H = 44;
+    static constexpr int HDR_H = 50;
 
     NMType nm = NMType::Raw;
     WifiType wifi_manager = WifiType::Unavailable;
     std::string nm_label = "Linux networking";
     bool scanning = false;
+    std::string refresh_stream_buffer_;
     int scroll_y = 0;
     int total_h = 0;
 
@@ -294,10 +295,20 @@ private:
             }
         }
 
+        refresh_stream_buffer_.clear();
         wm().async.run(cmd, [this](const std::string& out) {
-            parse_refresh(out);
+            if (refresh_stream_buffer_.empty()) refresh_stream_buffer_ = out;
+            parse_refresh(refresh_stream_buffer_);
             scanning = false;
             if (open_ && cv) cv->invalidate_all();
+        }, [this](const std::string& chunk) {
+            if (!open_) return;
+            refresh_stream_buffer_ += chunk;
+            // Re-parse the accumulated provider output as it arrives. This
+            // exposes interface/status sections before slower Wi-Fi discovery
+            // commands have completed, while retaining earlier entries.
+            parse_refresh(refresh_stream_buffer_);
+            if (cv) cv->invalidate_all();
         });
     }
 
@@ -796,9 +807,14 @@ private:
         c.fill_rect(0, HDR_H - 1, pw, 1, theme::border_inactive);
 
         c.text(14, 17, "Network", 13.0, theme::text_active, true);
+        std::string connection_state = scanning ? "Refreshing connection status..." : "No active connection";
+        for (const auto& link : wired) if (link.connected) { connection_state = "Wired · " + link.iface + " connected"; break; }
+        for (const auto& net : wifis) if (net.in_use) { connection_state = "Wi-Fi · " + net.ssid + " connected"; break; }
         // Keep provider metadata in its own bounded line so it never runs
         // underneath the Scan control on narrow taskbar popups.
-        c.text(14, 34, nm_label.substr(0, 34), 9.0, theme::text_inactive, false);
+        c.text(14, 30, nm_label.substr(0, 34), 8.5, theme::text_inactive, false);
+        c.text(14, 41, connection_state.substr(0, 39), 8.0,
+               scanning ? theme::accent : theme::text_inactive, false);
 
         r_rescan = {pw - 76, 10, 64, 24};
         c.fill_rounded_rect(r_rescan.x, r_rescan.y, r_rescan.w, r_rescan.h, 5,
