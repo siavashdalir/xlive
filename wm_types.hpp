@@ -62,12 +62,14 @@ struct AsyncTask {
     pid_t pid = -1;
     std::string out;
     std::function<void(const std::string&)> on_done;
+    std::function<void(const std::string&)> on_chunk;
 };
 
 class AsyncRunner {
     std::vector<AsyncTask> tasks;
 public:
-    void run(const std::string& cmd, std::function<void(const std::string&)> cb) {
+    void run(const std::string& cmd, std::function<void(const std::string&)> cb,
+             std::function<void(const std::string&)> on_chunk = {}) {
         int pfd[2];
         if (pipe(pfd) != 0) { if (cb) cb(""); return; }
         pid_t pid = fork();
@@ -84,7 +86,7 @@ public:
         close(pfd[1]);
         if (pid < 0) { close(pfd[0]); if (cb) cb(""); return; }
         fcntl(pfd[0], F_SETFL, fcntl(pfd[0], F_GETFL, 0) | O_NONBLOCK);
-        tasks.push_back({pfd[0], pid, "", std::move(cb)});
+        tasks.push_back({pfd[0], pid, "", std::move(cb), std::move(on_chunk)});
     }
 
     void append_pollfds(std::vector<pollfd>& pfds) const {
@@ -97,7 +99,11 @@ public:
             bool eof = false;
             while (true) {
                 ssize_t n = read(tasks[i].fd, buf, sizeof buf);
-                if (n > 0) tasks[i].out.append(buf, (size_t)n);
+                if (n > 0) {
+                    std::string chunk(buf, (size_t)n);
+                    tasks[i].out += chunk;
+                    if (tasks[i].on_chunk) tasks[i].on_chunk(chunk);
+                }
                 else if (n == 0) { eof = true; break; }
                 else { if (errno != EAGAIN && errno != EWOULDBLOCK) eof = true; break; }
             }
