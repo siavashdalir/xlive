@@ -249,6 +249,7 @@ Phase B adds provider modules and a poll-loop adapter. The current XDG FileChoos
 #### VPN and remote desktop integration
 
 - The Start Menu Settings view exposes **Network & Internet** and **Remote Desktop** cards. The standalone SettingsApp sidebar also exposes these sections.
+- The VPN and Remote Desktop pages use a selectable protocol dropdown (rather than cycling protocols on each click), larger normal-sized text, clearer field labels, clipped profile/status text and more consistent spacing. The Settings landing cards also clip long descriptions to their own bounds.
 - The VPN panel reads saved VPN connections from NetworkManager, activates/deactivates/removes profiles, creates L2TP/IPsec, IKEv2/strongSwan and OpenConnect profiles, and imports OpenVPN and WireGuard configuration files.
 - VPN management intentionally requires NetworkManager to already be installed. The Makefile installs VPN plugins only when `nmcli` exists; Xlight must never install NetworkManager solely to obtain VPN support or silently take ownership of interfaces managed by systemd-networkd, ConnMan, Wicked or ifupdown. On hosts without NetworkManager, the standalone VPN engines are installed but are not yet directly managed by this Settings panel.
 - The Remote Desktop panel saves RDP/VNC connection profiles under `$XDG_CONFIG_HOME/xlight/remote-desktop/` (or `~/.config/xlight/remote-desktop/`) with user-only directory/file permissions. It launches RDP through Remmina and VNC through TigerVNC Viewer, falling back to Remmina when the VNC viewer is unavailable.
