@@ -69,6 +69,18 @@ _xlight_restore_audio_output() {
         _xlight_audio_try=0
         while [ "$_xlight_audio_try" -lt 30 ]; do
             case "$_xlight_saved_sink" in
+                profile\|*)
+                    _xlight_profile_target=${_xlight_saved_sink#profile|}
+                    _xlight_profile_card=${_xlight_profile_target%%|*}
+                    _xlight_profile_name=${_xlight_profile_target#*|}
+                    if [ -n "$_xlight_profile_card" ] &&
+                       [ -n "$_xlight_profile_name" ] &&
+                       command -v pactl >/dev/null 2>&1 &&
+                       pactl info >/dev/null 2>&1 &&
+                       pactl set-card-profile "$_xlight_profile_card" "$_xlight_profile_name" >/dev/null 2>&1; then
+                        exit 0
+                    fi
+                    ;;
                 wpctl:*)
                     _xlight_saved_name=${_xlight_saved_sink#wpctl:}
                     if command -v wpctl >/dev/null 2>&1; then
