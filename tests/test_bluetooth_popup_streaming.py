@@ -16,7 +16,7 @@ class BluetoothPopupStreamingTests(unittest.TestCase):
         self.assertIn('wm().async.run("bluetoothctl --timeout 8 scan on 2>&1"', POPUP)
         self.assertIn("found_devs.push_back", POPUP)
         self.assertIn("Powered · Discovering nearby devices", POPUP)
-        self.assertIn("Powered · " + " + std::to_string(connected_count)", POPUP)
+        self.assertIn('"Powered · " + std::to_string(connected_count)', POPUP)
         self.assertIn('d.connected ? "Connected" : "Paired · Disconnected"', POPUP)
 
     def test_scan_completion_refreshes_connection_metadata(self):
