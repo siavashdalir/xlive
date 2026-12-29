@@ -68,12 +68,38 @@ _xlight_restore_audio_output() {
     (
         _xlight_audio_try=0
         while [ "$_xlight_audio_try" -lt 30 ]; do
-            if command -v pactl >/dev/null 2>&1 && pactl info >/dev/null 2>&1; then
-                if pactl list short sinks 2>/dev/null |
-                    awk -v wanted="$_xlight_saved_sink" '$2 == wanted { found=1 } END { exit !found }'; then
-                    pactl set-default-sink "$_xlight_saved_sink" >/dev/null 2>&1 && exit 0
-                fi
-            fi
+            case "$_xlight_saved_sink" in
+                wpctl:*)
+                    _xlight_saved_name=${_xlight_saved_sink#wpctl:}
+                    if command -v wpctl >/dev/null 2>&1; then
+                        _xlight_saved_id=$(wpctl status -n 2>/dev/null | awk -v wanted="$_xlight_saved_name" '
+                            /Sinks:/ { in_sinks=1; next }
+                            in_sinks {
+                                line=$0
+                                if (match(line, /[0-9]+\\./)) {
+                                    id=substr(line, RSTART, RLENGTH-1)
+                                    name=substr(line, RSTART+RLENGTH)
+                                    sub(/^[[:space:]]*/, "", name)
+                                    sub(/[[:space:]]+\\[vol:.*/, "", name)
+                                    sub(/^\\*+[[:space:]]*/, "", name)
+                                    if (name == wanted) { print id; exit }
+                                }
+                            }')
+                        if [ -n "$_xlight_saved_id" ] &&
+                           wpctl set-default "$_xlight_saved_id" >/dev/null 2>&1; then
+                            exit 0
+                        fi
+                    fi
+                    ;;
+                *)
+                    if command -v pactl >/dev/null 2>&1 && pactl info >/dev/null 2>&1; then
+                        if pactl list short sinks 2>/dev/null |
+                            awk -v wanted="$_xlight_saved_sink" '$2 == wanted { found=1 } END { exit !found }'; then
+                            pactl set-default-sink "$_xlight_saved_sink" >/dev/null 2>&1 && exit 0
+                        fi
+                    fi
+                    ;;
+            esac
             _xlight_audio_try=$((_xlight_audio_try + 1))
             sleep 0.5
         done
