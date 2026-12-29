@@ -26,12 +26,13 @@ class SettingsApp {
     bool close_hover_ = false;
     static constexpr int rail_w = 220;
     struct Nav { const char* title; const char* keywords; int view_page; };
-    static const std::array<Nav,14>& nav() {
-        static const std::array<Nav,14> v{{
+    static const std::array<Nav,15>& nav() {
+        static const std::array<Nav,15> v{{
             {"Time, Region & Language", "time date clock timezone time zone region locale language startup defaults", 3},
             {"Displays", "monitor resolution refresh rate brightness night light", -1},
             {"Appearance & Personalization", "theme light dark automatic high contrast accent wallpaper icons cursor fonts", 1},
-            {"Network & Internet", "wifi wired vpn proxy hotspot", -1},
+            {"Network & Internet", "wifi wired vpn l2tp ipsec openvpn wireguard ikev2 openconnect proxy hotspot", 6},
+            {"Remote Desktop", "rdp remote desktop vnc remmina tigervnc server connection", 7},
             {"Bluetooth & Devices", "bluetooth mouse touchpad keyboard printer scanner", -1},
             {"Sound", "audio output input volume microphone", -1},
             {"Power & Battery", "battery suspend hibernate power profile", -1},
