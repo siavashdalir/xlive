@@ -126,7 +126,8 @@ class AudioBootstrapTests(unittest.TestCase):
         for marker in ("pulseaudio-utils", "libpulse"):
             self.assertIn(marker, source)
         self.assertLess(source.index("ensure_pactl_client ||"), source.index("if detected=$(active_audio_stack)"))
-        for marker in ("ensure_alsa_utils", "alsa-utils", "libspa-0.2-bluetooth",
+        for marker in ("ensure_alsa_utils", "alsa-utils", "ensure_pipewire_pulse_bridge",
+                       "pipewire-pulse", "libspa-0.2-bluetooth",
                        "pipewire-spa-bluez", "pipewire-spa-plugins-0_2",
                        "pulseaudio-module-bluetooth", "XLIVE_SKIP_AUDIO_OPTIONAL_TOOLS"):
             with self.subTest(marker=marker):
