@@ -430,8 +430,13 @@ private:
         c.fill_rect(0, HDR_H - 1, pw, 1, theme::border_inactive);
 
         c.text(14, 19, "Bluetooth", 13.0, theme::text_active, true);
-        c.text(14, 35, powered ? (scanning ? "Powered · Discovering nearby devices" : "Powered · Ready") : "Powered off",
-               9.0, scanning ? theme::accent : theme::text_inactive, false);
+        const int connected_count = (int)std::count_if(paired_devs.begin(), paired_devs.end(),
+            [](const BtDev& d) { return d.connected; });
+        std::string adapter_state = !powered ? "Powered off" :
+            (scanning ? "Powered · Discovering nearby devices" :
+             "Powered · " + std::to_string(connected_count) + " connected");
+        c.text(14, 35, adapter_state, 9.0,
+               scanning ? theme::accent : (connected_count ? theme::success : theme::text_inactive), false);
 
         draw_btn(cr, {pw - 64, 10, 52, 24}, powered ? "ON" : "OFF",
                  powered ? theme::accent : theme::btn_neutral,
@@ -462,7 +467,9 @@ private:
                     c.fill_rounded_rect(10, y, pw - 20, 36, 6,
                                         d.connected ? ui::Color::hex(0x1E2634) : theme::title_inactive);
 
-                    draw_clipped_label(cr, d.display_name, 18, y + 22, pw - 128);
+                    draw_clipped_label(cr, d.display_name, 18, y + 21, pw - 128);
+                    c.text(18, y + 32, d.connected ? "Connected" : "Paired · Disconnected",
+                           8.0, d.connected ? theme::success : theme::text_inactive, false);
 
                     BtDev copy = d;
                     draw_btn(cr, {pw - 102, y + 6, 84, 24},
