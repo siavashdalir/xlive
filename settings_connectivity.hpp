@@ -287,7 +287,7 @@ private:
         if (busy_) c.text(std::max(16, w - 100), y, "Working...", 11.5, t.accent);
     }
 
-    void draw_protocol_menu(fw::Cairo& c, int w, int h) {
+    void draw_protocol_menu(fw::Cairo& c, int w) {
         const auto& t = theme::active_tokens();
         const int count = mode_ == Mode::Vpn ? 5 : 2;
         const int menu_x = protocol_rect_.x;
@@ -363,7 +363,7 @@ private:
         draw_button(c, refresh_rect_, "Refresh", hover_ == 3);
         list_rect_ = {16, list_y_, w - 32, std::max(70, h - list_y_ - 10)};
         draw_vpn_rows(c, w, h);
-        if (protocol_menu_open_) draw_protocol_menu(c, w, h);
+        if (protocol_menu_open_) draw_protocol_menu(c, w);
     }
 
     void draw_vpn_rows(fw::Cairo& c, int w, int h) {
@@ -431,7 +431,7 @@ private:
         draw_button(c, add_rect_, "Save connection", hover_ == 2, true);
         list_rect_ = {16, list_y_, w - 32, std::max(70, h - list_y_ - 10)};
         draw_remote_rows(c, w, h);
-        if (protocol_menu_open_) draw_protocol_menu(c, w, h);
+        if (protocol_menu_open_) draw_protocol_menu(c, w);
     }
 
     void draw_remote_rows(fw::Cairo& c, int w, int h) {
