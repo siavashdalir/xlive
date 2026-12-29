@@ -134,15 +134,15 @@ ensure-screenshot:
 		echo "No supported screenshot utility found; trying scrot, maim and ImageMagick..."; \
 		if command -v apt-get >/dev/null 2>&1; then \
 			$(SUDO) apt-get update || echo "WARNING: apt metadata refresh failed; trying available package metadata."; \
-			for pkg in scrot maim imagemagick; do has_capture && break; $(SUDO) apt-get install -y "$pkg" || echo "WARNING: could not install $pkg; trying another screenshot backend."; done; \
+			for pkg in scrot maim imagemagick; do has_capture && break; $(SUDO) apt-get install -y "$$pkg" || echo "WARNING: could not install $pkg; trying another screenshot backend."; done; \
 		elif command -v pacman >/dev/null 2>&1; then \
-			for pkg in scrot maim imagemagick; do has_capture && break; $(SUDO) pacman -S --needed --noconfirm "$pkg" || echo "WARNING: could not install $pkg; trying another screenshot backend."; done; \
+			for pkg in scrot maim imagemagick; do has_capture && break; $(SUDO) pacman -S --needed --noconfirm "$$pkg" || echo "WARNING: could not install $pkg; trying another screenshot backend."; done; \
 		elif command -v dnf >/dev/null 2>&1; then \
-			for pkg in scrot maim ImageMagick; do has_capture && break; $(SUDO) dnf install -y "$pkg" || echo "WARNING: could not install $pkg; trying another screenshot backend."; done; \
+			for pkg in scrot maim ImageMagick; do has_capture && break; $(SUDO) dnf install -y "$$pkg" || echo "WARNING: could not install $pkg; trying another screenshot backend."; done; \
 		elif command -v zypper >/dev/null 2>&1; then \
-			for pkg in scrot maim ImageMagick; do has_capture && break; $(SUDO) zypper --non-interactive install "$pkg" || echo "WARNING: could not install $pkg; trying another screenshot backend."; done; \
+			for pkg in scrot maim ImageMagick; do has_capture && break; $(SUDO) zypper --non-interactive install "$$pkg" || echo "WARNING: could not install $pkg; trying another screenshot backend."; done; \
 		elif command -v apk >/dev/null 2>&1; then \
-			for pkg in scrot maim imagemagick; do has_capture && break; $(SUDO) apk add "$pkg" || echo "WARNING: could not install $pkg; trying another screenshot backend."; done; \
+			for pkg in scrot maim imagemagick; do has_capture && break; $(SUDO) apk add "$$pkg" || echo "WARNING: could not install $pkg; trying another screenshot backend."; done; \
 		else \
 			echo "ERROR: unsupported package manager. Install scrot, maim, ImageMagick, Flameshot, Spectacle or a desktop screenshot utility manually." >&2; exit 1; \
 		fi; \
