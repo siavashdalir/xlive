@@ -209,6 +209,7 @@ xlight_session_run() {
     fi
 
     _xlight_start_audio_session
+    _xlight_restore_audio_output
 
     # Keep a durable log even when the display manager does not preserve stderr.
     # Also report the result to xinit's stderr: otherwise an early WM exit is
