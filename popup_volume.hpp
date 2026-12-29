@@ -202,11 +202,29 @@ private:
                                     const std::string& value_type) {
         std::istringstream lines(block);
         std::string line;
-        const std::string marker = "Profile:" + property;
+        const std::string marker = "Param:Profile:" + property;
+        bool awaiting_value = false;
         while (std::getline(lines, line)) {
-            if (line.find(marker) == std::string::npos) continue;
+            if (line.find(marker) != std::string::npos) {
+                const auto same_line_value = line.find(value_type);
+                if (same_line_value != std::string::npos) {
+                    std::string value = trim_line_value(
+                        line.substr(same_line_value + value_type.size()));
+                    if (value.size() >= 2 && value.front() == '"' && value.back() == '"')
+                        value = value.substr(1, value.size() - 2);
+                    return value;
+                }
+                awaiting_value = true;
+                continue;
+            }
+            if (!awaiting_value) continue;
+            if (line.find("Prop: key") != std::string::npos ||
+                line.find("Object:") != std::string::npos) {
+                awaiting_value = false;
+                continue;
+            }
             const auto value_pos = line.find(value_type);
-            if (value_pos == std::string::npos) return {};
+            if (value_pos == std::string::npos) continue;
             std::string value = trim_line_value(line.substr(value_pos + value_type.size()));
             if (value.size() >= 2 && value.front() == '"' && value.back() == '"')
                 value = value.substr(1, value.size() - 2);
@@ -337,7 +355,8 @@ private:
                     const std::string description = spa_property(profile_block, "description", "String ");
                     if (index.empty() || name.empty() || name == "off" ||
                         name == active_profile || !profile_has_output(name, profile_block) ||
-                        profile_block.find("ParamAvailability:no") != std::string::npos)
+                        profile_block.find("ParamAvailability:no") != std::string::npos ||
+                        profile_block.find("ParamAvailability:No") != std::string::npos)
                         return;
 
                     std::string label = device_description.empty() ? "Audio device" : device_description;
