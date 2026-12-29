@@ -241,6 +241,7 @@ private:
         // older WirePlumber releases that do not implement "wpctl get-profile".
         // These profile rows allow enabling currently inactive HDMI outputs
         // and Bluetooth playback modes that are available on a detected card.
+        std::vector<Sink> profile_sinks;
         if (system("command -v pactl >/dev/null 2>&1") == 0) {
             const std::string cards = sysutil::exec_sync("pactl list cards 2>/dev/null");
             std::istringstream card_lines(cards);
@@ -268,7 +269,7 @@ private:
                     if (profile_description.empty()) profile_description = profile_name;
 
                     const std::string label = device_label + " — " + profile_description;
-                    sinks_.push_back({label, {}, "profile|" + card_name + "|" + profile_name, true});
+                    profile_sinks.push_back({label, {}, "profile|" + card_name + "|" + profile_name, true});
                 }
                 card_profiles.clear();
             };
@@ -331,16 +332,23 @@ private:
                     if (fields >> index >> name) sinks_.push_back({name, index, name});
                 }
             }
-            default_sink_ = trim_line_value(
-                sysutil::exec_sync("pactl get-default-sink 2>/dev/null"));
-            if (!sinks_.empty()) {
-                if (default_sink_.empty()) {
-                    std::ifstream saved(config_path());
-                    std::getline(saved, default_sink_);
-                }
-                sink_scroll_ = std::clamp(sink_scroll_, 0, std::max(0, (int)sinks_.size() - 5));
-                return;
+            if (sinks_.empty()) {
+                const std::string pulse_default = trim_line_value(
+                    sysutil::exec_sync("pactl get-default-sink 2>/dev/null"));
+                if (!pulse_default.empty()) default_sink_ = pulse_default;
             }
+        }
+
+        for (auto& profile_sink : profile_sinks)
+            sinks_.push_back(std::move(profile_sink));
+
+        if (!sinks_.empty()) {
+            if (default_sink_.empty()) {
+                std::ifstream saved(config_path());
+                std::getline(saved, default_sink_);
+            }
+            sink_scroll_ = std::clamp(sink_scroll_, 0, std::max(0, (int)sinks_.size() - 5));
+            return;
         }
 
         // ALSA/JACK-only sessions do not expose a portable, session-wide
