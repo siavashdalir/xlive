@@ -114,6 +114,9 @@ class AudioBootstrapTests(unittest.TestCase):
         self.assertIn('trimmed.rfind("Description:", 0)', popup)
         self.assertIn('sinks_.push_back({name, index, name})', popup)
         self.assertIn("ALSA/JACK-only sessions", popup)
+        self.assertIn("fallback_output_label", popup)
+        self.assertIn('return "Built-in speakers"', popup)
+        self.assertIn('return "HDMI audio output"', popup)
         self.assertIn("Bluetooth — ", popup)
         self.assertIn('card_name.rfind("bluez_card", 0)', popup)
 
