@@ -453,11 +453,16 @@ private:
             }
             std::string data;
             std::string type = vpn_type(vpn_protocol_);
+            if ((vpn_protocol_ == 0 || vpn_protocol_ == 3) &&
+                (!user.empty() && (user.size() > 128 || user.find_first_of("\r\n,") != std::string::npos))) {
+                status_ = "Username contains unsupported characters."; redraw(); return;
+            }
             if (vpn_protocol_ == 0) {
-                data = "gateway=" + gateway + ",user=" + user +
-                       ",ipsec-enabled=yes,ipsec-psk-flags=2,password-flags=2";
+                data = "gateway=" + gateway + ",ipsec-enabled=yes,ipsec-psk-flags=2,password-flags=2";
+                if (!user.empty()) data += ",user=" + user;
             } else if (vpn_protocol_ == 3) {
-                data = "address=" + gateway + ",method=eap,user=" + user + ",virtual=yes,password-flags=2";
+                data = "address=" + gateway + ",method=eap,virtual=yes,password-flags=2";
+                if (!user.empty()) data += ",user=" + user;
             } else {
                 data = "gateway=" + gateway + ",cookie-flags=2";
             }
@@ -580,7 +585,10 @@ private:
         char* end = nullptr;
         long port_num = std::strtol(port.c_str(), &end, 10);
         if (!safe_profile_text(name, 80) || !safe_profile_text(host, 253) ||
-            host.find_first_of(" \t/\\\r\n") != std::string::npos ||
+            !std::all_of(host.begin(), host.end(), [](unsigned char ch) {
+                return std::isalnum(ch) || ch == '.' || ch == '-' || ch == ':' ||
+                       ch == '[' || ch == ']' || ch == '%' || ch == '_';
+            }) ||
             (!user.empty() && !safe_profile_text(user, 128)) ||
             end == port.c_str() || *end != '\0' || port_num < 1 || port_num > 65535) {
             status_ = "Enter a valid name, host, optional username and TCP port."; redraw(); return;
@@ -601,7 +609,10 @@ private:
             "\nserver=" + server + "\nusername=" + user + "\n";
         int fd = open(p.path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
         if (fd < 0) { status_ = "Could not safely create the profile file."; redraw(); return; }
-        fchmod(fd, 0600);
+        if (fchmod(fd, 0600) != 0) {
+            close(fd); unlink(p.path.c_str());
+            status_ = "Could not secure the connection profile permissions."; redraw(); return;
+        }
         size_t off = 0;
         bool ok = true;
         while (off < contents.size()) {
@@ -631,8 +642,11 @@ private:
                 wm().async.run(sysutil::shell_quote(remmina) + " -c " + sysutil::shell_quote(p.path),
                     [this](const std::string&) {});
             } else {
-                std::string target = p.host.find(':') != std::string::npos && p.host.front() != '['
-                    ? "[" + p.host + "]:" + p.port : p.host + ":" + p.port;
+                std::string host = p.host.find(':') != std::string::npos && p.host.front() != '['
+                    ? "[" + p.host + "]" : p.host;
+                // TigerVNC uses host::port for an explicit TCP port; host:display
+                // would interpret the value as a display number instead.
+                std::string target = host + "::" + p.port;
                 wm().async.run(sysutil::shell_quote(viewer) + " " + sysutil::shell_quote(target),
                     [this](const std::string&) {});
             }
