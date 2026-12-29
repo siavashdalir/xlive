@@ -117,6 +117,13 @@ install_pulseaudio_fallback() {
 # replace or enable a PulseAudio server on PipeWire hosts.
 ensure_pactl_client() {
     [ "${XLIVE_SKIP_AUDIO_OPTIONAL_TOOLS:-0}" = "1" ] && return 0
+    # Native PipeWire profile and sink control uses wpctl + pw-cli. Do not
+    # install a PulseAudio client merely to duplicate those capabilities.
+    if command -v wpctl >/dev/null 2>&1 && command -v pw-cli >/dev/null 2>&1 &&
+       run_as_target wpctl status >/dev/null 2>&1; then
+        log "native PipeWire controls are available; pactl is not required."
+        return 0
+    fi
     command -v pactl >/dev/null 2>&1 && return 0
     log "pactl client is missing; installing audio output selection utilities."
     if command -v apt-get >/dev/null 2>&1; then run_root apt-get update && run_root apt-get install -y pulseaudio-utils
@@ -147,6 +154,11 @@ ensure_alsa_utils || log "WARNING: alsa-utils installation failed."
 
 ensure_pipewire_pulse_bridge() {
     [ "${XLIVE_SKIP_AUDIO_OPTIONAL_TOOLS:-0}" = "1" ] && return 0
+    if command -v wpctl >/dev/null 2>&1 && command -v pw-cli >/dev/null 2>&1 &&
+       run_as_target wpctl status >/dev/null 2>&1; then
+        log "native PipeWire controls are available; PulseAudio compatibility bridge is optional."
+        return 0
+    fi
     command -v pactl >/dev/null 2>&1 && run_as_target pactl info >/dev/null 2>&1 && return 0
     log "PipeWire is active but its PulseAudio-compatible control bridge is unavailable; installing it."
     if command -v apt-get >/dev/null 2>&1; then run_root apt-get install -y pipewire-pulse || return 1
