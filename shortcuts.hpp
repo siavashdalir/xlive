@@ -1,6 +1,6 @@
 // shortcuts.hpp - Unified keyboard, XF86 media/hardware, and extra mouse button shortcut manager.
 // Persists user bindings in ~/.config/xlight/shortcuts.json and supports tap-only modifiers
-// (e.g., Super_L/R tap for Start Menu, Alt+Shift tap for language switch) without breaking combos.
+// (e.g., Super_L/R tap for Start Menu, Ctrl+Shift tap for language switch) without breaking combos.
 #pragma once
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
@@ -344,7 +344,15 @@ public:
             "xlock || i3lock || slock || loginctl lock-session");
         add("screenshot_full","System", "Screenshot (Full)",      ActionId::ScreenshotFull,
             key_trig(0, XK_Print), {}, true,
-            "scrot || flameshot full || import -window root ~/screenshot.png");
+            "dir=\"${XDG_PICTURES_DIR:-$HOME/Pictures}\"; mkdir -p \"$dir\"; file=\"$dir/Screenshot-$(date +%Y%m%d-%H%M%S).png\"; "
+            "if command -v flameshot >/dev/null 2>&1 && flameshot full -p \"$dir\"; then :; "
+            "elif command -v spectacle >/dev/null 2>&1 && spectacle -b -n -o \"$file\"; then :; "
+            "elif command -v gnome-screenshot >/dev/null 2>&1 && gnome-screenshot -f \"$file\"; then :; "
+            "elif command -v xfce4-screenshooter >/dev/null 2>&1 && xfce4-screenshooter -f -s \"$file\"; then :; "
+            "elif command -v scrot >/dev/null 2>&1 && scrot \"$file\"; then :; "
+            "elif command -v maim >/dev/null 2>&1 && maim \"$file\"; then :; "
+            "elif command -v import >/dev/null 2>&1 && import -window root \"$file\"; then :; "
+            "else command -v notify-send >/dev/null 2>&1 && notify-send 'Screenshot unavailable' 'Install a supported screenshot utility.'; fi");
         add("screenshot_area","System", "Screenshot (Area)",      ActionId::ScreenshotArea,
             key_trig(Mod4Mask | ShiftMask, XK_s), {}, true,
             "flameshot gui || scrot -s || maim -s");
@@ -371,7 +379,7 @@ public:
 
         // Language & Input
         add("switch_lang",    "Language", "Switch Input Language", ActionId::SwitchLanguage,
-            key_trig(Mod1Mask, XK_Shift_L), key_trig(Mod4Mask, XK_space));
+            key_trig(ControlMask, XK_Shift_R), key_trig(Mod4Mask, XK_space));
 
         // Media & Hardware
         add("vol_up",         "Media", "Volume Up",               ActionId::VolumeUp,
@@ -460,6 +468,9 @@ public:
                 const auto& o = it->second.obj;
                 if (o.count("primary")) e.primary = parse_trigger(o.at("primary").str);
                 if (o.count("secondary")) e.secondary = parse_trigger(o.at("secondary").str);
+                // Migrate the previous built-in Alt+Shift language binding.
+                if (e.id == "switch_lang" && e.primary == key_trig(Mod1Mask, XK_Shift_L))
+                    e.primary = key_trig(ControlMask, XK_Shift_R);
                 if (e.has_command && o.count("command") && !o.at("command").str.empty())
                     e.command = o.at("command").str;
             }
@@ -531,7 +542,7 @@ public:
             KeyCode kc = XKeysymToKeycode(dpy, t.ks);
             if (kc) {
                 for (unsigned int lk : locks) {
-                    XGrabKey(dpy, kc, t.mods | lk, root, True, GrabModeAsync, GrabModeAsync);
+                    XGrabKey(dpy, kc, t.mods | lk, root, False, GrabModeAsync, GrabModeAsync);
                     if (also_shift && !(t.mods & ShiftMask))
                         XGrabKey(dpy, kc, t.mods | ShiftMask | lk, root, True, GrabModeAsync, GrabModeAsync);
                 }
@@ -541,7 +552,7 @@ public:
             auto grab_keysym = [&](KeySym alt_ks) {
                 if (KeyCode akc = XKeysymToKeycode(dpy, alt_ks)) {
                     for (unsigned int lk : locks)
-                        XGrabKey(dpy, akc, t.mods | lk, root, True, GrabModeAsync, GrabModeAsync);
+                        XGrabKey(dpy, akc, t.mods | lk, root, False, GrabModeAsync, GrabModeAsync);
                 }
             };
             if (t.ks == XK_Shift_L || t.ks == XK_Shift_R) {
@@ -555,7 +566,16 @@ public:
                 for (KeySym aks : {XK_Alt_L, XK_Alt_R}) {
                     if (KeyCode akc = XKeysymToKeycode(dpy, aks)) {
                         for (unsigned int lk : locks)
-                            XGrabKey(dpy, akc, ShiftMask | lk, root, True, GrabModeAsync, GrabModeAsync);
+                            XGrabKey(dpy, akc, ShiftMask | lk, root, False, GrabModeAsync, GrabModeAsync);
+                    }
+                }
+            }
+            // Also grab Ctrl when Shift is already held, so either press order works.
+            if (t.mods == ControlMask && (t.ks == XK_Shift_L || t.ks == XK_Shift_R)) {
+                for (KeySym cks : {XK_Control_L, XK_Control_R}) {
+                    if (KeyCode ckc = XKeysymToKeycode(dpy, cks)) {
+                        for (unsigned int lk : locks)
+                            XGrabKey(dpy, ckc, ShiftMask | lk, root, False, GrabModeAsync, GrabModeAsync);
                     }
                 }
             }
@@ -753,6 +773,19 @@ private:
             for (KeySym sks : {XK_Shift_L, XK_Shift_R}) {
                 Trigger alt_shift{TriggerKind::Key, Mod1Mask, sks, 0};
                 if (find_by_trigger(alt_shift)) { matched = alt_shift; return true; }
+            }
+        }
+        // Ctrl+Shift is layout-independent and works in either press order.
+        if (mods == ShiftMask && (ks == XK_Control_L || ks == XK_Control_R)) {
+            for (KeySym sks : {XK_Shift_R, XK_Shift_L}) {
+                Trigger ctrl_shift{TriggerKind::Key, ControlMask, sks, 0};
+                if (find_by_trigger(ctrl_shift)) { matched = ctrl_shift; return true; }
+            }
+        }
+        if (mods == ControlMask && (ks == XK_Shift_L || ks == XK_Shift_R)) {
+            for (KeySym sks : {XK_Shift_R, XK_Shift_L}) {
+                Trigger ctrl_shift{TriggerKind::Key, ControlMask, sks, 0};
+                if (find_by_trigger(ctrl_shift)) { matched = ctrl_shift; return true; }
             }
         }
         return false;
