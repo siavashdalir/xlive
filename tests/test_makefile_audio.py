@@ -75,6 +75,7 @@ class AudioBootstrapTests(unittest.TestCase):
             env = os.environ.copy()
             env["PATH"] = f"{temp}:/usr/bin:/bin"
             env["XLIVE_TARGET_USER"] = getpass.getuser()
+            env["XLIVE_SKIP_AUDIO_OPTIONAL_TOOLS"] = "1"
             result = subprocess.run(
                 ["sh", str(SCRIPT)], env=env, text=True,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False,
