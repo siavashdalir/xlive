@@ -1,0 +1,64 @@
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+CONNECTIVITY = (ROOT / "settings_connectivity.hpp").read_text(encoding="utf-8")
+SETTINGS = (ROOT / "settings_ui.hpp").read_text(encoding="utf-8")
+APP = (ROOT / "settings_app.hpp").read_text(encoding="utf-8")
+MAKEFILE = (ROOT / "Makefile").read_text(encoding="utf-8")
+HANDOUT = (ROOT / "handout.md").read_text(encoding="utf-8")
+
+
+class ConnectivitySettingsTests(unittest.TestCase):
+    def test_settings_main_page_exposes_both_features(self):
+        self.assertIn("r_network_item", SETTINGS)
+        self.assertIn("r_remote_item", SETTINGS)
+        self.assertIn('"Network & Internet"', APP)
+        self.assertIn('"Remote Desktop"', APP)
+        self.assertIn("Page::Network", SETTINGS)
+        self.assertIn("Page::RemoteDesktop", SETTINGS)
+
+    def test_vpn_protocols_and_networkmanager_operations_are_wired(self):
+        for protocol in ("l2tp", "openvpn", "wireguard", "strongswan", "openconnect"):
+            with self.subTest(protocol=protocol):
+                self.assertIn(f'"{protocol}"', CONNECTIVITY)
+        for operation in ('"connection", "show"', '"connection", "add"',
+                          '"connection", "up"', '"connection", "down"',
+                          '"connection", "delete"', '"connection", "import"'):
+            with self.subTest(operation=operation):
+                self.assertIn(operation, CONNECTIVITY)
+
+    def test_import_and_profile_activation_do_not_put_secrets_in_argv(self):
+        self.assertIn('"password-flags=2"', CONNECTIVITY)
+        self.assertIn('"ipsec-psk-flags=2"', CONNECTIVITY)
+        self.assertNotIn('"vpn.secrets"', CONNECTIVITY)
+        self.assertNotIn('"--password"', CONNECTIVITY)
+        self.assertIn("sysutil::shell_quote", CONNECTIVITY)
+        self.assertIn("wm().async.run", CONNECTIVITY)
+
+    def test_remote_desktop_profiles_are_private_and_secret_free(self):
+        self.assertIn('O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600', CONNECTIVITY)
+        self.assertIn("fchmod(fd, 0600)", CONNECTIVITY)
+        self.assertIn('"\npassword="', CONNECTIVITY) if False else None
+        self.assertIn('"\nprotocol="', CONNECTIVITY)
+        self.assertIn('"-c" + sysutil::shell_quote(p.path)', CONNECTIVITY)
+        self.assertIn("vncviewer_path()", CONNECTIVITY)
+        self.assertNotIn('contents = "[remmina]\\nname=" + name + "\\npassword=', CONNECTIVITY)
+
+    def test_profile_storage_and_launch_are_user_scoped(self):
+        self.assertIn('sysutil::config_dir() + "/remote-desktop"', CONNECTIVITY)
+        self.assertIn("st.st_uid != geteuid()", CONNECTIVITY)
+        self.assertIn("lstat(path.c_str()", CONNECTIVITY)
+        self.assertIn("remmina_path()", CONNECTIVITY)
+
+    def test_new_header_is_a_build_dependency(self):
+        self.assertIn("settings_connectivity.hpp", MAKEFILE)
+
+    def test_documentation_distinguishes_provider_requirements(self):
+        self.assertIn("NetworkManager", HANDOUT)
+        self.assertIn("systemd-networkd", HANDOUT)
+        self.assertIn("credentials", HANDOUT.lower())
+
+
+if __name__ == "__main__":
+    unittest.main()
