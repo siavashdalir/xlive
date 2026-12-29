@@ -1,0 +1,637 @@
+// settings_connectivity.hpp - VPN and Remote Desktop controls for Xlight Settings.
+#pragma once
+
+#include <X11/Xlib.h>
+#include <algorithm>
+#include <cerrno>
+#include <cctype>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <dirent.h>
+#include <fcntl.h>
+#include <fstream>
+#include <functional>
+#include <sstream>
+#include <string>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <vector>
+
+#include "framework.hpp"
+#include "sys_utils.hpp"
+#include "wm_types.hpp"
+
+class ConnectivityPanel {
+public:
+    enum class Mode { Vpn, RemoteDesktop };
+    std::function<void()> on_redraw;
+
+    ConnectivityPanel() {
+        vpn_name_.set_placeholder("Connection name");
+        vpn_gateway_.set_placeholder("VPN server / gateway");
+        vpn_user_.set_placeholder("Username (optional)");
+        vpn_file_.set_placeholder("/path/to/client.conf (OpenVPN / WireGuard)");
+        remote_name_.set_placeholder("Connection name");
+        remote_host_.set_placeholder("Hostname or IP address");
+        remote_port_.set_placeholder("Port (3389 RDP / 5900 VNC)");
+        remote_user_.set_placeholder("Username (optional)");
+        for (fw::InputBox* input : all_inputs()) {
+            input->on_redraw = [this]() { redraw(); };
+        }
+    }
+
+    void open(Mode mode) {
+        reset();
+        mode_ = mode;
+        if (mode_ == Mode::Vpn) refresh_vpn();
+        else load_remote_profiles();
+        redraw();
+    }
+
+    void reset() {
+        for (fw::InputBox* input : all_inputs()) {
+            input->set_focused(false);
+            input->clear(false);
+        }
+        hover_ = -1;
+        list_scroll_ = 0;
+        vpn_profiles_.clear();
+        remote_profiles_.clear();
+        row_primary_.clear();
+        row_delete_.clear();
+        status_.clear();
+        busy_ = false;
+    }
+
+    void draw(cairo_t* cr, int w, int h) {
+        fw::Cairo c(cr);
+        const auto& t = theme::active_tokens();
+        c.text(16, 28, mode_ == Mode::Vpn ? "VPN connections" : "Remote desktop connections",
+               17, t.text_primary, true);
+        c.text(16, 49, mode_ == Mode::Vpn
+            ? "Manage NetworkManager VPN profiles without changing your current network provider."
+            : "Save connection details locally and launch the upstream remote desktop client.",
+            10.5, t.text_secondary);
+
+        if (mode_ == Mode::Vpn) draw_vpn(cr, w, h);
+        else draw_remote(cr, w, h);
+    }
+
+    bool on_motion(int x, int y) {
+        int next = -1;
+        if (protocol_rect_.contains(x, y)) next = 1;
+        else if (add_rect_.contains(x, y)) next = 2;
+        else if (refresh_rect_.contains(x, y)) next = 3;
+        for (size_t i = 0; i < row_primary_.size(); ++i) {
+            if (row_primary_[i].contains(x, y)) next = 10 + (int)i;
+            if (row_delete_[i].contains(x, y)) next = 100 + (int)i;
+        }
+        if (next != hover_) { hover_ = next; redraw(); return true; }
+        return false;
+    }
+
+    bool handle_xevent(Window win, XEvent& ev) {
+        if (ev.type == SelectionRequest || ev.type == SelectionNotify || ev.type == SelectionClear) {
+            for (fw::InputBox* input : active_inputs())
+                if (input->handle_xevent(wm().dpy, win, ev)) return true;
+            return false;
+        }
+        if (ev.type == KeyPress) {
+            for (fw::InputBox* input : active_inputs())
+                if (input->is_focused() && input->handle_xevent(wm().dpy, win, ev)) return true;
+            return false;
+        }
+        if (ev.type == MotionNotify) {
+            for (fw::InputBox* input : active_inputs())
+                if (input->handle_xevent(wm().dpy, win, ev)) return true;
+            return on_motion(ev.xmotion.x, ev.xmotion.y);
+        }
+        if (ev.type == ButtonRelease) {
+            for (fw::InputBox* input : active_inputs())
+                if (input->handle_xevent(wm().dpy, win, ev)) return true;
+            return false;
+        }
+        if (ev.type != ButtonPress) return false;
+        const int x = ev.xbutton.x, y = ev.xbutton.y;
+        if ((ev.xbutton.button == Button4 || ev.xbutton.button == Button5) &&
+            list_rect_.contains(x, y)) {
+            const int count = mode_ == Mode::Vpn ? (int)vpn_profiles_.size() : (int)remote_profiles_.size();
+            list_scroll_ = std::clamp(list_scroll_ + (ev.xbutton.button == Button4 ? -1 : 1),
+                                      0, std::max(0, count - visible_rows_));
+            redraw();
+            return true;
+        }
+        for (fw::InputBox* input : active_inputs()) {
+            if (input->rect().contains(x, y)) {
+                focus_input(input);
+                return input->handle_xevent(wm().dpy, win, ev);
+            }
+        }
+        if (ev.xbutton.button == Button1) {
+            focus_input(nullptr);
+            return on_click(x, y);
+        }
+        return false;
+    }
+
+    bool on_click(int x, int y) {
+        if (protocol_rect_.contains(x, y)) {
+            if (mode_ == Mode::Vpn) vpn_protocol_ = (vpn_protocol_ + 1) % 5;
+            else remote_protocol_ = (remote_protocol_ + 1) % 2;
+            redraw();
+            return true;
+        }
+        if (refresh_rect_.contains(x, y) && mode_ == Mode::Vpn) {
+            refresh_vpn();
+            return true;
+        }
+        if (add_rect_.contains(x, y)) {
+            if (mode_ == Mode::Vpn) add_vpn_profile();
+            else add_remote_profile();
+            return true;
+        }
+        if (mode_ == Mode::Vpn) {
+            for (size_t i = 0; i < vpn_profiles_.size(); ++i) {
+                if (row_primary_[i].contains(x, y)) {
+                    const auto p = vpn_profiles_[i];
+                    if (p.active) vpn_down(p.uuid);
+                    else vpn_up(p.uuid);
+                    return true;
+                }
+                if (row_delete_[i].contains(x, y)) {
+                    delete_vpn(vpn_profiles_[i].uuid);
+                    return true;
+                }
+            }
+        } else {
+            for (size_t i = 0; i < remote_profiles_.size(); ++i) {
+                if (row_primary_[i].contains(x, y)) { launch_remote(remote_profiles_[i]); return true; }
+                if (row_delete_[i].contains(x, y)) { delete_remote(i); return true; }
+            }
+        }
+        return false;
+    }
+
+private:
+    struct VpnProfile { std::string name, uuid, type; bool active = false; };
+    struct RemoteProfile {
+        std::string name, protocol, host, port, username, path;
+    };
+
+    Mode mode_ = Mode::Vpn;
+    int hover_ = -1, list_scroll_ = 0, visible_rows_ = 5;
+    int vpn_protocol_ = 0, remote_protocol_ = 0;
+    bool busy_ = false;
+    std::string status_;
+    fw::InputBox vpn_name_, vpn_gateway_, vpn_user_, vpn_file_;
+    fw::InputBox remote_name_, remote_host_, remote_port_, remote_user_;
+    ui::Rect protocol_rect_{}, add_rect_{}, refresh_rect_{}, list_rect_{};
+    std::vector<ui::Rect> row_primary_, row_delete_;
+    std::vector<VpnProfile> vpn_profiles_;
+    std::vector<RemoteProfile> remote_profiles_;
+
+    static const char* vpn_protocol_name(int i) {
+        static const char* names[] = {"L2TP / IPsec", "OpenVPN import", "WireGuard import",
+                                      "IKEv2 / strongSwan", "OpenConnect"};
+        return names[std::clamp(i, 0, 4)];
+    }
+    static const char* vpn_type(int i) {
+        static const char* names[] = {"l2tp", "openvpn", "wireguard", "strongswan", "openconnect"};
+        return names[std::clamp(i, 0, 4)];
+    }
+    static const char* remote_protocol_name(int i) { return i == 0 ? "RDP" : "VNC"; }
+    static const char* remote_protocol(int i) { return i == 0 ? "RDP" : "VNC"; }
+
+    std::vector<fw::InputBox*> all_inputs() {
+        return {&vpn_name_, &vpn_gateway_, &vpn_user_, &vpn_file_,
+                &remote_name_, &remote_host_, &remote_port_, &remote_user_};
+    }
+    std::vector<fw::InputBox*> active_inputs() {
+        return mode_ == Mode::Vpn
+            ? std::vector<fw::InputBox*>{&vpn_name_, &vpn_gateway_, &vpn_user_, &vpn_file_}
+            : std::vector<fw::InputBox*>{&remote_name_, &remote_host_, &remote_port_, &remote_user_};
+    }
+    void redraw() { if (on_redraw) on_redraw(); }
+    void focus_input(fw::InputBox* selected) {
+        for (fw::InputBox* input : active_inputs()) input->set_focused(input == selected);
+    }
+
+    static void draw_button(fw::Cairo& c, const ui::Rect& r, const std::string& label,
+                            bool hover, bool primary = false) {
+        const auto& t = theme::active_tokens();
+        c.fill_stroke_rounded_rect(r.x, r.y, r.w, r.h, 6,
+            primary ? (hover ? t.accent_hover : t.accent) : (hover ? t.surface_hover : t.surface_card),
+            primary ? t.accent : t.border, 1);
+        c.text(r.x + r.w / 2.0, r.y + r.h / 2.0 + 4, label, 10.5,
+               primary ? t.on_accent : t.text_primary, true, 0.5);
+    }
+    static void draw_input(fw::Cairo& c, fw::InputBox& input, const ui::Rect& r,
+                           const char* label) {
+        const auto& t = theme::active_tokens();
+        c.text(r.x, r.y - 5, label, 9.5, t.text_secondary);
+        input.set_rect(r);
+        input.draw(c.raw());
+    }
+    void draw_status(fw::Cairo& c, int y, int w) {
+        const auto& t = theme::active_tokens();
+        if (!status_.empty()) c.text(16, y, status_, 9.5, t.text_secondary);
+        if (busy_) c.text(w - 90, y, "Working...", 9.5, t.accent);
+    }
+
+    void draw_vpn(cairo_t* cr, int w, int h) {
+        fw::Cairo c(cr);
+        const auto& t = theme::active_tokens();
+        protocol_rect_ = {16, 67, 178, 30};
+        draw_button(c, protocol_rect_, std::string("Protocol: ") + vpn_protocol_name(vpn_protocol_),
+                    hover_ == 1);
+        draw_input(c, vpn_name_, {16, 124, 198, 32}, "PROFILE NAME");
+        draw_input(c, vpn_gateway_, {228, 124, 248, 32},
+                   vpn_protocol_ == 1 || vpn_protocol_ == 2 ? "IMPORT CONFIGURATION FILE" : "VPN SERVER / GATEWAY");
+        draw_input(c, vpn_user_, {16, 181, 198, 32}, "USERNAME");
+        if (vpn_protocol_ == 1 || vpn_protocol_ == 2)
+            draw_input(c, vpn_file_, {228, 181, 360, 32}, "CONFIG FILE PATH");
+        else
+            c.text(228, 197, "Credentials are requested by the VPN secret agent.", 9.5, t.text_muted);
+        add_rect_ = {16, 222, 112, 30};
+        refresh_rect_ = {136, 222, 100, 30};
+        draw_button(c, add_rect_, "Add VPN", hover_ == 2, true);
+        draw_button(c, refresh_rect_, "Refresh", hover_ == 3);
+        c.text(16, 272, status_, 9.5, t.text_secondary);
+        c.text(16, 300, "SAVED VPN CONNECTIONS", 9.5, t.text_muted, true);
+        list_rect_ = {16, 310, w - 32, std::max(100, h - 322)};
+        draw_vpn_rows(c, w, h);
+    }
+
+    void draw_vpn_rows(fw::Cairo& c, int w, int h) {
+        const auto& t = theme::active_tokens();
+        row_primary_.clear(); row_delete_.clear();
+        const int y0 = 316, row_h = 38;
+        visible_rows_ = std::max(1, std::min(6, (h - y0 - 12) / row_h));
+        for (int r = 0; r < visible_rows_; ++r) {
+            const int i = list_scroll_ + r;
+            if (i >= (int)vpn_profiles_.size()) break;
+            const auto& p = vpn_profiles_[(size_t)i];
+            ui::Rect row{16, y0 + r * row_h, w - 32, 34};
+            c.fill_stroke_rounded_rect(row.x, row.y, row.w, row.h, 5,
+                p.active ? t.surface_selected : t.surface_card, t.border, 1);
+            c.text(row.x + 10, row.y + 22, p.name + "  (" + p.type + ")",
+                   10.5, t.text_primary, p.active);
+            ui::Rect primary{row.x + row.w - 154, row.y + 4, 78, 26};
+            ui::Rect del{row.x + row.w - 68, row.y + 4, 58, 26};
+            row_primary_.push_back(primary); row_delete_.push_back(del);
+            draw_button(c, primary, p.active ? "Disconnect" : "Connect", hover_ == 10 + i,
+                        !p.active);
+            draw_button(c, del, "Remove", hover_ == 100 + i);
+        }
+        if (vpn_profiles_.empty()) c.text(18, y0 + 24, "No saved VPN profiles. Add one above or import an existing profile.", 10, t.text_muted);
+    }
+
+    void draw_remote(cairo_t* cr, int w, int h) {
+        fw::Cairo c(cr);
+        const auto& t = theme::active_tokens();
+        protocol_rect_ = {16, 67, 100, 30};
+        draw_button(c, protocol_rect_, std::string("Protocol: ") + remote_protocol_name(remote_protocol_),
+                    hover_ == 1);
+        draw_input(c, remote_name_, {16, 124, 198, 32}, "PROFILE NAME");
+        draw_input(c, remote_host_, {228, 124, 248, 32}, "HOSTNAME / IP");
+        draw_input(c, remote_port_, {490, 124, 90, 32}, "PORT");
+        draw_input(c, remote_user_, {16, 181, 198, 32}, "USERNAME (OPTIONAL)");
+        c.text(228, 197, "Passwords are entered in Remmina / VNC Viewer, not saved here.", 9.5, t.text_muted);
+        add_rect_ = {16, 222, 138, 30};
+        refresh_rect_ = {};
+        draw_button(c, add_rect_, "Save connection", hover_ == 2, true);
+        c.text(16, 272, status_, 9.5, t.text_secondary);
+        c.text(16, 300, "SAVED REMOTE DESKTOP CONNECTIONS", 9.5, t.text_muted, true);
+        list_rect_ = {16, 310, w - 32, std::max(100, h - 322)};
+        draw_remote_rows(c, w, h);
+    }
+
+    void draw_remote_rows(fw::Cairo& c, int w, int h) {
+        const auto& t = theme::active_tokens();
+        row_primary_.clear(); row_delete_.clear();
+        const int y0 = 316, row_h = 38;
+        visible_rows_ = std::max(1, std::min(6, (h - y0 - 12) / row_h));
+        for (int r = 0; r < visible_rows_; ++r) {
+            const int i = list_scroll_ + r;
+            if (i >= (int)remote_profiles_.size()) break;
+            const auto& p = remote_profiles_[(size_t)i];
+            ui::Rect row{16, y0 + r * row_h, w - 32, 34};
+            c.fill_stroke_rounded_rect(row.x, row.y, row.w, row.h, 5, t.surface_card, t.border, 1);
+            c.text(row.x + 10, row.y + 22,
+                   p.name + "  (" + p.protocol + ")  " + p.host + ":" + p.port,
+                   10.5, t.text_primary, true);
+            ui::Rect primary{row.x + row.w - 154, row.y + 4, 78, 26};
+            ui::Rect del{row.x + row.w - 68, row.y + 4, 58, 26};
+            row_primary_.push_back(primary); row_delete_.push_back(del);
+            draw_button(c, primary, "Connect", hover_ == 10 + i, true);
+            draw_button(c, del, "Remove", hover_ == 100 + i);
+        }
+        if (remote_profiles_.empty()) c.text(18, y0 + 24, "No saved remote desktop connections yet.", 10, t.text_muted);
+    }
+
+    static std::string nmcli_path() {
+        const char* paths[] = {"/usr/bin/nmcli", "/bin/nmcli", "/usr/sbin/nmcli", "/usr/local/bin/nmcli"};
+        for (const char* p : paths) if (access(p, X_OK) == 0) return p;
+        return {};
+    }
+    static std::string remmina_path() {
+        const char* paths[] = {"/usr/bin/remmina", "/bin/remmina", "/usr/local/bin/remmina"};
+        for (const char* p : paths) if (access(p, X_OK) == 0) return p;
+        return {};
+    }
+    static std::string vncviewer_path() {
+        const char* paths[] = {"/usr/bin/vncviewer", "/usr/bin/xtigervncviewer", "/usr/local/bin/vncviewer"};
+        for (const char* p : paths) if (access(p, X_OK) == 0) return p;
+        return {};
+    }
+    static std::string join_args(const std::vector<std::string>& args) {
+        std::string command;
+        for (const auto& arg : args) {
+            if (!command.empty()) command += " ";
+            command += sysutil::shell_quote(arg);
+        }
+        return command;
+    }
+    void run_command(const std::vector<std::string>& args,
+                     std::function<void(bool, const std::string&)> completion) {
+        if (args.empty()) { if (completion) completion(false, "No command was supplied."); return; }
+        const std::string command = join_args(args) +
+            " 2>&1; rc=$?; printf '\\n__XLIVE_RC=%d__\\n' \"$rc\"";
+        if (!wm().async.run(command, [completion = std::move(completion)](const std::string& output) {
+            const std::string marker = "__XLIVE_RC=";
+            size_t p = output.rfind(marker);
+            if (p == std::string::npos) { if (completion) completion(false, output); return; }
+            int rc = std::atoi(output.c_str() + p + marker.size());
+            std::string detail = output.substr(0, p);
+            while (!detail.empty() && (detail.back() == '\n' || detail.back() == '\r')) detail.pop_back();
+            if (completion) completion(rc == 0, detail);
+        })) {
+            if (completion) completion(false, "Could not start the operation.");
+        }
+    }
+
+    static std::vector<std::string> split_escaped(const std::string& line) {
+        std::vector<std::string> fields(1);
+        bool escaped = false;
+        for (char ch : line) {
+            if (escaped) { fields.back().push_back(ch); escaped = false; }
+            else if (ch == '\\') escaped = true;
+            else if (ch == ':') fields.emplace_back();
+            else fields.back().push_back(ch);
+        }
+        if (escaped) fields.back().push_back('\\');
+        return fields;
+    }
+    void refresh_vpn() {
+        const std::string nm = nmcli_path();
+        if (nm.empty()) {
+            vpn_profiles_.clear();
+            status_ = "NetworkManager (nmcli) is not installed. Xlight will not replace your current network provider.";
+            redraw();
+            return;
+        }
+        busy_ = true; status_ = "Reading saved VPN profiles..."; redraw();
+        run_command({nm, "--terse", "--escape", "yes", "--fields", "NAME,UUID,TYPE", "connection", "show"},
+            [this, nm](bool ok, const std::string& output) {
+                busy_ = false;
+                if (!ok) { status_ = output.empty() ? "Could not read NetworkManager profiles." : output; redraw(); return; }
+                vpn_profiles_.clear();
+                std::istringstream lines(output);
+                std::string line;
+                while (std::getline(lines, line)) {
+                    auto f = split_escaped(line);
+                    if (f.size() < 3) continue;
+                    std::string type = f[2];
+                    std::transform(type.begin(), type.end(), type.begin(), [](unsigned char c){ return (char)std::tolower(c); });
+                    if (type == "vpn" && !f[1].empty()) vpn_profiles_.push_back({f[0], f[1], type, false});
+                }
+                run_command({nm, "--terse", "--escape", "yes", "--fields", "UUID", "connection", "show", "--active"},
+                    [this](bool active_ok, const std::string& active_output) {
+                        if (active_ok) {
+                            std::istringstream active_lines(active_output); std::string uuid;
+                            while (std::getline(active_lines, uuid)) {
+                                uuid = sysutil::trim(uuid);
+                                for (auto& p : vpn_profiles_) if (p.uuid == uuid) p.active = true;
+                            }
+                        }
+                        status_ = vpn_profiles_.empty()
+                            ? "No saved VPN profiles. Choose a protocol above to create or import one."
+                            : std::to_string(vpn_profiles_.size()) + " saved VPN profile(s) found.";
+                        list_scroll_ = 0; redraw();
+                    });
+            });
+    }
+
+    void add_vpn_profile() {
+        if (busy_) return;
+        const std::string nm = nmcli_path();
+        if (nm.empty()) { status_ = "NetworkManager is required for profile management; no network manager was installed or changed."; redraw(); return; }
+        const std::string name = sysutil::trim(vpn_name_.text());
+        const std::string gateway = sysutil::trim(vpn_gateway_.text());
+        const std::string user = sysutil::trim(vpn_user_.text());
+        if (name.empty() || name.size() > 80 || name.find_first_of("\r\n") != std::string::npos) {
+            status_ = "Enter a valid connection name."; redraw(); return;
+        }
+        std::vector<std::string> args;
+        if (vpn_protocol_ == 1 || vpn_protocol_ == 2) {
+            const std::string path = sysutil::trim(vpn_file_.text());
+            struct stat st{};
+            if (path.empty() || stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || access(path.c_str(), R_OK) != 0) {
+                status_ = "Select a readable regular configuration file."; redraw(); return;
+            }
+            args = {nm, "connection", "import", "type", vpn_protocol_ == 1 ? "openvpn" : "wireguard", "file", path};
+        } else {
+            if (gateway.empty() || gateway.size() > 253 ||
+                gateway.find_first_of("\r\n\t ,") != std::string::npos) {
+                status_ = "Enter a valid VPN gateway hostname or IP address."; redraw(); return;
+            }
+            std::string data;
+            std::string type = vpn_type(vpn_protocol_);
+            if (vpn_protocol_ == 0) {
+                data = "gateway=" + gateway + ",user=" + user +
+                       ",ipsec-enabled=yes,ipsec-psk-flags=2,password-flags=2";
+            } else if (vpn_protocol_ == 3) {
+                data = "address=" + gateway + ",method=eap,user=" + user + ",virtual=yes";
+            } else {
+                data = "gateway=" + gateway + ",user=" + user + ",password-flags=2";
+            }
+            args = {nm, "connection", "add", "type", "vpn", "con-name", name,
+                    "ifname", "--", "vpn-type", type, "vpn.data", data};
+        }
+        busy_ = true; status_ = "Creating VPN profile..."; redraw();
+        run_command(args, [this](bool ok, const std::string& detail) {
+            busy_ = false;
+            status_ = ok ? "VPN profile created. Activate it from the saved connections list." :
+                           (detail.empty() ? "Could not create the VPN profile." : detail);
+            if (ok) {
+                vpn_name_.clear(false); vpn_gateway_.clear(false); vpn_user_.clear(false); vpn_file_.clear(false);
+                refresh_vpn();
+            } else redraw();
+        });
+    }
+
+    void vpn_up(const std::string& uuid) {
+        const std::string nm = nmcli_path();
+        if (nm.empty()) return;
+        busy_ = true; status_ = "Connecting VPN..."; redraw();
+        run_command({nm, "--wait", "45", "connection", "up", "uuid", uuid},
+            [this](bool ok, const std::string& detail) {
+                busy_ = false;
+                status_ = ok ? "VPN connected." : (detail.empty() ? "VPN connection failed. Check the VPN plugin and credentials." : detail);
+                refresh_vpn();
+            });
+    }
+    void vpn_down(const std::string& uuid) {
+        const std::string nm = nmcli_path();
+        if (nm.empty()) return;
+        busy_ = true; status_ = "Disconnecting VPN..."; redraw();
+        run_command({nm, "connection", "down", "uuid", uuid},
+            [this](bool ok, const std::string& detail) {
+                busy_ = false; status_ = ok ? "VPN disconnected." : detail; refresh_vpn();
+            });
+    }
+    void delete_vpn(const std::string& uuid) {
+        const std::string nm = nmcli_path();
+        if (nm.empty()) return;
+        busy_ = true; status_ = "Removing VPN profile..."; redraw();
+        run_command({nm, "connection", "delete", "uuid", uuid},
+            [this](bool ok, const std::string& detail) {
+                busy_ = false; status_ = ok ? "VPN profile removed." : detail; refresh_vpn();
+            });
+    }
+
+    static bool safe_profile_text(const std::string& s, size_t max_len) {
+        return !s.empty() && s.size() <= max_len &&
+               s.find('\0') == std::string::npos &&
+               s.find('\r') == std::string::npos &&
+               s.find('\n') == std::string::npos;
+    }
+    static std::string safe_component(const std::string& s) {
+        std::string out;
+        for (unsigned char c : s) {
+            if (std::isalnum(c) || c == '-' || c == '_') out.push_back((char)c);
+            else if (c == ' ' && !out.empty() && out.back() != '-') out.push_back('-');
+            if (out.size() >= 48) break;
+        }
+        while (!out.empty() && out.back() == '-') out.pop_back();
+        return out.empty() ? "connection" : out;
+    }
+    static std::string remote_dir() {
+        std::string dir = sysutil::config_dir() + "/remote-desktop";
+        mkdir(dir.c_str(), 0700);
+        chmod(dir.c_str(), 0700);
+        return dir;
+    }
+    void load_remote_profiles() {
+        remote_profiles_.clear();
+        const std::string dir = remote_dir();
+        DIR* d = opendir(dir.c_str());
+        if (!d) { status_ = "Could not open the Xlight remote-desktop profile directory."; redraw(); return; }
+        while (dirent* ent = readdir(d)) {
+            const std::string file = ent->d_name;
+            if (file.size() < 9 || file.rfind("xlight-", 0) != 0 ||
+                file.substr(file.size() - 8) != ".remmina") continue;
+            const std::string path = dir + "/" + file;
+            struct stat st{};
+            if (lstat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != geteuid()) continue;
+            std::ifstream in(path);
+            if (!in) continue;
+            RemoteProfile p; p.path = path;
+            std::string line;
+            while (std::getline(in, line)) {
+                size_t eq = line.find('=');
+                if (eq == std::string::npos) continue;
+                std::string key = line.substr(0, eq), val = line.substr(eq + 1);
+                if (key == "name") p.name = val;
+                else if (key == "protocol") p.protocol = val;
+                else if (key == "server") {
+                    size_t colon = val.rfind(':');
+                    if (colon != std::string::npos) { p.host = val.substr(0, colon); p.port = val.substr(colon + 1); }
+                } else if (key == "username") p.username = val;
+            }
+            if ((p.protocol == "RDP" || p.protocol == "VNC") && !p.host.empty()) remote_profiles_.push_back(std::move(p));
+        }
+        closedir(d);
+        std::sort(remote_profiles_.begin(), remote_profiles_.end(), [](const auto& a, const auto& b) { return a.name < b.name; });
+        status_ = remote_profiles_.empty() ? "No saved remote desktop connections yet." :
+                  std::to_string(remote_profiles_.size()) + " saved connection(s).";
+        list_scroll_ = 0; redraw();
+    }
+    void add_remote_profile() {
+        const std::string name = sysutil::trim(remote_name_.text());
+        const std::string host = sysutil::trim(remote_host_.text());
+        const std::string user = sysutil::trim(remote_user_.text());
+        std::string port = sysutil::trim(remote_port_.text());
+        if (port.empty()) port = remote_protocol_ == 0 ? "3389" : "5900";
+        char* end = nullptr;
+        long port_num = std::strtol(port.c_str(), &end, 10);
+        if (!safe_profile_text(name, 80) || !safe_profile_text(host, 253) ||
+            host.find_first_of(" \t/\\\r\n") != std::string::npos ||
+            (!user.empty() && !safe_profile_text(user, 128)) ||
+            end == port.c_str() || *end != '\0' || port_num < 1 || port_num > 65535) {
+            status_ = "Enter a valid name, host, optional username and TCP port."; redraw(); return;
+        }
+        RemoteProfile p;
+        p.name = name; p.protocol = remote_protocol(remote_protocol_);
+        p.host = host; p.port = port; p.username = user;
+        const std::string dir = remote_dir();
+        std::string base = "xlight-" + safe_component(name);
+        p.path = dir + "/" + base + ".remmina";
+        for (int n = 2; access(p.path.c_str(), F_OK) == 0; ++n)
+            p.path = dir + "/" + base + "-" + std::to_string(n) + ".remmina";
+        std::string server = host;
+        if (host.find(':') != std::string::npos && host.front() != '[') server = "[" + host + "]";
+        server += ":" + port;
+        std::string contents = "[remmina]\nname=" + name + "\nprotocol=" + p.protocol +
+            "\nserver=" + server + "\nusername=" + user + "\n";
+        int fd = open(p.path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+        if (fd < 0) { status_ = "Could not safely create the profile file."; redraw(); return; }
+        fchmod(fd, 0600);
+        size_t off = 0;
+        bool ok = true;
+        while (off < contents.size()) {
+            ssize_t n = write(fd, contents.data() + off, contents.size() - off);
+            if (n < 0) { if (errno == EINTR) continue; ok = false; break; }
+            off += (size_t)n;
+        }
+        if (fsync(fd) != 0) ok = false;
+        close(fd);
+        if (!ok) { unlink(p.path.c_str()); status_ = "Could not write the connection profile."; redraw(); return; }
+        remote_profiles_.push_back(std::move(p));
+        remote_name_.clear(false); remote_host_.clear(false); remote_port_.clear(false); remote_user_.clear(false);
+        status_ = "Connection saved. Connect to launch Remmina or TigerVNC Viewer.";
+        redraw();
+    }
+    void launch_remote(const RemoteProfile& p) {
+        if (p.protocol == "RDP") {
+            const std::string remmina = remmina_path();
+            if (remmina.empty()) { status_ = "Remmina is not installed. Run make to install the remote desktop client."; redraw(); return; }
+            wm().async.run(sysutil::shell_quote(remmina) + " -c " + sysutil::shell_quote(p.path),
+                [this](const std::string&) {});
+        } else {
+            const std::string viewer = vncviewer_path();
+            if (viewer.empty()) {
+                const std::string remmina = remmina_path();
+                if (remmina.empty()) { status_ = "Install Remmina or TigerVNC Viewer to connect to VNC servers."; redraw(); return; }
+                wm().async.run(sysutil::shell_quote(remmina) + " -c " + sysutil::shell_quote(p.path),
+                    [this](const std::string&) {});
+            } else {
+                std::string target = p.host.find(':') != std::string::npos && p.host.front() != '['
+                    ? "[" + p.host + "]:" + p.port : p.host + ":" + p.port;
+                wm().async.run(sysutil::shell_quote(viewer) + " " + sysutil::shell_quote(target),
+                    [this](const std::string&) {});
+            }
+        }
+        status_ = "Launching " + p.protocol + " connection. Enter credentials in the client.";
+        redraw();
+    }
+    void delete_remote(size_t index) {
+        if (index >= remote_profiles_.size()) return;
+        const std::string path = remote_profiles_[index].path;
+        if (unlink(path.c_str()) != 0) { status_ = "Could not remove the saved profile."; redraw(); return; }
+        remote_profiles_.erase(remote_profiles_.begin() + (long)index);
+        status_ = "Remote desktop profile removed.";
+        redraw();
+    }
+};
