@@ -375,23 +375,27 @@ private:
     }
 
     void on_record_key_press(XKeyEvent& e) {
-        unsigned int mods = shortcuts::normalize_mods(e.state);
-        KeySym ks = shortcuts::keycode_to_sym(wm().dpy, e.keycode);
-        if (ks == NoSymbol) return;
+        if (!e.keycode) return;
+        const unsigned int mods = shortcuts::normalize_mods(e.state);
+        const KeySym modifier_ks = shortcuts::modifier_keysym_for_keycode(wm().dpy, e.keycode);
+        const KeySym ks = modifier_ks != NoSymbol
+            ? modifier_ks : shortcuts::keycode_to_sym(wm().dpy, e.keycode);
         if (ks == XK_Escape && mods == 0) {
             status_msg = "Cancelled";
             stop_recording();
             redraw();
             return;
         }
-        if (shortcuts::is_modifier_keysym(ks)) {
+        if (modifier_ks != NoSymbol) {
             rec_mod_pending = true;
             rec_mod_kc = e.keycode;
-            rec_mod_trig = {shortcuts::TriggerKind::Key, mods, ks, 0};
+            rec_mod_trig = {shortcuts::TriggerKind::Key, mods, modifier_ks, 0, e.keycode};
             return;
         }
         rec_mod_pending = false;
-        commit_trigger({shortcuts::TriggerKind::Key, mods, ks, 0});
+        // Keep the physical keycode so a shortcut recorded in Persian (or any
+        // other active group) remains bound to the same physical key later.
+        commit_trigger({shortcuts::TriggerKind::Key, mods, ks, 0, e.keycode});
     }
 
     void on_record_key_release(XKeyEvent& e) {
