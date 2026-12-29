@@ -112,6 +112,22 @@ install_pulseaudio_fallback() {
     fi
 }
 
+# The output selector uses pactl for a stable cross-PipeWire/PulseAudio
+# device list and default-sink API. Install only the client utilities; do not
+# replace or enable a PulseAudio server on PipeWire hosts.
+ensure_pactl_client() {
+    command -v pactl >/dev/null 2>&1 && return 0
+    log "pactl client is missing; installing audio output selection utilities."
+    if command -v apt-get >/dev/null 2>&1; then run_root apt-get update && run_root apt-get install -y pulseaudio-utils
+    elif command -v pacman >/dev/null 2>&1; then run_root pacman -S --needed --noconfirm libpulse
+    elif command -v dnf >/dev/null 2>&1; then run_root dnf install -y pulseaudio-utils
+    elif command -v zypper >/dev/null 2>&1; then run_root zypper install -y pulseaudio-utils
+    elif command -v apk >/dev/null 2>&1; then run_root apk add pulseaudio-utils
+    else log "WARNING: install pactl client utilities manually to enable output selection."; return 0
+    fi
+}
+ensure_pactl_client || log "WARNING: pactl client installation failed; output selection may be unavailable."
+
 # Preserve a server that actually answers in the target user's session.
 if detected=$(active_audio_stack); then
     log "detected active $detected audio stack; leaving host configuration unchanged."
