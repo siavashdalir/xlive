@@ -101,11 +101,13 @@ class AudioBootstrapTests(unittest.TestCase):
 
     def test_pipewire_native_and_pulse_compatibility_output_paths_exist(self):
         popup = (ROOT / "popup_volume.hpp").read_text(encoding="utf-8")
-        self.assertIn('name.rfind("wpctl:", 0)', popup)
+        self.assertIn('key.rfind("wpctl:", 0)', popup)
         self.assertIn('sink.key == key', popup)
         self.assertIn('Sink sink{display, id, "wpctl:" + node_name}', popup)
         self.assertIn('property_value(inspect, "node.description")', popup)
         self.assertNotIn('wpctl status -n 2>/dev/null', popup)
+        self.assertIn('sinks_.push_back({label, {}, sink_name})', popup)
+        self.assertIn('trimmed.rfind("Description:", 0)', popup)
         self.assertIn('sinks_.push_back({name, index, name})', popup)
         self.assertIn("ALSA/JACK-only sessions", popup)
 
