@@ -69,6 +69,42 @@ _xlight_restore_audio_output() {
         _xlight_audio_try=0
         while [ "$_xlight_audio_try" -lt 30 ]; do
             case "$_xlight_saved_sink" in
+                pwprofile\|*)
+                    _xlight_profile_target=${_xlight_saved_sink#pwprofile|}
+                    _xlight_profile_device=${_xlight_profile_target%%|*}
+                    _xlight_profile_index=${_xlight_profile_target#*|}
+                    case "$_xlight_profile_index" in
+                        ""|*[!0-9]*) _xlight_profile_index= ;;
+                    esac
+                    if [ -n "$_xlight_profile_device" ] && [ -n "$_xlight_profile_index" ] &&
+                       command -v wpctl >/dev/null 2>&1 && command -v pw-cli >/dev/null 2>&1; then
+                        _xlight_profile_id=$(
+                            wpctl status 2>/dev/null |
+                            awk '
+                                /Devices:/ { in_devices=1; next }
+                                /Sinks:/ { in_devices=0 }
+                                in_devices {
+                                    line=$0
+                                    sub(/^[^0-9]*/, "", line)
+                                    if (match(line, /^[0-9]+\\./))
+                                        print substr(line, 1, RLENGTH-1)
+                                }' |
+                            while IFS= read -r _xlight_candidate_id; do
+                                _xlight_candidate_name=$(wpctl inspect "$_xlight_candidate_id" 2>/dev/null |
+                                    sed -n 's/^[[:space:]]*device.name = "\\(.*\\)"[[:space:]]*$/\\1/p' | sed -n '1p')
+                                if [ "$_xlight_candidate_name" = "$_xlight_profile_device" ]; then
+                                    printf '%s\\n' "$_xlight_candidate_id"
+                                    break
+                                fi
+                            done
+                        )
+                        if [ -n "$_xlight_profile_id" ] &&
+                           pw-cli set-param "$_xlight_profile_id" Profile \
+                               "{ index: $_xlight_profile_index, save: true }" >/dev/null 2>&1; then
+                            exit 0
+                        fi
+                    fi
+                    ;;
                 profile\|*)
                     _xlight_profile_target=${_xlight_saved_sink#profile|}
                     _xlight_profile_card=${_xlight_profile_target%%|*}
