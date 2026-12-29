@@ -76,12 +76,12 @@ _xlight_restore_audio_output() {
                             /Sinks:/ { in_sinks=1; next }
                             in_sinks {
                                 line=$0
-                                if (match(line, /[0-9]+\\./)) {
+                                if (match(line, /[0-9]+\./)) {
                                     id=substr(line, RSTART, RLENGTH-1)
                                     name=substr(line, RSTART+RLENGTH)
                                     sub(/^[[:space:]]*/, "", name)
-                                    sub(/[[:space:]]+\\[vol:.*/, "", name)
-                                    sub(/^\\*+[[:space:]]*/, "", name)
+                                    sub(/[[:space:]]+\[vol:.*/, "", name)
+                                    sub(/^\*+[[:space:]]*/, "", name)
                                     if (name == wanted) { print id; exit }
                                 }
                             }')
