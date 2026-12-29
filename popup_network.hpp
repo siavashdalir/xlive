@@ -293,8 +293,16 @@ private:
                 cmd += "for d in /sys/class/net/*; do "
                        "[ -d \"$d/wireless\" ] || continue; n=$(basename \"$d\"); "
                        "echo '===IWCTL==='; echo \"IFACE:$n\"; ";
-                if (rescan) cmd += "iwctl station \"$n\" scan >/dev/null 2>&1 || true; ";
-                cmd += "TERM=dumb iwctl station \"$n\" get-networks 2>/dev/null; done; ";
+                if (rescan) {
+                    cmd += "iwctl station \"$n\" scan >/dev/null 2>&1 || true; "
+                           "for pass in 1 2 3 4 5 6 7 8; do "
+                           "echo '===IWCTL==='; echo \"IFACE:$n\"; "
+                           "TERM=dumb iwctl station \"$n\" get-networks 2>/dev/null; sleep 1; done; ";
+                } else {
+                    cmd += "echo '===IWCTL==='; echo \"IFACE:$n\"; "
+                           "TERM=dumb iwctl station \"$n\" get-networks 2>/dev/null; ";
+                }
+                cmd += "done; ";
             } else if (wifi_manager == WifiType::ConnMan) {
                 if (rescan) cmd += "connmanctl scan wifi >/dev/null 2>&1 || true; ";
                 cmd += "echo '===CONNMAN==='; connmanctl services 2>/dev/null; ";
