@@ -146,41 +146,89 @@ private:
         for (char ch : value) { if (ch == '\'') out += "'\\''"; else out += ch; }
         return out + "'";
     }
+
+    static std::string property_value(const std::string& output, const std::string& key) {
+        std::istringstream lines(output);
+        std::string line;
+        const std::string marker = key + " = ";
+        while (std::getline(lines, line)) {
+            const auto pos = line.find(marker);
+            if (pos == std::string::npos) continue;
+            std::string value = line.substr(pos + marker.size());
+            const auto first = value.find_first_not_of(" \\t");
+            if (first == std::string::npos) return {};
+            value.erase(0, first);
+            const auto last = value.find_last_not_of(" \\t\\r");
+            value.erase(last + 1);
+            if (value.size() >= 2 && value.front() == '"' && value.back() == '"')
+                value = value.substr(1, value.size() - 2);
+            return value;
+        }
+        return {};
+    }
+
+    static std::string trim_line_value(std::string value) {
+        const auto first = value.find_first_not_of(" \\t");
+        if (first == std::string::npos) return {};
+        value.erase(0, first);
+        const auto last = value.find_last_not_of(" \\t\\r");
+        value.erase(last + 1);
+        return value;
+    }
     void refresh_sinks() {
         sinks_.clear();
         default_sink_.clear();
 
-        // Prefer native PipeWire discovery. wpctl status -n exposes stable node
-        // names alongside runtime IDs; never persist the runtime ID.
-        if (system("command -v wpctl >/dev/null 2>&1") == 0 &&
-            !sysutil::exec_sync("wpctl status 2>/dev/null").empty()) {
-            const std::string status = sysutil::exec_sync("wpctl status -n 2>/dev/null");
+        // PipeWire's normal status view displays node descriptions intended
+        // for people. Do not use --name here: it deliberately prints internal
+        // identifiers such as alsa_output.pci-0000_00_1b.0. These names are
+        // retained separately as stable selection keys.
+        if (system("command -v wpctl >/dev/null 2>&1") == 0) {
+            const std::string status = sysutil::exec_sync("wpctl status 2>/dev/null");
             std::istringstream input(status);
             std::string line;
             bool in_sinks = false;
             while (std::getline(input, line)) {
                 const bool is_default = line.find('*') != std::string::npos;
-                const auto first = line.find_first_not_of(" \t│├└─*");
+                const auto first = line.find_first_not_of(" \\t│├└─*");
                 if (first == std::string::npos) continue;
                 const std::string trimmed = line.substr(first);
                 if (trimmed.rfind("Sinks:", 0) == 0) { in_sinks = true; continue; }
                 if (!in_sinks) continue;
                 if (trimmed.find(':') != std::string::npos &&
                     trimmed.find('.') == std::string::npos) break;
+
                 size_t p = 0;
                 while (p < trimmed.size() && std::isdigit((unsigned char)trimmed[p])) ++p;
                 if (p == 0 || p >= trimmed.size() || trimmed[p] != '.') continue;
-                std::string id = trimmed.substr(0, p);
+                const std::string id = trimmed.substr(0, p);
                 size_t name_start = p + 1;
                 while (name_start < trimmed.size() && trimmed[name_start] == ' ') ++name_start;
-                std::string name = trimmed.substr(name_start);
-                const auto meta = name.find(" [vol:");
-                if (meta != std::string::npos) name.resize(meta);
-                if (name.empty()) continue;
-                if (is_default) {
-                    default_sink_ = "wpctl:" + name;
+                std::string display = trimmed.substr(name_start);
+                const auto meta = display.find(" [vol:");
+                if (meta != std::string::npos) display.resize(meta);
+                display = trim_line_value(display);
+                if (display.empty()) continue;
+
+                const std::string inspect = sysutil::exec_sync(
+                    ("wpctl inspect " + id + " 2>/dev/null").c_str());
+                std::string node_name = property_value(inspect, "node.name");
+                const std::string nick = property_value(inspect, "node.nick");
+                if (display == node_name || display.empty()) {
+                    const std::string description = property_value(inspect, "node.description");
+                    const std::string device_description = property_value(inspect, "device.description");
+                    const std::string profile = property_value(inspect, "device.profile.description");
+                    if (!description.empty()) display = description;
+                    else if (!device_description.empty() && !profile.empty())
+                        display = device_description + " — " + profile;
+                    else if (!device_description.empty()) display = device_description;
+                    else if (!nick.empty()) display = nick;
                 }
-                sinks_.push_back({name, id, "wpctl:" + name});
+                if (node_name.empty()) node_name = display;
+
+                Sink sink{display, id, "wpctl:" + node_name};
+                if (is_default) default_sink_ = sink.key;
+                sinks_.push_back(std::move(sink));
             }
             if (!sinks_.empty()) {
                 if (default_sink_.empty()) {
@@ -192,19 +240,44 @@ private:
             }
         }
 
-        // PulseAudio and PipeWire's pulse server share the pactl sink API.
+        // Native PulseAudio and PipeWire-Pulse: use each sink's Description
+        // for the visible label, and Name only as its routing identifier.
         if (system("command -v pactl >/dev/null 2>&1") == 0) {
-            std::istringstream input(sysutil::exec_sync("pactl list short sinks 2>/dev/null"));
-            std::string line;
+            const std::string listing = sysutil::exec_sync("pactl list sinks 2>/dev/null");
+            std::istringstream input(listing);
+            std::string line, sink_name, description;
+            auto add_sink = [&]() {
+                if (sink_name.empty()) return;
+                const std::string label = description.empty() ? sink_name : description;
+                sinks_.push_back({label, {}, sink_name});
+                sink_name.clear();
+                description.clear();
+            };
             while (std::getline(input, line)) {
-                std::istringstream fields(line);
-                std::string index, name;
-                if (fields >> index >> name) sinks_.push_back({name, index, name});
+                const std::string trimmed = trim_line_value(line);
+                if (trimmed.rfind("Sink #", 0) == 0) {
+                    add_sink();
+                } else if (trimmed.rfind("Name:", 0) == 0) {
+                    sink_name = trim_line_value(trimmed.substr(5));
+                } else if (trimmed.rfind("Description:", 0) == 0) {
+                    description = trim_line_value(trimmed.substr(12));
+                }
             }
-            default_sink_ = sysutil::exec_sync("pactl get-default-sink 2>/dev/null");
-            while (!default_sink_.empty() &&
-                   (default_sink_.back() == '\n' || default_sink_.back() == '\r'))
-                default_sink_.pop_back();
+            add_sink();
+
+            // Older servers or minimal pactl implementations may not provide
+            // the full description block. Keep routing available as a fallback.
+            if (sinks_.empty()) {
+                std::istringstream short_input(
+                    sysutil::exec_sync("pactl list short sinks 2>/dev/null"));
+                while (std::getline(short_input, line)) {
+                    std::istringstream fields(line);
+                    std::string index, name;
+                    if (fields >> index >> name) sinks_.push_back({name, index, name});
+                }
+            }
+            default_sink_ = trim_line_value(
+                sysutil::exec_sync("pactl get-default-sink 2>/dev/null"));
             if (!sinks_.empty()) {
                 if (default_sink_.empty()) {
                     std::ifstream saved(config_path());
@@ -222,21 +295,20 @@ private:
         std::getline(saved, default_sink_);
         sink_scroll_ = 0;
     }
-    void select_sink(const std::string& name) {
-        if (name.empty() || name == default_sink_) return;
+    void select_sink(const std::string& key) {
+        if (key.empty() || key == default_sink_) return;
         std::string command;
-        std::string persisted = name;
-        if (name.rfind("wpctl:", 0) == 0) {
+        const std::string persisted = key;
+        if (key.rfind("wpctl:", 0) == 0) {
             auto it = std::find_if(sinks_.begin(), sinks_.end(),
-                [&](const Sink& sink) { return sink.key == name; });
+                [&](const Sink& sink) { return sink.key == key; });
             if (it == sinks_.end() || it->id.empty()) return;
             command = "wpctl set-default " + it->id + " >/dev/null 2>&1";
-            persisted = name;
         } else {
-            const std::string quoted_name = shell_quote(name);
+            const std::string quoted_name = shell_quote(key);
             command = "pactl set-default-sink " + quoted_name +
                 " >/dev/null 2>&1 && pactl list short sink-inputs 2>/dev/null | "
-                "awk '{print $1}' | while IFS= read -r input; do pactl move-sink-input \"$input\" " +
+                "awk '{print $1}' | while IFS= read -r input; do pactl move-sink-input \\"$input\\" " +
                 quoted_name + " >/dev/null 2>&1; done";
         }
         if (wm().spawn) wm().spawn(command.c_str());
@@ -246,7 +318,7 @@ private:
         std::string make_dir = "mkdir -p " + shell_quote(dir) + " >/dev/null 2>&1";
         if (std::system(make_dir.c_str()) != 0) return;
         std::ofstream saved(path, std::ios::trunc);
-        if (saved) saved << persisted << '\n';
+        if (saved) saved << persisted << '\\n';
         saved.close();
         chmod(path.c_str(), 0600);
         default_sink_ = persisted;
@@ -317,13 +389,13 @@ private:
         c.text(14, 102, "Output device", 11.5, theme::text_active, true);
         r_sink_list = {10, 110, pw - 20, std::max(0, ph - 116)};
         if (sinks_.empty()) {
-            c.text(16, 130, "No selectable outputs (pactl unavailable)", 9.5, tokens.text_muted);
+            c.text(16, 130, "No selectable audio outputs detected", 9.5, tokens.text_muted);
         } else {
             int shown = std::min(5, (int)sinks_.size());
             for (int i = 0; i < shown; ++i) {
                 const auto& sink = sinks_[(size_t)(i + sink_scroll_)];
                 int y = r_sink_list.y + i * 27;
-                bool active = sink.name == default_sink_;
+                bool active = sink.key == default_sink_;
                 if (active) c.fill_rounded_rect(12, y + 1, pw - 24, 25, 5, theme::title_active);
                 cairo_save(cr); cairo_rectangle(cr, 18, y, pw - 48, 26); cairo_clip(cr);
                 c.text(19, y + 18, sink.name, 9.5, active ? theme::text_active : tokens.text_secondary, active);
