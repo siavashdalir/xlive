@@ -608,6 +608,14 @@ Do not advertise `UTF8_STRING` or `text/plain` in XDND file drag negotiations; t
 - `popup_explorer_ctx.hpp`: Explorer context menu
 - `popup_explorer_props.hpp`: Explorer properties dialog
 
+#### Live Network & Bluetooth Status
+- The shared `AsyncRunner` supports an optional incremental output callback (`on_chunk`) in addition to its completion callback. Existing two-argument callers retain their original behavior.
+- Network popup status distinguishes active wired/Wi-Fi connections from an idle or refreshing state. Provider output is parsed as it arrives so interface state can appear before Wi-Fi discovery finishes.
+- NetworkManager and iwd Wi-Fi scans request a scan, then emit repeated result snapshots during an eight-second discovery window. The popup re-parses accumulated output and refreshes the visible list as each snapshot arrives; repeated SSIDs are merged by the existing parser.
+- Bluetooth discovery consumes `bluetoothctl scan` output incrementally and appends newly reported devices immediately. A final refresh fills in paired state, aliases, device type/vendor metadata and connection state.
+- Bluetooth header shows powered/ready/discovering/off state. Paired devices retain connect/disconnect actions; newly discovered devices appear in Available Devices.
+- This is asynchronous UI streaming, not a guarantee that every adapter/provider emits discovery events continuously. Runtime behavior still depends on BlueZ, NetworkManager/iwd, driver/firmware and provider output behavior. Validate on a real Bluetooth adapter and both NetworkManager and iwd Wi-Fi setups.
+
 ---
 
 ## 6. Localization
