@@ -300,8 +300,12 @@ private:
             ui::Rect row{16, y0 + r * row_h, w - 32, 32};
             c.fill_stroke_rounded_rect(row.x, row.y, row.w, row.h, 5,
                 p.active ? t.surface_selected : t.surface_card, t.border, 1);
+            cairo_save(c.raw());
+            cairo_rectangle(c.raw(), row.x + 8, row.y + 2, std::max(40, row.w - 174), row.h - 4);
+            cairo_clip(c.raw());
             c.text(row.x + 10, row.y + 22, p.name + "  (" + p.type + ")",
                    10.5, t.text_primary, p.active);
+            cairo_restore(c.raw());
             ui::Rect primary{row.x + row.w - 154, row.y + 3, 78, 26};
             ui::Rect del{row.x + row.w - 68, row.y + 3, 58, 26};
             row_primary_.push_back(primary); row_delete_.push_back(del);
@@ -356,9 +360,13 @@ private:
             const auto& p = remote_profiles_[(size_t)i];
             ui::Rect row{16, y0 + r * row_h, w - 32, 32};
             c.fill_stroke_rounded_rect(row.x, row.y, row.w, row.h, 5, t.surface_card, t.border, 1);
+            cairo_save(c.raw());
+            cairo_rectangle(c.raw(), row.x + 8, row.y + 2, std::max(40, row.w - 174), row.h - 4);
+            cairo_clip(c.raw());
             c.text(row.x + 10, row.y + 22,
                    p.name + "  (" + p.protocol + ")  " + p.host + ":" + p.port,
                    10.5, t.text_primary, true);
+            cairo_restore(c.raw());
             ui::Rect primary{row.x + row.w - 154, row.y + 3, 78, 26};
             ui::Rect del{row.x + row.w - 68, row.y + 3, 58, 26};
             row_primary_.push_back(primary); row_delete_.push_back(del);
@@ -568,7 +576,7 @@ private:
         if (mkdir(dir.c_str(), 0700) != 0 && errno != EEXIST) return {};
         struct stat st{};
         if (lstat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != geteuid()) return {};
-        chmod(dir.c_str(), 0700);
+        if (chmod(dir.c_str(), 0700) != 0) return {};
         return dir;
     }
     void load_remote_profiles() {
@@ -584,6 +592,7 @@ private:
             const std::string path = dir + "/" + file;
             struct stat st{};
             if (lstat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != geteuid()) continue;
+            if (chmod(path.c_str(), 0600) != 0) continue;
             std::ifstream in(path);
             if (!in) continue;
             RemoteProfile p; p.path = path;
