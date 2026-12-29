@@ -18,6 +18,15 @@ class ConnectivitySettingsTests(unittest.TestCase):
         self.assertIn("Page::Network", SETTINGS)
         self.assertIn("Page::RemoteDesktop", SETTINGS)
 
+    def test_protocol_selector_is_a_real_selectable_dropdown(self):
+        self.assertIn("protocol_menu_open_", CONNECTIVITY)
+        self.assertIn("protocol_option_rects_", CONNECTIVITY)
+        self.assertIn("draw_protocol_menu", CONNECTIVITY)
+        self.assertIn("protocol_option_rects_[i].contains(x, y)", CONNECTIVITY)
+        self.assertIn("vpn_protocol_ = (int)i", CONNECTIVITY)
+        self.assertIn("remote_protocol_ = (int)i", CONNECTIVITY)
+        self.assertIn("c.text(option.x + 14, option.y + 27, label, 13.0", CONNECTIVITY)
+
     def test_vpn_protocols_and_networkmanager_operations_are_wired(self):
         for protocol in ("l2tp", "openvpn", "wireguard", "strongswan", "openconnect"):
             with self.subTest(protocol=protocol):
