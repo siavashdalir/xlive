@@ -11,6 +11,7 @@
 #include <string>
 #include <sys/stat.h>
 #include <vector>
+#include <utility>
 
 #include "settings_ui.hpp"
 #include "sys_utils.hpp"
