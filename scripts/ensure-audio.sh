@@ -145,6 +145,20 @@ ensure_alsa_utils() {
 }
 ensure_alsa_utils || log "WARNING: alsa-utils installation failed."
 
+ensure_pipewire_pulse_bridge() {
+    [ "${XLIVE_SKIP_AUDIO_OPTIONAL_TOOLS:-0}" = "1" ] && return 0
+    command -v pactl >/dev/null 2>&1 && run_as_target pactl info >/dev/null 2>&1 && return 0
+    log "PipeWire is active but its PulseAudio-compatible control bridge is unavailable; installing it."
+    if command -v apt-get >/dev/null 2>&1; then run_root apt-get install -y pipewire-pulse
+    elif command -v pacman >/dev/null 2>&1; then run_root pacman -S --needed --noconfirm pipewire-pulse
+    elif command -v dnf >/dev/null 2>&1; then run_root dnf install -y pipewire-pulseaudio
+    elif command -v zypper >/dev/null 2>&1; then run_root zypper install -y pipewire-pulseaudio
+    elif command -v apk >/dev/null 2>&1; then run_root apk add pipewire-pulse
+    else log "WARNING: install the PipeWire PulseAudio compatibility service manually."; return 0
+    fi
+    enable_pipewire_user_units
+}
+
 pipewire_bluetooth_plugin_present() {
     for plugin in \
         /usr/lib/spa-0.2/bluez5/libspa-bluez5.so \
@@ -203,7 +217,10 @@ ensure_pulseaudio_bluetooth_plugin() {
 # Preserve a server that actually answers in the target user's session.
 if detected=$(active_audio_stack); then
     case "$detected" in
-        *PipeWire*) ensure_pipewire_bluetooth_plugin || log "WARNING: PipeWire Bluetooth support setup failed." ;;
+        *PipeWire*)
+            ensure_pipewire_pulse_bridge || log "WARNING: PipeWire PulseAudio compatibility setup failed."
+            ensure_pipewire_bluetooth_plugin || log "WARNING: PipeWire Bluetooth support setup failed."
+            ;;
         *PulseAudio*) ensure_pulseaudio_bluetooth_plugin || log "WARNING: PulseAudio Bluetooth support setup failed." ;;
     esac
     log "detected active $detected audio stack; leaving host configuration unchanged."
@@ -213,6 +230,7 @@ fi
 # intentionally configured. ALSA alone is a device layer, not a sound server.
 if package_installed_any pipewire-pulse pipewire-pulseaudio || \
    { package_installed pipewire && package_installed wireplumber; }; then
+    ensure_pipewire_pulse_bridge || log "WARNING: PipeWire PulseAudio compatibility setup failed."
     ensure_pipewire_bluetooth_plugin || log "WARNING: PipeWire Bluetooth support setup failed."
     log "PipeWire audio packages are already installed; configuring user-session startup."
     enable_pipewire_user_units
