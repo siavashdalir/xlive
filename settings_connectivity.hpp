@@ -292,7 +292,7 @@ private:
         const int count = mode_ == Mode::Vpn ? 5 : 2;
         const int menu_x = protocol_rect_.x;
         const int menu_y = protocol_rect_.y + protocol_rect_.h + 8;
-        const int menu_w = mode_ == Mode::Vpn ? std::min(286, w - 32) : 190;
+        const int menu_w = mode_ == Mode::Vpn ? std::min(286, w - 32) : std::min(190, w - 32);
         const int row_h = 42;
         protocol_option_rects_.clear();
         ui::Rect menu{menu_x, menu_y, menu_w, count * row_h + 8};
