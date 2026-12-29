@@ -1,9 +1,10 @@
 // shortcuts.hpp - Unified keyboard, XF86 media/hardware, and extra mouse button shortcut manager.
 // Persists user bindings in ~/.config/xlight/shortcuts.json and supports tap-only modifiers
-// (e.g., Super_L/R tap for Start Menu, Ctrl+Shift tap for language switch) without breaking combos.
+// (e.g., Super_L/R tap for Start Menu, Alt+Right-Shift tap for language switch) without breaking combos.
 #pragma once
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
+#include <X11/XKBlib.h>
 #include <X11/keysym.h>
 #include <X11/XF86keysym.h>
 
@@ -27,14 +28,18 @@ enum class TriggerKind { Empty, Key, Mouse };
 struct Trigger {
     TriggerKind kind = TriggerKind::Empty;
     unsigned int mods = 0;   // ControlMask | Mod1Mask | ShiftMask | Mod4Mask
-    KeySym ks = NoSymbol;
+    KeySym ks = NoSymbol;     // retained for display and legacy config migration
     unsigned int button = 0; // X11 button number (1..32)
+    KeyCode keycode = 0;      // physical X11 key; matching is layout-independent
 
     bool empty() const { return kind == TriggerKind::Empty; }
     bool operator==(const Trigger& o) const {
         if (kind != o.kind) return false;
         if (kind == TriggerKind::Empty) return true;
-        if (kind == TriggerKind::Key) return mods == o.mods && ks == o.ks;
+        if (kind == TriggerKind::Key) {
+            if (keycode && o.keycode) return mods == o.mods && keycode == o.keycode;
+            return mods == o.mods && ks == o.ks;
+        }
         return mods == o.mods && button == o.button;
     }
 };
@@ -109,6 +114,36 @@ inline KeySym keycode_to_sym(Display* dpy, KeyCode kc) {
     fake.keycode = kc;
     fake.state = 0;
     return normalize_keysym(XLookupKeysym(&fake, 0));
+}
+
+inline KeySym modifier_keysym_for_keycode(Display* dpy, KeyCode kc) {
+    if (!dpy || !kc) return NoSymbol;
+    for (unsigned int group = 0; group < 4; ++group) {
+        for (unsigned int level = 0; level < 8; ++level) {
+            const KeySym candidate = XkbKeycodeToKeysym(dpy, kc, group, level);
+            if (is_modifier_keysym(candidate)) return candidate;
+        }
+    }
+    return NoSymbol;
+}
+
+// Resolve symbolic defaults across all XKB groups/levels. For example, the
+// English S binding still resolves to the physical S key while Persian is active.
+inline KeyCode resolve_keycode_for_keysym(Display* dpy, KeySym wanted) {
+    if (!dpy || wanted == NoSymbol) return 0;
+    wanted = normalize_keysym(wanted);
+    int min_code = 0, max_code = 0;
+    XDisplayKeycodes(dpy, &min_code, &max_code);
+    for (int code = min_code; code <= max_code; ++code) {
+        for (unsigned int group = 0; group < 4; ++group) {
+            for (unsigned int level = 0; level < 8; ++level) {
+                const KeySym candidate = normalize_keysym(
+                    XkbKeycodeToKeysym(dpy, static_cast<KeyCode>(code), group, level));
+                if (candidate == wanted) return static_cast<KeyCode>(code);
+            }
+        }
+    }
+    return XKeysymToKeycode(dpy, wanted);
 }
 
 inline bool is_modifier_keysym(KeySym ks) {
@@ -233,6 +268,7 @@ inline std::string pretty_mouse_btn(unsigned int b) {
 inline std::string format_trigger(const Trigger& t) {
     if (t.kind == TriggerKind::Empty) return "Unbound";
     if (t.kind == TriggerKind::Mouse) return mods_to_str(t.mods) + pretty_mouse_btn(t.button);
+    if (t.ks == NoSymbol && t.keycode) return mods_to_str(t.mods) + "Keycode " + std::to_string(t.keycode);
     return mods_to_str(t.mods) + pretty_keysym(t.ks);
 }
 
@@ -240,6 +276,7 @@ inline std::string serialize_trigger(const Trigger& t) {
     if (t.kind == TriggerKind::Empty) return "";
     std::string s = mods_to_str(t.mods);
     if (t.kind == TriggerKind::Mouse) return s + "Mouse" + std::to_string(t.button);
+    if (t.keycode) return s + "Keycode" + std::to_string(t.keycode);
     const char* ks_str = XKeysymToString(t.ks);
     if (!ks_str) return "";
     return s + ks_str;
@@ -274,6 +311,14 @@ inline Trigger parse_trigger(const std::string& raw) {
         if (b >= 1 && b <= 32) {
             t.kind = TriggerKind::Mouse;
             t.button = (unsigned int)b;
+            return t;
+        }
+    }
+    if (llast.rfind("keycode", 0) == 0 && last.size() > 7) {
+        int code = std::atoi(last.c_str() + 7);
+        if (code >= 1 && code <= 255) {
+            t.kind = TriggerKind::Key;
+            t.keycode = static_cast<KeyCode>(code);
             return t;
         }
     }
@@ -379,7 +424,7 @@ public:
 
         // Language & Input
         add("switch_lang",    "Language", "Switch Input Language", ActionId::SwitchLanguage,
-            key_trig(ControlMask, XK_Shift_R), key_trig(Mod4Mask, XK_space));
+            key_trig(Mod1Mask, XK_Shift_R), key_trig(Mod4Mask, XK_space));
 
         // Media & Hardware
         add("vol_up",         "Media", "Volume Up",               ActionId::VolumeUp,
@@ -468,9 +513,13 @@ public:
                 const auto& o = it->second.obj;
                 if (o.count("primary")) e.primary = parse_trigger(o.at("primary").str);
                 if (o.count("secondary")) e.secondary = parse_trigger(o.at("secondary").str);
-                // Migrate the previous built-in Alt+Shift language binding.
-                if (e.id == "switch_lang" && e.primary == key_trig(Mod1Mask, XK_Shift_L))
-                    e.primary = key_trig(ControlMask, XK_Shift_R);
+                // Migrate both the former Alt+Left-Shift default and the
+                // temporary Ctrl+Shift default back to Alt+Right-Shift.
+                if (e.id == "switch_lang" &&
+                    (e.primary == key_trig(Mod1Mask, XK_Shift_L) ||
+                     e.primary == key_trig(ControlMask, XK_Shift_L) ||
+                     e.primary == key_trig(ControlMask, XK_Shift_R)))
+                    e.primary = key_trig(Mod1Mask, XK_Shift_R);
                 if (e.has_command && o.count("command") && !o.at("command").str.empty())
                     e.command = o.at("command").str;
                 if (e.id == "screenshot_full" && e.command == "scrot || flameshot full || import -window root ~/screenshot.png")
@@ -547,45 +596,40 @@ public:
         if (recording_) return;
 
         static const unsigned int locks[4] = {0, LockMask, Mod2Mask, LockMask | Mod2Mask};
-                auto grab_key_trigger = [&](const Trigger& t, bool also_shift) {
-            if (t.kind != TriggerKind::Key || t.ks == NoSymbol) return;
-            KeyCode kc = XKeysymToKeycode(dpy, t.ks);
-            if (kc) {
-                for (unsigned int lk : locks) {
-                    XGrabKey(dpy, kc, t.mods | lk, root, False, GrabModeAsync, GrabModeAsync);
-                    if (also_shift && !(t.mods & ShiftMask))
-                        XGrabKey(dpy, kc, t.mods | ShiftMask | lk, root, False, GrabModeAsync, GrabModeAsync);
-                }
+        auto grab_key_trigger = [&](Trigger& t, bool also_shift) {
+            if (t.kind != TriggerKind::Key) return;
+            if (!t.keycode) t.keycode = resolve_keycode_for_keysym(dpy, t.ks);
+            if (t.keycode && t.ks == NoSymbol) t.ks = keycode_to_sym(dpy, t.keycode);
+            const KeyCode kc = t.keycode;
+            if (!kc) return;
+
+            for (unsigned int lk : locks) {
+                XGrabKey(dpy, kc, t.mods | lk, root, False, GrabModeAsync, GrabModeAsync);
+                if (also_shift && !(t.mods & ShiftMask))
+                    XGrabKey(dpy, kc, t.mods | ShiftMask | lk, root, False, GrabModeAsync, GrabModeAsync);
             }
-            // Grab both Left/Right variants of modifier-only bindings
-            // (e.g. Alt+Shift_L should also catch Alt+Shift_R)
-            auto grab_keysym = [&](KeySym alt_ks) {
-                if (KeyCode akc = XKeysymToKeycode(dpy, alt_ks)) {
+
+            // Modifier-only bindings remain interchangeable across left/right
+            // modifier keys, while the ordinary key is tracked by its KeyCode.
+            auto grab_keysym = [&](KeySym alternate) {
+                if (KeyCode alternate_code = resolve_keycode_for_keysym(dpy, alternate)) {
                     for (unsigned int lk : locks)
-                        XGrabKey(dpy, akc, t.mods | lk, root, False, GrabModeAsync, GrabModeAsync);
+                        XGrabKey(dpy, alternate_code, t.mods | lk, root, False,
+                                 GrabModeAsync, GrabModeAsync);
                 }
             };
-            if (t.ks == XK_Shift_L || t.ks == XK_Shift_R) {
+            if (t.ks == XK_Shift_L || t.ks == XK_Shift_R)
                 grab_keysym(t.ks == XK_Shift_L ? XK_Shift_R : XK_Shift_L);
-            }
-            if (t.ks == XK_Alt_L || t.ks == XK_Alt_R) {
+            if (t.ks == XK_Alt_L || t.ks == XK_Alt_R)
                 grab_keysym(t.ks == XK_Alt_L ? XK_Alt_R : XK_Alt_L);
-            }
-            // Also allow Shift-before-Alt if binding is Alt+Shift
+
+            // Also allow Shift-before-Alt for the Alt+Shift language binding.
             if (t.mods == Mod1Mask && (t.ks == XK_Shift_L || t.ks == XK_Shift_R)) {
-                for (KeySym aks : {XK_Alt_L, XK_Alt_R}) {
-                    if (KeyCode akc = XKeysymToKeycode(dpy, aks)) {
+                for (KeySym alt : {XK_Alt_L, XK_Alt_R}) {
+                    if (KeyCode alt_code = resolve_keycode_for_keysym(dpy, alt)) {
                         for (unsigned int lk : locks)
-                            XGrabKey(dpy, akc, ShiftMask | lk, root, False, GrabModeAsync, GrabModeAsync);
-                    }
-                }
-            }
-            // Also grab Ctrl when Shift is already held, so either press order works.
-            if (t.mods == ControlMask && (t.ks == XK_Shift_L || t.ks == XK_Shift_R)) {
-                for (KeySym cks : {XK_Control_L, XK_Control_R}) {
-                    if (KeyCode ckc = XKeysymToKeycode(dpy, cks)) {
-                        for (unsigned int lk : locks)
-                            XGrabKey(dpy, ckc, ShiftMask | lk, root, False, GrabModeAsync, GrabModeAsync);
+                            XGrabKey(dpy, alt_code, ShiftMask | lk, root, False,
+                                     GrabModeAsync, GrabModeAsync);
                     }
                 }
             }
@@ -600,10 +644,10 @@ public:
             }
         };
 
-        for (const auto& e : entries) {
-            bool is_sw = (e.action == ActionId::SwitchWindows);
-            grab_key_trigger(e.primary, is_sw);
-            grab_key_trigger(e.secondary, is_sw);
+        for (auto& e : entries) {
+            const bool is_switch_windows = (e.action == ActionId::SwitchWindows);
+            grab_key_trigger(e.primary, is_switch_windows);
+            grab_key_trigger(e.secondary, is_switch_windows);
             grab_mouse_trigger(e.primary);
             grab_mouse_trigger(e.secondary);
         }
@@ -613,22 +657,22 @@ public:
     // ---- Event matching & execution
     // ---- Event matching & execution
     bool handle_key_press(Display* dpy, XKeyEvent& e) {
-        if (recording_) return false;
-        unsigned int mods = normalize_mods(e.state);
-        KeySym ks = keycode_to_sym(dpy, e.keycode);
-        if (ks == NoSymbol) return false;
+        if (recording_ || !e.keycode) return false;
+        const unsigned int mods = normalize_mods(e.state);
+        KeySym ks = modifier_keysym_for_keycode(dpy, e.keycode);
+        if (ks == NoSymbol) ks = keycode_to_sym(dpy, e.keycode);
 
-        // 1. Direct non-modifier shortcut match
+        // 1. Direct non-modifier shortcut match by physical X11 keycode.
         if (!is_modifier_keysym(ks)) {
             tap_used = true;
-            Trigger cur{TriggerKind::Key, mods, ks, 0};
+            Trigger cur{TriggerKind::Key, mods, ks, 0, e.keycode};
             if (const ShortcutEntry* hit = find_by_trigger(cur)) {
                 execute(*hit, false);
                 return true;
             }
-            // Allow SwitchWindows + Shift (e.g. Alt+Shift+Tab) for reverse switching
+            // Allow SwitchWindows + Shift (e.g. Alt+Shift+Tab) for reverse switching.
             if (mods & ShiftMask) {
-                Trigger no_shift{TriggerKind::Key, mods & ~ShiftMask, ks, 0};
+                Trigger no_shift{TriggerKind::Key, mods & ~ShiftMask, ks, 0, e.keycode};
                 if (const ShortcutEntry* hit = find_by_trigger(no_shift)) {
                     if (hit->action == ActionId::SwitchWindows) {
                         execute(*hit, true);
@@ -641,7 +685,7 @@ public:
 
         // 2. Modifier-only tap candidate (Super_L/R, Alt+Shift, etc.)
         Trigger matched_trig;
-        if (find_modifier_tap(mods, ks, matched_trig)) {
+        if (find_modifier_tap(mods, ks, e.keycode, matched_trig)) {
             tap_active = true;
             tap_kc = e.keycode;
             tap_trigger = matched_trig;
@@ -767,8 +811,9 @@ private:
         return nullptr;
     }
 
-    bool find_modifier_tap(unsigned int mods, KeySym ks, Trigger& matched) const {
-        Trigger exact{TriggerKind::Key, mods, ks, 0};
+    bool find_modifier_tap(unsigned int mods, KeySym ks, KeyCode event_keycode,
+                           Trigger& matched) const {
+        Trigger exact{TriggerKind::Key, mods, ks, 0, event_keycode};
         if (find_by_trigger(exact)) { matched = exact; return true; }
 
         // Treat Shift_L / Shift_R as interchangeable for Alt+Shift-style taps
@@ -783,19 +828,6 @@ private:
             for (KeySym sks : {XK_Shift_L, XK_Shift_R}) {
                 Trigger alt_shift{TriggerKind::Key, Mod1Mask, sks, 0};
                 if (find_by_trigger(alt_shift)) { matched = alt_shift; return true; }
-            }
-        }
-        // Ctrl+Shift is layout-independent and works in either press order.
-        if (mods == ShiftMask && (ks == XK_Control_L || ks == XK_Control_R)) {
-            for (KeySym sks : {XK_Shift_R, XK_Shift_L}) {
-                Trigger ctrl_shift{TriggerKind::Key, ControlMask, sks, 0};
-                if (find_by_trigger(ctrl_shift)) { matched = ctrl_shift; return true; }
-            }
-        }
-        if (mods == ControlMask && (ks == XK_Shift_L || ks == XK_Shift_R)) {
-            for (KeySym sks : {XK_Shift_R, XK_Shift_L}) {
-                Trigger ctrl_shift{TriggerKind::Key, ControlMask, sks, 0};
-                if (find_by_trigger(ctrl_shift)) { matched = ctrl_shift; return true; }
             }
         }
         return false;
