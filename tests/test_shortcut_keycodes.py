@@ -31,6 +31,8 @@ class ShortcutKeycodeTests(unittest.TestCase):
         self.assertIn("group < 4", SHORTCUTS)
         self.assertIn("level < 8", SHORTCUTS)
         self.assertIn("resolve_keycode_for_keysym(dpy, t.ks)", SHORTCUTS)
+        self.assertIn('case XK_s: return "AC02";', SHORTCUTS)
+        self.assertIn("XkbGetNames(dpy, XkbKeyNamesMask, xkb)", SHORTCUTS)
 
     def test_trigger_matching_uses_physical_keycode(self):
         self.assertIn("KeyCode keycode = 0;", SHORTCUTS)
