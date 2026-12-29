@@ -59,6 +59,28 @@ _xlight_start_audio_session() {
     return 0
 }
 
+# Restore the user's saved sink after the audio server and hardware have appeared.
+# A short retry window handles PipeWire/PulseAudio startup races at login.
+_xlight_restore_audio_output() {
+    [ -r "${XDG_CONFIG_HOME:-${HOME:-/tmp}/.config}/xlight/audio-output" ] || return 0
+    _xlight_saved_sink=$(sed -n '1p' "${XDG_CONFIG_HOME:-${HOME:-/tmp}/.config}/xlight/audio-output" 2>/dev/null)
+    [ -n "$_xlight_saved_sink" ] || return 0
+    (
+        _xlight_audio_try=0
+        while [ "$_xlight_audio_try" -lt 30 ]; do
+            if command -v pactl >/dev/null 2>&1 && pactl info >/dev/null 2>&1; then
+                if pactl list short sinks 2>/dev/null |
+                    awk -v wanted="$_xlight_saved_sink" '$2 == wanted { found=1 } END { exit !found }'; then
+                    pactl set-default-sink "$_xlight_saved_sink" >/dev/null 2>&1 && exit 0
+                fi
+            fi
+            _xlight_audio_try=$((_xlight_audio_try + 1))
+            sleep 0.5
+        done
+        printf '%s\\n' "Saved audio output is not currently available: $_xlight_saved_sink" >> "${XDG_STATE_HOME:-${HOME:-/tmp}/.local/state}/xlight/audio-startup.log" 2>/dev/null || true
+    ) </dev/null >/dev/null 2>&1 &
+}
+
 xlight_session_run() {
     _xlight_binary=$1
     shift
