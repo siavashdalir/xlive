@@ -55,6 +55,7 @@ class AudioBootstrapTests(unittest.TestCase):
             env = os.environ.copy()
             env["PATH"] = f"{temp}:/usr/bin:/bin"
             env["XLIVE_TARGET_USER"] = getpass.getuser()
+            env["XLIVE_SKIP_AUDIO_OPTIONAL_TOOLS"] = "1"
             result = subprocess.run(
                 ["sh", str(SCRIPT)], env=env, text=True,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False,
@@ -85,12 +86,14 @@ class AudioBootstrapTests(unittest.TestCase):
     def test_audio_output_selection_and_persistence(self):
         popup = (ROOT / "popup_volume.hpp").read_text(encoding="utf-8")
         for marker in ("wpctl status 2>/dev/null", "wpctl inspect", "node.description",
-                       "wpctl set-default", "pactl list sinks", "pactl list short sinks",
+                       "wpctl set-default", "pactl list cards", "pactl set-card-profile",
+                       "profile|", "available: no", "sinks: 0", "pactl list sinks", "pactl list short sinks",
                        "pactl set-default-sink", "pactl move-sink-input",
                        "XDG_CONFIG_HOME", "xlight/audio-output", "select_sink"):
             with self.subTest(marker=marker):
                 self.assertIn(marker, popup)
         for marker in ("_xlight_restore_audio_output", "audio-output",
+                       "profile|", "pactl set-card-profile",
                        "wpctl status -n", "wpctl set-default",
                        "pactl list short sinks", "pactl set-default-sink"):
             with self.subTest(marker=marker):
@@ -110,6 +113,8 @@ class AudioBootstrapTests(unittest.TestCase):
         self.assertIn('trimmed.rfind("Description:", 0)', popup)
         self.assertIn('sinks_.push_back({name, index, name})', popup)
         self.assertIn("ALSA/JACK-only sessions", popup)
+        self.assertIn("Bluetooth — ", popup)
+        self.assertIn('card_name.rfind("bluez_card", 0)', popup)
 
     def test_pactl_client_is_provisioned_without_replacing_audio_server(self):
         source = SCRIPT.read_text(encoding="utf-8")
@@ -117,6 +122,11 @@ class AudioBootstrapTests(unittest.TestCase):
         for marker in ("pulseaudio-utils", "libpulse"):
             self.assertIn(marker, source)
         self.assertLess(source.index("ensure_pactl_client ||"), source.index("if detected=$(active_audio_stack)"))
+        for marker in ("ensure_alsa_utils", "alsa-utils", "libspa-0.2-bluetooth",
+                       "pipewire-spa-bluez", "pipewire-spa-plugins-0_2",
+                       "pulseaudio-module-bluetooth", "XLIVE_SKIP_AUDIO_OPTIONAL_TOOLS"):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, source)
 
     def test_makefile_and_shell_syntax(self):
         dry_run = subprocess.run(
