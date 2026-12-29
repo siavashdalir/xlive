@@ -84,7 +84,7 @@ class AudioBootstrapTests(unittest.TestCase):
 
     def test_audio_output_selection_and_persistence(self):
         popup = (ROOT / "popup_volume.hpp").read_text(encoding="utf-8")
-        for marker in ("pactl list short sinks", "pactl set-default-sink",
+        for marker in ("pactl list short sinks", "pactl set-default-sink", "pactl move-sink-input",
                        "XDG_CONFIG_HOME", "xlight/audio-output", "select_sink"):
             with self.subTest(marker=marker):
                 self.assertIn(marker, popup)
@@ -92,7 +92,9 @@ class AudioBootstrapTests(unittest.TestCase):
                        "pactl list short sinks", "pactl set-default-sink"):
             with self.subTest(marker=marker):
                 self.assertIn(marker, SESSION)
-        self.assertIn("_xlight_restore_audio_output", SESSION[SESSION.index("xlight_session_run()"):])
+        session_start = SESSION.index("_xlight_start_audio_session", SESSION.index("xlight_session_run()"))
+        restore_start = SESSION.index("_xlight_restore_audio_output", session_start)
+        self.assertGreater(restore_start, session_start)
 
     def test_pactl_client_is_provisioned_without_replacing_audio_server(self):
         source = SCRIPT.read_text(encoding="utf-8")
