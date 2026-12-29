@@ -129,6 +129,71 @@ inline KeySym modifier_keysym_for_keycode(Display* dpy, KeyCode kc) {
     return NoSymbol;
 }
 
+// Standard XKB physical key names for the US-QWERTY positions used by
+// Xlight's built-in defaults. This fallback is important for single-layout
+// Persian maps, whose letter keys may contain no Latin KeySyms at any level.
+inline const char* standard_xkb_key_name(KeySym ks) {
+    switch (normalize_keysym(ks)) {
+    case XK_q: return "AD01"; case XK_w: return "AD02";
+    case XK_e: return "AD03"; case XK_r: return "AD04";
+    case XK_t: return "AD05"; case XK_y: return "AD06";
+    case XK_u: return "AD07"; case XK_i: return "AD08";
+    case XK_o: return "AD09"; case XK_p: return "AD10";
+    case XK_a: return "AC01"; case XK_s: return "AC02";
+    case XK_d: return "AC03"; case XK_f: return "AC04";
+    case XK_g: return "AC05"; case XK_h: return "AC06";
+    case XK_j: return "AC07"; case XK_k: return "AC08";
+    case XK_l: return "AC09";
+    case XK_z: return "AB01"; case XK_x: return "AB02";
+    case XK_c: return "AB03"; case XK_v: return "AB04";
+    case XK_b: return "AB05"; case XK_n: return "AB06";
+    case XK_m: return "AB07";
+    case XK_Escape: return "ESC";
+    case XK_Tab: return "TAB";
+    case XK_Return: return "RTRN";
+    case XK_BackSpace: return "BKSP";
+    case XK_space: return "SPCE";
+    case XK_Shift_L: return "LFSH";
+    case XK_Shift_R: return "RTSH";
+    case XK_Control_L: return "LCTL";
+    case XK_Control_R: return "RCTL";
+    case XK_Alt_L: return "LALT";
+    case XK_Alt_R: return "RALT";
+    case XK_Super_L: return "LWIN";
+    case XK_Super_R: return "RWIN";
+    case XK_Up: return "UP";
+    case XK_Down: return "DOWN";
+    case XK_Left: return "LEFT";
+    case XK_Right: return "RGHT";
+    case XK_Print: return "PRSC";
+    case XK_F1: return "FK01"; case XK_F2: return "FK02";
+    case XK_F3: return "FK03"; case XK_F4: return "FK04";
+    case XK_F5: return "FK05"; case XK_F6: return "FK06";
+    case XK_F7: return "FK07"; case XK_F8: return "FK08";
+    case XK_F9: return "FK09"; case XK_F10: return "FK10";
+    case XK_F11: return "FK11"; case XK_F12: return "FK12";
+    default: return nullptr;
+    }
+}
+
+inline KeyCode resolve_keycode_by_xkb_name(Display* dpy, const char* wanted_name) {
+    if (!dpy || !wanted_name) return 0;
+    XkbDescPtr xkb = XkbGetMap(dpy, 0, XkbUseCoreKbd);
+    if (!xkb) return 0;
+    KeyCode resolved = 0;
+    if (XkbGetNames(dpy, XkbKeyNamesMask, xkb) == Success &&
+        xkb->names && xkb->names->keys) {
+        for (int code = xkb->min_key_code; code <= xkb->max_key_code; ++code) {
+            if (std::memcmp(xkb->names->keys[code].name, wanted_name, 4) == 0) {
+                resolved = static_cast<KeyCode>(code);
+                break;
+            }
+        }
+    }
+    XkbFreeKeyboard(xkb, 0, True);
+    return resolved;
+}
+
 // Resolve symbolic defaults across all XKB groups/levels. For example, the
 // English S binding still resolves to the physical S key while Persian is active.
 inline KeyCode resolve_keycode_for_keysym(Display* dpy, KeySym wanted) {
@@ -144,6 +209,10 @@ inline KeyCode resolve_keycode_for_keysym(Display* dpy, KeySym wanted) {
                 if (candidate == wanted) return static_cast<KeyCode>(code);
             }
         }
+    }
+    if (const char* physical_name = standard_xkb_key_name(wanted)) {
+        if (KeyCode physical_code = resolve_keycode_by_xkb_name(dpy, physical_name))
+            return physical_code;
     }
     return XKeysymToKeycode(dpy, wanted);
 }
