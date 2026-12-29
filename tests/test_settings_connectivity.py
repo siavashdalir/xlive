@@ -27,6 +27,25 @@ class ConnectivitySettingsTests(unittest.TestCase):
         self.assertIn("remote_protocol_ = (int)i", CONNECTIVITY)
         self.assertIn("c.text(option.x + 14, option.y + 27, label, 13.0", CONNECTIVITY)
 
+    def test_connectivity_forms_use_non_overlapping_responsive_geometry(self):
+        # draw_input() renders each label above its input. Keep enough baseline
+        # clearance from the preceding 32px input and from the protocol selector.
+        self.assertIn("c.text(r.x, r.y - 7, label, 11.5", CONNECTIVITY)
+        self.assertEqual(CONNECTIVITY.count("const bool compact = w < 440;"), 2)
+        self.assertIn("{16, 126, column_w, 32}", CONNECTIVITY)
+        self.assertIn("{16, 180, column_w, 32}", CONNECTIVITY)
+        self.assertIn("{16, 126, w - 32, 32}", CONNECTIVITY)
+        self.assertIn("{16, 178, w - 32, 32}", CONNECTIVITY)
+        self.assertIn("{16, 230, w - 32, 32}", CONNECTIVITY)
+        self.assertIn("draw_status(c, 286, w)", CONNECTIVITY)
+        self.assertIn("draw_status(c, 338, w)", CONNECTIVITY)
+        # The label baseline is y-7; each stacked row is 52px apart,
+        # leaving 13px from the previous input's bottom to that baseline.
+        stacked_rows = (126, 178, 230)
+        for previous, current in zip(stacked_rows, stacked_rows[1:]):
+            clearance = (current - 7) - (previous + 32)
+            self.assertGreaterEqual(clearance, 13)
+
     def test_vpn_protocols_and_networkmanager_operations_are_wired(self):
         for protocol in ("l2tp", "openvpn", "wireguard", "strongswan", "openconnect"):
             with self.subTest(protocol=protocol):
