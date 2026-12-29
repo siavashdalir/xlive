@@ -218,11 +218,12 @@ private:
                     const std::string description = property_value(inspect, "node.description");
                     const std::string device_description = property_value(inspect, "device.description");
                     const std::string profile = property_value(inspect, "device.profile.description");
-                    if (!description.empty()) display = description;
+                    if (!description.empty() && description != node_name) display = description;
                     else if (!device_description.empty() && !profile.empty())
                         display = device_description + " — " + profile;
-                    else if (!device_description.empty()) display = device_description;
-                    else if (!nick.empty()) display = nick;
+                    else if (!device_description.empty() && device_description != node_name)
+                        display = device_description;
+                    else if (!nick.empty() && nick != node_name) display = nick;
                 }
                 if (node_name.empty()) node_name = display;
 
