@@ -311,7 +311,7 @@ private:
                 const std::string device_api = property_value(inspect, "device.api");
                 const std::string device_name = property_value(inspect, "device.name");
                 const std::string device_description = property_value(inspect, "device.description");
-                const std::string active_profile = property_value(inspect, "device.profile.name");
+                std::string active_profile = property_value(inspect, "device.profile.name");
                 const bool audio_device = media_class == "Audio/Device" ||
                     device_name.rfind("alsa_card.", 0) == 0 ||
                     device_name.rfind("bluez_card.", 0) == 0 ||
@@ -322,6 +322,10 @@ private:
                     ? property_value(inspect, "node.name") : device_name;
                 if (stable_device_name.empty()) continue;
 
+                const std::string current_output = sysutil::exec_sync(
+                    ("pw-cli enum-params " + device_id + " Profile 2>/dev/null").c_str());
+                if (active_profile.empty())
+                    active_profile = spa_property(current_output, "name", "String ");
                 const std::string enum_output = sysutil::exec_sync(
                     ("pw-cli enum-params " + device_id + " EnumProfile 2>/dev/null").c_str());
                 std::istringstream profile_lines(enum_output);
