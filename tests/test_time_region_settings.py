@@ -18,6 +18,19 @@ class TimeRegionSettingsTests(unittest.TestCase):
         )[0]
         self.assertLess(reader.index('readlink("/etc/localtime")'), reader.index('std::ifstream f("/etc/timezone")'))
 
+    def test_settings_page_entry_initializes_time_region_providers(self):
+        opener = SETTINGS.split("void open_page(Page next)", 1)[1].split(
+            "bool has_wallpaper_picker()", 1
+        )[0]
+        self.assertIn("if (next == Page::TimeRegion)", opener)
+        self.assertIn("open_time_region();", opener)
+        initializer = SETTINGS.split("void open_time_region()", 1)[1].split(
+            "void switch_tr_tab", 1
+        )[0]
+        self.assertIn("load_zoneinfo_list();", initializer)
+        self.assertIn("load_locales_async();", initializer)
+        self.assertIn("rebuild_region_filter();", initializer)
+
     def test_timezone_apply_has_validated_non_timedatectl_fallback(self):
         self.assertIn('timedatectl set-timezone \\"$zone\\"', SETTINGS)
         self.assertIn('test -f \\"/usr/share/zoneinfo/$zone\\"', SETTINGS)
