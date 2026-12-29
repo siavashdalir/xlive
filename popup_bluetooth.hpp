@@ -367,7 +367,7 @@ private:
             if (!open_) return;
             scan_stream_buffer_ += strip_ansi(chunk);
             size_t nl = 0;
-            while ((nl = scan_stream_buffer_.find('\\n')) != std::string::npos) {
+            while ((nl = scan_stream_buffer_.find('\n')) != std::string::npos) {
                 std::string line = sysutil::trim(scan_stream_buffer_.substr(0, nl));
                 scan_stream_buffer_.erase(0, nl + 1);
                 auto entries = parse_dev_lines(line);
