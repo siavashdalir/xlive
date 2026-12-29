@@ -177,7 +177,7 @@ private:
         size_t slash = path.find_last_of('/');
         std::string dir = slash == std::string::npos ? "." : path.substr(0, slash);
         std::string make_dir = "mkdir -p " + shell_quote(dir) + " >/dev/null 2>&1";
-        std::system(make_dir.c_str());
+        if (std::system(make_dir.c_str()) != 0) return;
         std::ofstream saved(path, std::ios::trunc);
         if (saved) saved << name << '\n';
         saved.close();
@@ -246,10 +246,11 @@ private:
         if (fw_px > 1) c.fill_rounded_rect(r_slider.x, ty - 3, fw_px, 6, 3, muted ? theme::text_inactive : theme::accent);
         c.fill_circle(r_slider.x + fw_px, ty, 7, theme::text_active);
 
+        const auto& tokens = theme::active_tokens();
         c.text(14, 102, "Output device", 11.5, theme::text_active, true);
         r_sink_list = {10, 110, pw - 20, std::max(0, ph - 116)};
         if (sinks_.empty()) {
-            c.text(16, 130, "No selectable outputs (pactl unavailable)", 9.5, theme::text_muted);
+            c.text(16, 130, "No selectable outputs (pactl unavailable)", 9.5, tokens.text_muted);
         } else {
             int shown = std::min(5, (int)sinks_.size());
             for (int i = 0; i < shown; ++i) {
@@ -258,7 +259,7 @@ private:
                 bool active = sink.name == default_sink_;
                 if (active) c.fill_rounded_rect(12, y + 1, pw - 24, 25, 5, theme::title_active);
                 cairo_save(cr); cairo_rectangle(cr, 18, y, pw - 48, 26); cairo_clip(cr);
-                c.text(19, y + 18, sink.name, 9.5, active ? theme::text_active : theme::text_secondary, active);
+                c.text(19, y + 18, sink.name, 9.5, active ? theme::text_active : tokens.text_secondary, active);
                 cairo_restore(cr);
                 if (active) c.fill_circle(pw - 22, y + 13, 3, theme::accent);
             }
