@@ -427,7 +427,7 @@ private:
         if (escaped) fields.back().push_back('\\');
         return fields;
     }
-    void refresh_vpn() {
+    void refresh_vpn(const std::string& final_status = {}) {
         const std::string nm = nmcli_path();
         if (nm.empty()) {
             vpn_profiles_.clear();
@@ -437,7 +437,7 @@ private:
         }
         busy_ = true; status_ = "Reading saved VPN profiles..."; redraw();
         run_command({nm, "--terse", "--escape", "yes", "--fields", "NAME,UUID,TYPE", "connection", "show"},
-            [this, nm](bool ok, const std::string& output) {
+            [this, nm, final_status](bool ok, const std::string& output) {
                 busy_ = false;
                 if (!ok) { status_ = output.empty() ? "Could not read NetworkManager profiles." : output; redraw(); return; }
                 vpn_profiles_.clear();
@@ -459,9 +459,10 @@ private:
                                 for (auto& p : vpn_profiles_) if (p.uuid == uuid) p.active = true;
                             }
                         }
-                        status_ = vpn_profiles_.empty()
-                            ? "No saved VPN profiles. Choose a protocol above to create or import one."
-                            : std::to_string(vpn_profiles_.size()) + " saved VPN profile(s) found.";
+                        status_ = !final_status.empty() ? final_status :
+                            (vpn_profiles_.empty()
+                                ? "No saved VPN profiles. Choose a protocol above to create or import one."
+                                : std::to_string(vpn_profiles_.size()) + " saved VPN profile(s) found.");
                         list_scroll_ = 0; redraw();
                     });
             });
@@ -520,7 +521,7 @@ private:
                            (detail.empty() ? "Could not create the VPN profile." : detail);
             if (ok) {
                 vpn_name_.clear(false); vpn_gateway_.clear(false); vpn_user_.clear(false); vpn_file_.clear(false);
-                refresh_vpn();
+                refresh_vpn("VPN profile created.");
             } else redraw();
         });
     }
@@ -544,7 +545,7 @@ private:
                     } else status_ = detail.empty()
                         ? "VPN connection failed. Check the VPN plugin and server settings." : detail;
                 }
-                refresh_vpn();
+                refresh_vpn(status_);
             });
     }
     void vpn_down(const std::string& uuid) {
@@ -553,7 +554,8 @@ private:
         busy_ = true; status_ = "Disconnecting VPN..."; redraw();
         run_command({nm, "connection", "down", "uuid", uuid},
             [this](bool ok, const std::string& detail) {
-                busy_ = false; status_ = ok ? "VPN disconnected." : detail; refresh_vpn();
+                busy_ = false; status_ = ok ? "VPN disconnected." : detail;
+                refresh_vpn(status_);
             });
     }
     void delete_vpn(const std::string& uuid) {
@@ -562,7 +564,8 @@ private:
         busy_ = true; status_ = "Removing VPN profile..."; redraw();
         run_command({nm, "connection", "delete", "uuid", uuid},
             [this](bool ok, const std::string& detail) {
-                busy_ = false; status_ = ok ? "VPN profile removed." : detail; refresh_vpn();
+                busy_ = false; status_ = ok ? "VPN profile removed." : detail;
+                refresh_vpn(status_);
             });
     }
 
