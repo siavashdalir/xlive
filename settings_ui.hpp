@@ -1,5 +1,6 @@
 // settings_ui.hpp - Modular Settings view embedded inside the Start Menu window.
-// Supports Taskbar, Time/Region/Language, Shortcuts, Devices & Drivers, and WM Reload.
+// Supports Appearance, Taskbar, Time/Region/Language, Shortcuts, Devices,
+// Network/VPN, Remote Desktop, and WM Reload.
 #pragma once
 #include <algorithm>
 #include <cctype>
