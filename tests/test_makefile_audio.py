@@ -132,6 +132,22 @@ class AudioBootstrapTests(unittest.TestCase):
         self.assertIn("Bluetooth — ", popup)
         self.assertIn('card_name.rfind("bluez_card", 0)', popup)
 
+    def test_pipewire_profile_selection_waits_for_the_real_sink(self):
+        popup = (ROOT / "popup_volume.hpp").read_text(encoding="utf-8")
+        for marker in (
+            "attempt=0; while", "__XLIVE_AUDIO_RC=", "persist_selection(persisted)",
+            "wpctl set-default", "refresh_state();",
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, popup)
+        self.assertIn(r"saved << key << '\n';", popup)
+        self.assertNotIn(r"saved << key << '\\n';", popup)
+
+        self.assertIn("_xlight_sink_try=0", SESSION)
+        self.assertIn("_xlight_sink_found=1", SESSION)
+        self.assertIn("sleep 0.25", SESSION)
+        self.assertNotIn("sleep 0.8\n                            wpctl status", SESSION)
+
     def test_pactl_client_is_provisioned_without_replacing_audio_server(self):
         source = SCRIPT.read_text(encoding="utf-8")
         self.assertIn("ensure_pactl_client", source)
