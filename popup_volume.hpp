@@ -571,7 +571,7 @@ private:
         if (std::system(make_dir.c_str()) != 0) return;
         std::ofstream saved(path, std::ios::trunc);
         if (!saved) return;
-        saved << key << '\\n';
+        saved << key << '\n';
         saved.close();
         if (!saved) return;
         chmod(path.c_str(), 0600);
