@@ -215,6 +215,7 @@ if package_installed_any pipewire-pulse pipewire-pulseaudio || \
     exit 0
 fi
 if package_installed pulseaudio; then
+    ensure_pulseaudio_bluetooth_plugin || log "WARNING: PulseAudio Bluetooth support setup failed."
     log "PulseAudio is already installed; preserving the existing audio stack."
     exit 0
 fi
