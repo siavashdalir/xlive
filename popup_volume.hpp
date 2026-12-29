@@ -309,7 +309,7 @@ private:
             const std::string quoted_name = shell_quote(key);
             command = "pactl set-default-sink " + quoted_name +
                 " >/dev/null 2>&1 && pactl list short sink-inputs 2>/dev/null | "
-                "awk '{print $1}' | while IFS= read -r input; do pactl move-sink-input \\"$input\\" " +
+                "awk '{print $1}' | while IFS= read -r input; do pactl move-sink-input \"$input\" " +
                 quoted_name + " >/dev/null 2>&1; done";
         }
         if (wm().spawn) wm().spawn(command.c_str());
@@ -319,7 +319,7 @@ private:
         std::string make_dir = "mkdir -p " + shell_quote(dir) + " >/dev/null 2>&1";
         if (std::system(make_dir.c_str()) != 0) return;
         std::ofstream saved(path, std::ios::trunc);
-        if (saved) saved << persisted << '\\n';
+        if (saved) saved << persisted << '\n';
         saved.close();
         chmod(path.c_str(), 0600);
         default_sink_ = persisted;
