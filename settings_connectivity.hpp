@@ -73,7 +73,7 @@ public:
                19, t.text_primary, true);
         const char* subtitle = mode_ == Mode::Vpn
             ? "Manage VPN profiles using your existing NetworkManager."
-            : "Save and launch RDP and VNC connections.";
+            : "Save RDP/VNC profiles; enter passwords in Remmina / VNC Viewer.";
         cairo_save(cr);
         cairo_rectangle(cr, 16, 36, std::max(0, w - 32), 26);
         cairo_clip(cr);
@@ -319,45 +319,48 @@ private:
     void draw_vpn(cairo_t* cr, int w, int h) {
         fw::Cairo c(cr);
         const auto& t = theme::active_tokens();
-        const bool compact = w < 760;
-        protocol_rect_ = {16, 70, 244, 36};
+        const bool compact = w < 440;
+        const bool import_file = vpn_protocol_ == 1 || vpn_protocol_ == 2;
+        const int column_gap = 14;
+        const int column_w = std::max(120, (w - 32 - column_gap) / 2);
+        const int second_x = 16 + column_w + column_gap;
+        const int second_w = std::max(120, w - 16 - second_x);
+
+        protocol_rect_ = {16, 70, std::min(244, w - 32), 36};
         draw_button(c, protocol_rect_, std::string("VPN type: ") + vpn_protocol_name(vpn_protocol_) + "  v",
                     hover_ == 1);
-        if (compact) {
-            if (vpn_protocol_ == 1 || vpn_protocol_ == 2) {
-                vpn_name_.set_rect({}); vpn_name_.set_focused(false);
-                vpn_gateway_.set_rect({}); vpn_user_.set_rect({});
-                vpn_gateway_.set_focused(false); vpn_user_.set_focused(false);
-                draw_input(c, vpn_file_, {16, 105, w - 32, 32}, "CONFIG FILE PATH");
-                c.text(16, 168, "The imported file supplies the profile name and settings.", 11.5, t.text_muted);
-            } else {
-                draw_input(c, vpn_name_, {16, 105, w - 32, 32}, "PROFILE NAME");
-                vpn_file_.set_rect({}); vpn_file_.set_focused(false);
-                draw_input(c, vpn_gateway_, {16, 148, w - 32, 32}, "VPN SERVER / GATEWAY");
-                draw_input(c, vpn_user_, {16, 191, w - 32, 32}, "USERNAME");
-            }
+
+        if (import_file) {
+            vpn_name_.set_rect({}); vpn_name_.set_focused(false);
+            vpn_gateway_.set_rect({}); vpn_user_.set_rect({});
+            vpn_gateway_.set_focused(false); vpn_user_.set_focused(false);
+            draw_input(c, vpn_file_, {16, 126, w - 32, 32}, "CONFIG FILE PATH");
+            c.text(16, 169, "The imported file supplies the profile name and settings.", 11.5, t.text_muted);
+            add_rect_ = {16, 191, 126, 36};
+            refresh_rect_ = {152, 191, 112, 36};
+            draw_status(c, 247, w);
+            c.text(16, 276, "Saved VPN connections", 12.5, t.text_primary, true);
+            list_y_ = 278;
+        } else if (compact) {
+            draw_input(c, vpn_name_, {16, 126, w - 32, 32}, "PROFILE NAME");
+            vpn_file_.set_rect({}); vpn_file_.set_focused(false);
+            draw_input(c, vpn_gateway_, {16, 178, w - 32, 32}, "VPN SERVER / GATEWAY");
+            draw_input(c, vpn_user_, {16, 230, w - 32, 32}, "USERNAME");
+            add_rect_ = {16, 282, 126, 36};
+            refresh_rect_ = {152, 282, 112, 36};
+            draw_status(c, 338, w);
+            c.text(16, 368, "Saved VPN connections", 12.5, t.text_primary, true);
+            list_y_ = 370;
+        } else {
+            draw_input(c, vpn_name_, {16, 126, column_w, 32}, "PROFILE NAME");
+            vpn_file_.set_rect({}); vpn_file_.set_focused(false);
+            draw_input(c, vpn_gateway_, {second_x, 126, second_w, 32}, "VPN SERVER / GATEWAY");
+            draw_input(c, vpn_user_, {16, 180, column_w, 32}, "USERNAME");
             add_rect_ = {16, 232, 126, 36};
             refresh_rect_ = {152, 232, 112, 36};
-            draw_status(c, 274, w);
-            c.text(16, 302, "Saved VPN connections", 12.5, t.text_primary, true);
-            list_y_ = 304;
-        } else {
-            if (vpn_protocol_ == 1 || vpn_protocol_ == 2) {
-                vpn_name_.set_rect({}); vpn_name_.set_focused(false);
-                vpn_gateway_.set_rect({}); vpn_user_.set_rect({});
-                vpn_gateway_.set_focused(false); vpn_user_.set_focused(false);
-                draw_input(c, vpn_file_, {16, 105, w - 32, 32}, "CONFIG FILE PATH");
-            } else {
-                draw_input(c, vpn_name_, {16, 105, 198, 32}, "PROFILE NAME");
-                vpn_file_.set_rect({}); vpn_file_.set_focused(false);
-                draw_input(c, vpn_gateway_, {228, 105, 248, 32}, "VPN SERVER / GATEWAY");
-                draw_input(c, vpn_user_, {16, 148, 198, 32}, "USERNAME");
-            }
-            add_rect_ = {16, 190, 126, 36};
-            refresh_rect_ = {152, 190, 112, 36};
-            draw_status(c, 240, w);
-            c.text(16, 268, "Saved VPN connections", 12.5, t.text_primary, true);
-            list_y_ = 270;
+            draw_status(c, 286, w);
+            c.text(16, 316, "Saved VPN connections", 12.5, t.text_primary, true);
+            list_y_ = 318;
         }
         draw_button(c, add_rect_, "Add VPN", hover_ == 2, true);
         draw_button(c, refresh_rect_, "Refresh", hover_ == 3);
@@ -403,29 +406,32 @@ private:
     void draw_remote(cairo_t* cr, int w, int h) {
         fw::Cairo c(cr);
         const auto& t = theme::active_tokens();
-        const bool compact = w < 760;
-        protocol_rect_ = {16, 70, 180, 36};
+        const bool compact = w < 440;
+        const int column_gap = 14;
+        const int column_w = std::max(120, (w - 32 - column_gap) / 2);
+        const int second_x = 16 + column_w + column_gap;
+
+        protocol_rect_ = {16, 70, std::min(180, w - 32), 36};
         draw_button(c, protocol_rect_, std::string("Protocol: ") + remote_protocol_name(remote_protocol_) + "  v",
                     hover_ == 1);
         if (compact) {
-            draw_input(c, remote_name_, {16, 105, w - 32, 32}, "PROFILE NAME");
-            draw_input(c, remote_host_, {16, 148, w - 32, 32}, "HOSTNAME / IP");
-            draw_input(c, remote_port_, {16, 191, 90, 32}, "PORT");
-            draw_input(c, remote_user_, {122, 191, w - 138, 32}, "USERNAME (OPTIONAL)");
-            add_rect_ = {16, 232, 154, 36};
-            draw_status(c, 274, w);
-            c.text(16, 302, "Saved remote desktop connections", 12.5, t.text_primary, true);
-            list_y_ = 304;
+            draw_input(c, remote_name_, {16, 126, w - 32, 32}, "PROFILE NAME");
+            draw_input(c, remote_host_, {16, 178, w - 32, 32}, "HOSTNAME / IP");
+            draw_input(c, remote_port_, {16, 230, 90, 32}, "PORT");
+            draw_input(c, remote_user_, {122, 230, w - 138, 32}, "USERNAME (OPTIONAL)");
+            add_rect_ = {16, 282, 154, 36};
+            draw_status(c, 338, w);
+            c.text(16, 368, "Saved remote desktop connections", 12.5, t.text_primary, true);
+            list_y_ = 370;
         } else {
-            draw_input(c, remote_name_, {16, 105, 198, 32}, "PROFILE NAME");
-            draw_input(c, remote_host_, {228, 105, 248, 32}, "HOSTNAME / IP");
-            draw_input(c, remote_port_, {490, 105, 90, 32}, "PORT");
-            draw_input(c, remote_user_, {16, 148, 198, 32}, "USERNAME (OPTIONAL)");
-            c.text(228, 168, "Passwords are entered in Remmina / VNC Viewer, not saved here.", 9.5, t.text_muted);
-            add_rect_ = {16, 190, 154, 36};
-            draw_status(c, 240, w);
-            c.text(16, 268, "Saved remote desktop connections", 12.5, t.text_primary, true);
-            list_y_ = 270;
+            draw_input(c, remote_name_, {16, 126, column_w, 32}, "PROFILE NAME");
+            draw_input(c, remote_host_, {second_x, 126, w - 16 - second_x, 32}, "HOSTNAME / IP");
+            draw_input(c, remote_port_, {16, 180, 90, 32}, "PORT");
+            draw_input(c, remote_user_, {122, 180, w - 138, 32}, "USERNAME (OPTIONAL)");
+            add_rect_ = {16, 232, 154, 36};
+            draw_status(c, 286, w);
+            c.text(16, 316, "Saved remote desktop connections", 12.5, t.text_primary, true);
+            list_y_ = 318;
         }
         refresh_rect_ = {};
         draw_button(c, add_rect_, "Save connection", hover_ == 2, true);
