@@ -121,7 +121,9 @@ ensure_pipewire_tools() {
     run_as_target wpctl status >/dev/null 2>&1 || return 0
     command -v pw-cli >/dev/null 2>&1 && return 0
     log "pw-cli is missing; installing native PipeWire profile tools."
-    if command -v apt-get >/dev/null 2>&1; then run_root apt-get install -y pipewire-bin
+    if command -v apt-get >/dev/null 2>&1; then
+        run_root apt-get update || return 1
+        run_root apt-get install -y pipewire-bin || return 1
     elif command -v pacman >/dev/null 2>&1; then run_root pacman -S --needed --noconfirm pipewire
     elif command -v dnf >/dev/null 2>&1; then run_root dnf install -y pipewire-utils
     elif command -v zypper >/dev/null 2>&1; then run_root zypper install -y pipewire-tools
