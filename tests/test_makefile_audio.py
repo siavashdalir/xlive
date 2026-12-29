@@ -132,8 +132,11 @@ class AudioBootstrapTests(unittest.TestCase):
         self.assertIn("ensure_pactl_client", source)
         for marker in ("pulseaudio-utils", "libpulse"):
             self.assertIn(marker, source)
+        self.assertLess(source.index("ensure_pipewire_tools ||"), source.index("ensure_pactl_client ||"))
         self.assertLess(source.index("ensure_pactl_client ||"), source.index("if detected=$(active_audio_stack)"))
-        for marker in ("ensure_alsa_utils", "alsa-utils", "ensure_pipewire_pulse_bridge",
+        for marker in ("ensure_alsa_utils", "alsa-utils", "ensure_pipewire_tools",
+                       "pipewire-bin", "pipewire-utils", "pipewire-tools",
+                       "ensure_pipewire_pulse_bridge",
                        "native PipeWire controls are available", "pw-cli",
                        "pipewire-pulse", "libspa-0.2-bluetooth",
                        "pipewire-spa-bluez", "pipewire-spa-plugins-0_2",
