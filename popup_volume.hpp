@@ -508,8 +508,7 @@ private:
             const std::string index = key.substr(split + 1);
             if (index.empty() || !std::all_of(index.begin(), index.end(),
                 [](unsigned char ch) { return std::isdigit(ch); })) return;
-            const std::string device_name = key.substr(10, split - 10);
-            const std::string quoted_device = shell_quote(device_name);
+            const std::string quoted_device_id = shell_quote(it->id);
             command = "pw-cli set-param " + it->id +
                 " Profile '{ index: " + index + ", save: true }' >/dev/null 2>&1 && "
                 "sleep 0.8 && "
@@ -520,9 +519,9 @@ private:
                 "if (match(line, /^[0-9]+\\./)) "
                 "print substr(line, 1, RLENGTH-1) \"|\" substr(line, RLENGTH+1) }' | "
                 "while IFS='|' read -r sink_id sink_label; do "
-                "sink_device=$(wpctl inspect \"$sink_id\" 2>/dev/null | "
-                "sed -n 's/^[[:space:]]*device.name = \"\\(.*\\)\"[[:space:]]*$/\\1/p' | sed -n '1p'); "
-                "if [ \"$sink_device\" = " + quoted_device + " ]; then "
+                "sink_device_id=$(wpctl inspect \"$sink_id\" 2>/dev/null | "
+                "sed -n 's/^[[:space:]]*device.id = \"\\(.*\\)\"[[:space:]]*$/\\1/p' | sed -n '1p'); "
+                "if [ \"$sink_device_id\" = " + quoted_device_id + " ]; then "
                 "wpctl set-default \"$sink_id\" >/dev/null 2>&1; break; fi; done";
         } else if (key.rfind("profile|", 0) == 0) {
             const std::string target = key.substr(8);
