@@ -246,14 +246,14 @@ Phase B adds provider modules and a poll-loop adapter. The current XDG FileChoos
 - On systemd systems, bootstrap enables PipeWire user sockets and WirePlumber globally and attempts to enable/start them for the target user. `xlight-session-common.sh` checks the user's session at login, asks a systemd user manager to start PipeWire units, and otherwise launches PipeWire/WirePlumber/PipeWire-Pulse or starts PulseAudio directly. It does not start a competing server when audio is already available.
 - `XLIVE_SKIP_AUDIO_BOOTSTRAP=1` prevents package installation/system service changes during CI or container builds. `XLIGHT_DISABLE_AUDIO_AUTOSTART=1` disables session autostart for administrators managing audio themselves.
 
-#### VPN and remote desktop integration (networking stage — implementation in progress)
+#### VPN and remote desktop integration
 
-- The dependency bootstrap is in place, but the VPN and Remote Desktop Settings UI and connection-management backends are not implemented yet.
-- `ensure-connectivity` installs standalone OpenVPN, WireGuard, strongSwan/L2TP and OpenConnect engines without enabling or replacing a network manager.
-- NetworkManager VPN plugins are installed only when `nmcli` is already present; `make` must never install NetworkManager solely to obtain VPN support or silently take ownership of interfaces managed by systemd-networkd, ConnMan, Wicked or ifupdown.
-- Remmina is the intended multi-protocol remote desktop client; TigerVNC Viewer is the VNC fallback. Xlight still needs to provide the connection-list/editor/launch surface and capability detection.
-- VPN credentials and remote desktop passwords must not be placed in command-line arguments, shell commands, ordinary preferences or plaintext profile files. Use the OS credential/secret mechanism and explicit authentication UI. Privileged configuration changes must follow Xlive's existing authorization flow.
-- `XLIVE_SKIP_CONNECTIVITY_BOOTSTRAP=1` skips this package installation for CI/container builds.
+- The Start Menu Settings view exposes **Network & Internet** and **Remote Desktop** cards. The standalone SettingsApp sidebar also exposes these sections.
+- The VPN panel reads saved VPN connections from NetworkManager, activates/deactivates/removes profiles, creates L2TP/IPsec, IKEv2/strongSwan and OpenConnect profiles, and imports OpenVPN and WireGuard configuration files.
+- VPN management intentionally requires NetworkManager to already be installed. The Makefile installs VPN plugins only when `nmcli` exists; Xlight must never install NetworkManager solely to obtain VPN support or silently take ownership of interfaces managed by systemd-networkd, ConnMan, Wicked or ifupdown. On hosts without NetworkManager, the standalone VPN engines are installed but are not yet directly managed by this Settings panel.
+- The Remote Desktop panel saves RDP/VNC connection profiles under `$XDG_CONFIG_HOME/xlight/remote-desktop/` (or `~/.config/xlight/remote-desktop/`) with user-only directory/file permissions. It launches RDP through Remmina and VNC through TigerVNC Viewer, falling back to Remmina when the VNC viewer is unavailable.
+- Remote Desktop profiles contain only protocol, host, port, display name and optional username. Passwords are not written to these files; the upstream client handles credential entry/storage. VPN secrets are not placed in command-line arguments or Xlight preferences. VPN activation relies on an active NetworkManager SecretAgent; the Xlight Wi-Fi SecretAgent currently handles Wi-Fi/802.1X requests only, so VPN authentication prompting still requires follow-up integration if no other desktop SecretAgent is running.
+- `XLIVE_SKIP_CONNECTIVITY_BOOTSTRAP=1` skips package installation for CI/container builds. The UI/backend source has not yet been runtime-validated on Debian or Ubuntu.
 
 #### `network_manager.hpp`
 - `network::NetworkManagerProvider` detects `nmcli`, asynchronously scans access points, connects/disconnects, and returns typed status messages. It passes SSIDs/BSSIDs as argv elements and never sends a Wi-Fi password through argv, a shell, a temporary file, or ordinary Xlight preferences.
@@ -466,7 +466,8 @@ Shared utilities:
 | `popup_task_group.hpp` | Application-group popup, child-window selection, group actions, outside-click dismissal |
 | `popup_task_actions.hpp` | Per-app/group context menu: minimize, maximize, fullscreen, close, force quit, pin/unpin |
 | `start_menu.hpp` | Searchable installed applications, Settings host |
-| `settings_ui.hpp` | Appearance, taskbar/time/region/language, shortcuts/devices navigation and reload; cross-distribution locale/timezone application |
+| `settings_ui.hpp` | Appearance, taskbar/time/region/language, shortcuts/devices, Network & Internet (VPN) and Remote Desktop navigation; cross-distribution locale/timezone application |
+| `settings_connectivity.hpp` | NetworkManager VPN profile operations (L2TP/IPsec, IKEv2/strongSwan, OpenConnect, OpenVPN/WireGuard import) and private Remmina/TigerVNC remote desktop profiles |
 | `settings_shortcuts.hpp` | Shortcut editor and recording |
 | `settings_drivers.hpp` | Device scanning, driver/packages/updates/actions |
 | `popup_volume.hpp` | Volume and mute via `wpctl`/`pactl`/`amixer`; selects the available control backend for the OS audio stack |
