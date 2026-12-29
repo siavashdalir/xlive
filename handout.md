@@ -287,13 +287,15 @@ The XDG FileChooser backend is provided by `xlight-files --portal` and opens the
 - Standard modifier/key combinations.
 - Modifier-only taps resolved on release when no intervening key was pressed.
 - `Super_L`/`Super_R` Start Menu.
-- `Alt+Shift` keyboard-layout switching.
+- Default keyboard-layout switching with `Alt+Right Shift`, accepted in either modifier press order.
 - `XF86*` media/hardware keys.
 - Extra mouse buttons.
 - User-editable launcher, screenshot, lock, and custom commands.
 - `Super+E` File Explorer launch, resolving the binary beside `/proc/self/exe`, then `$PATH` / local fallback.
 
-Shortcut recording must call `wm().set_shortcut_recording(true)` to release conflicting root grabs.
+Keyboard shortcuts are grabbed and matched by physical X11 `KeyCode`, not the active layout's printable character. Symbolic built-in defaults are resolved across all XKB groups and shift levels, so their physical keys remain the same when switching between English, Persian, and other installed layouts. Settings-recorded bindings are persisted as `KeycodeNN` triggers in `shortcuts.json`; these numeric codes belong to the active X server keyboard map, so review/rebind recorded shortcuts when moving the configuration to different keyboard hardware or a different keycode map.
+
+The language-switch binding does not grab Ctrl while Shift is held. This preserves ordinary Ctrl+Shift application shortcuts such as text selection. Shortcut recording must call `wm().set_shortcut_recording(true)` to release conflicting root grabs.
 
 ### Popups
 All WM popups extend `PopupBase` with `override_redirect=True`.
@@ -745,6 +747,7 @@ Historical changes are incorporated into the main sections. This log retains con
 | #39 | `Makefile`, `README.md`, `handout.md` | Added `ensure-fonts` to install and verify a compact Noto fallback set for broader script coverage (including Arabic/Persian) and color emoji; refreshes Fontconfig's cache while retaining the renderer's existing generic `Sans` family and deliberately omitting large CJK font collections. |
 | #40 | `popup_volume.hpp`, `xlight-session-common.sh`, `tests/test_makefile_audio.py`, `handout.md` | Hardened native PipeWire profile selection: wait for the newly created sink, match it to its owning device, check that it becomes the default, and persist only after success. Startup restore now retries sink discovery instead of reporting success after a fixed delay. Corrected the saved output preference newline and documented that native PipeWire selection needs `wpctl` + `pw-cli`, while `pactl` is a compatibility fallback. Target-machine audio behavior and CI remain to be verified. |
 | #41 | `settings_connectivity.hpp`, `tests/test_settings_connectivity.py`, `handout.md` | Fixed VPN and Remote Desktop settings form collisions: moved captions clear of the protocol selector and preceding fields, introduced responsive two-column forms for normal panel widths and safer stacked rows for narrow panels, and separated action buttons, status messages and saved-profile lists. Added a geometry regression test. Live Xlight rendering remains to be verified. |
+| #42 | `shortcuts.hpp`, `settings_shortcuts.hpp`, `tests/test_shortcut_keycodes.py`, `.github/workflows/linux-build.yml`, `handout.md` | Restored the default language switch to Alt+Right Shift, migrated the temporary Ctrl+Shift binding back, removed the Ctrl-while-Shift passive grabs that intercepted application keyboard input, and changed global shortcut registration/matching and Settings-recorded bindings to use physical X11 keycodes resolved across XKB groups/levels. Added regression tests for layout-independent matching and both Alt/Right-Shift press orders. Runtime testing with English and Persian layouts remains required. |
 ### Future Updates
 For every architectural or documented behavior change:
 1. Update the affected main section(s)
