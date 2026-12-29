@@ -270,9 +270,15 @@ private:
         std::string cmd;
         if (nm == NMType::NetworkManager) {
             cmd = "echo '===DEV==='; nmcli -t -f DEVICE,TYPE,STATE,CONNECTION dev status 2>/dev/null; "
-                  "echo '===IP==='; ip -4 -o addr show 2>/dev/null; "
-                  "echo '===WIFI==='; nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY dev wifi list " +
-                  std::string(rescan ? "--rescan yes" : "--rescan auto") + " 2>/dev/null";
+                  "echo '===IP==='; ip -4 -o addr show 2>/dev/null; ";
+            if (rescan) {
+                cmd += "nmcli device wifi rescan >/dev/null 2>&1 || true; "
+                       "for pass in 1 2 3 4 5 6 7 8; do "
+                       "echo '===WIFI==='; nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY dev wifi list --rescan no 2>/dev/null; "
+                       "sleep 1; done";
+            } else {
+                cmd += "echo '===WIFI==='; nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY dev wifi list --rescan auto 2>/dev/null";
+            }
         } else {
             cmd = "echo '===SYSNET==='; "
                   "for d in /sys/class/net/*; do "
