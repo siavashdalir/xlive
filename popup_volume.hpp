@@ -18,7 +18,7 @@
 
 class VolumePopup : public PopupBase {
     enum class Backend { NoBackend, Wpctl, Pactl, Amixer };
-    struct Sink { std::string name; std::string id; std::string key; };
+    struct Sink { std::string name; std::string id; std::string key; bool profile = false; };
     Backend backend = Backend::NoBackend;
     Window w_ = 0;
     std::unique_ptr<ui::Canvas> cv;
@@ -231,19 +231,67 @@ private:
                 if (is_default) default_sink_ = sink.key;
                 sinks_.push_back(std::move(sink));
             }
-            if (!sinks_.empty()) {
-                if (default_sink_.empty()) {
-                    std::ifstream saved(config_path());
-                    std::getline(saved, default_sink_);
+            if (sinks_.empty()) {
+                std::ifstream saved(config_path());
+                std::getline(saved, default_sink_);
+            }
+        }
+
+        // Native PulseAudio and PipeWire-Pulse expose card profiles even on
+        // older WirePlumber releases that do not implement "wpctl get-profile".
+        // These profile rows allow enabling currently inactive HDMI outputs
+        // and Bluetooth playback modes that are available on a detected card.
+        if (system("command -v pactl >/dev/null 2>&1") == 0) {
+            const std::string cards = sysutil::exec_sync("pactl list cards 2>/dev/null");
+            std::istringstream card_lines(cards);
+            std::string line, card_name, card_description, active_profile;
+            bool in_profiles = false;
+            auto add_profile = [&](const std::string& profile_line) {
+                const auto sep = profile_line.find(": ");
+                if (sep == std::string::npos || card_name.empty()) return;
+                const std::string profile_name = trim_line_value(profile_line.substr(0, sep));
+                const std::string details = profile_line.substr(sep + 2);
+                if (profile_name.empty() || profile_name == active_profile) return;
+                if (details.find("sinks: 0") != std::string::npos) return;
+                if (details.find("available: no") != std::string::npos) return;
+
+                std::string profile_description = details;
+                const auto metadata = profile_description.find(" (sinks:");
+                if (metadata != std::string::npos) profile_description.resize(metadata);
+                profile_description = trim_line_value(profile_description);
+                if (profile_description.empty()) profile_description = profile_name;
+
+                std::string device_label = card_description.empty() ? "Audio device" : card_description;
+                if (card_name.rfind("bluez_card", 0) == 0)
+                    device_label = "Bluetooth — " + device_label;
+                const std::string label = device_label + " — " + profile_description;
+                sinks_.push_back({label, {}, "profile|" + card_name + "|" + profile_name, true});
+            };
+            while (std::getline(card_lines, line)) {
+                const std::string trimmed = trim_line_value(line);
+                if (trimmed.rfind("Card #", 0) == 0) {
+                    card_name.clear();
+                    card_description.clear();
+                    active_profile.clear();
+                    in_profiles = false;
+                } else if (trimmed.rfind("Name:", 0) == 0) {
+                    card_name = trim_line_value(trimmed.substr(5));
+                } else if (trimmed.rfind("device.description =", 0) == 0) {
+                    card_description = property_value(trimmed, "device.description");
+                } else if (trimmed == "Profiles:") {
+                    in_profiles = true;
+                } else if (in_profiles && trimmed.rfind("Active Profile:", 0) == 0) {
+                    active_profile = trim_line_value(trimmed.substr(15));
+                    in_profiles = false;
+                } else if (in_profiles && !trimmed.empty()) {
+                    add_profile(trimmed);
                 }
-                sink_scroll_ = std::clamp(sink_scroll_, 0, std::max(0, (int)sinks_.size() - 5));
-                return;
             }
         }
 
         // Native PulseAudio and PipeWire-Pulse: use each sink's Description
         // for the visible label, and Name only as its routing identifier.
-        if (system("command -v pactl >/dev/null 2>&1") == 0) {
+        if (sinks_.empty() && system("command -v pactl >/dev/null 2>&1") == 0) {
             const std::string listing = sysutil::exec_sync("pactl list sinks 2>/dev/null");
             std::istringstream input(listing);
             std::string line, sink_name, description;
@@ -300,7 +348,16 @@ private:
         if (key.empty() || key == default_sink_) return;
         std::string command;
         const std::string persisted = key;
-        if (key.rfind("wpctl:", 0) == 0) {
+        if (key.rfind("profile|", 0) == 0) {
+            const std::string target = key.substr(8);
+            const auto split = target.find('|');
+            if (split == std::string::npos) return;
+            const std::string card = target.substr(0, split);
+            const std::string profile = target.substr(split + 1);
+            if (card.empty() || profile.empty()) return;
+            command = "pactl set-card-profile " + shell_quote(card) + " " +
+                shell_quote(profile) + " >/dev/null 2>&1";
+        } else if (key.rfind("wpctl:", 0) == 0) {
             auto it = std::find_if(sinks_.begin(), sinks_.end(),
                 [&](const Sink& sink) { return sink.key == key; });
             if (it == sinks_.end() || it->id.empty()) return;
