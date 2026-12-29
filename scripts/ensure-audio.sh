@@ -149,11 +149,11 @@ ensure_pipewire_pulse_bridge() {
     [ "${XLIVE_SKIP_AUDIO_OPTIONAL_TOOLS:-0}" = "1" ] && return 0
     command -v pactl >/dev/null 2>&1 && run_as_target pactl info >/dev/null 2>&1 && return 0
     log "PipeWire is active but its PulseAudio-compatible control bridge is unavailable; installing it."
-    if command -v apt-get >/dev/null 2>&1; then run_root apt-get install -y pipewire-pulse
-    elif command -v pacman >/dev/null 2>&1; then run_root pacman -S --needed --noconfirm pipewire-pulse
-    elif command -v dnf >/dev/null 2>&1; then run_root dnf install -y pipewire-pulseaudio
-    elif command -v zypper >/dev/null 2>&1; then run_root zypper install -y pipewire-pulseaudio
-    elif command -v apk >/dev/null 2>&1; then run_root apk add pipewire-pulse
+    if command -v apt-get >/dev/null 2>&1; then run_root apt-get install -y pipewire-pulse || return 1
+    elif command -v pacman >/dev/null 2>&1; then run_root pacman -S --needed --noconfirm pipewire-pulse || return 1
+    elif command -v dnf >/dev/null 2>&1; then run_root dnf install -y pipewire-pulseaudio || return 1
+    elif command -v zypper >/dev/null 2>&1; then run_root zypper install -y pipewire-pulseaudio || return 1
+    elif command -v apk >/dev/null 2>&1; then run_root apk add pipewire-pulse || return 1
     else log "WARNING: install the PipeWire PulseAudio compatibility service manually."; return 0
     fi
     enable_pipewire_user_units
