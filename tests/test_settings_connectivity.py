@@ -39,11 +39,15 @@ class ConnectivitySettingsTests(unittest.TestCase):
     def test_remote_desktop_profiles_are_private_and_secret_free(self):
         self.assertIn('O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600', CONNECTIVITY)
         self.assertIn("fchmod(fd, 0600)", CONNECTIVITY)
-        self.assertIn('"\npassword="', CONNECTIVITY) if False else None
-        self.assertIn('"\nprotocol="', CONNECTIVITY)
-        self.assertIn('"-c" + sysutil::shell_quote(p.path)', CONNECTIVITY)
+        profile_writer = CONNECTIVITY[
+            CONNECTIVITY.index('std::string contents = "[remmina]'):
+            CONNECTIVITY.index("int fd = open(p.path.c_str()")
+        ]
+        self.assertIn("protocol=", profile_writer)
+        self.assertNotIn("password=", profile_writer)
+        self.assertIn(' + " -c " + sysutil::shell_quote(p.path)', CONNECTIVITY)
+        self.assertIn('host + "::" + p.port', CONNECTIVITY)
         self.assertIn("vncviewer_path()", CONNECTIVITY)
-        self.assertNotIn('contents = "[remmina]\\nname=" + name + "\\npassword=', CONNECTIVITY)
 
     def test_profile_storage_and_launch_are_user_scoped(self):
         self.assertIn('sysutil::config_dir() + "/remote-desktop"', CONNECTIVITY)
