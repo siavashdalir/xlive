@@ -436,7 +436,7 @@ private:
             (scanning ? "Powered · Discovering nearby devices" :
              "Powered · " + std::to_string(connected_count) + " connected");
         c.text(14, 35, adapter_state, 9.0,
-               scanning ? theme::accent : (connected_count ? theme::success : theme::text_inactive), false);
+               scanning ? theme::accent : (connected_count ? theme::accent : theme::text_inactive), false);
 
         draw_btn(cr, {pw - 64, 10, 52, 24}, powered ? "ON" : "OFF",
                  powered ? theme::accent : theme::btn_neutral,
@@ -469,7 +469,7 @@ private:
 
                     draw_clipped_label(cr, d.display_name, 18, y + 21, pw - 128);
                     c.text(18, y + 32, d.connected ? "Connected" : "Paired · Disconnected",
-                           8.0, d.connected ? theme::success : theme::text_inactive, false);
+                           8.0, d.connected ? theme::accent : theme::text_inactive, false);
 
                     BtDev copy = d;
                     draw_btn(cr, {pw - 102, y + 6, 84, 24},
