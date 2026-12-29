@@ -130,33 +130,33 @@ ensure-7zip:
 ensure-fonts:
 	@missing=0; \
 	command -v fc-list >/dev/null 2>&1 || missing=1; \
-	if [ "$missing" -eq 0 ]; then \
-		families="$(fc-list : family 2>/dev/null)"; \
-		echo "$families" | grep -qi 'Noto Sans' || missing=1; \
-		echo "$families" | grep -qi 'Noto.*Arabic\|Arabic.*Noto' || missing=1; \
-		echo "$families" | grep -qi 'Noto Color Emoji' || missing=1; \
+	if [ "$$missing" -eq 0 ]; then \
+		families="$$(fc-list : family 2>/dev/null)"; \
+		echo "$$families" | grep -qi 'Noto Sans' || missing=1; \
+		echo "$$families" | grep -qi 'Noto.*Arabic\|Arabic.*Noto' || missing=1; \
+		echo "$$families" | grep -qi 'Noto Color Emoji' || missing=1; \
 	fi; \
-	if [ "$missing" -eq 1 ]; then \
+	if [ "$$missing" -eq 1 ]; then \
 		echo "Installing compact Noto language and color-emoji fallback fonts..."; \
 		if command -v apt-get >/dev/null 2>&1; then \
-			$(SUDO) apt-get update && $(SUDO) apt-get install -y fontconfig fonts-noto-core fonts-noto-color-emoji; \
+			$$(SUDO) apt-get update && $$(SUDO) apt-get install -y fontconfig fonts-noto-core fonts-noto-color-emoji; \
 		elif command -v pacman >/dev/null 2>&1; then \
-			$(SUDO) pacman -S --needed --noconfirm fontconfig noto-fonts noto-fonts-extra noto-fonts-emoji; \
+			$$(SUDO) pacman -S --needed --noconfirm fontconfig noto-fonts noto-fonts-extra noto-fonts-emoji; \
 		elif command -v dnf >/dev/null 2>&1; then \
-			$(SUDO) dnf install -y fontconfig google-noto-sans-fonts google-noto-sans-arabic-fonts google-noto-naskh-arabic-fonts google-noto-color-emoji-fonts; \
+			$$(SUDO) dnf install -y fontconfig google-noto-sans-fonts google-noto-sans-arabic-fonts google-noto-naskh-arabic-fonts google-noto-color-emoji-fonts; \
 		elif command -v zypper >/dev/null 2>&1; then \
-			$(SUDO) zypper --non-interactive install fontconfig google-noto-fonts noto-naskharabic-fonts noto-coloremoji-fonts; \
+			$$(SUDO) zypper --non-interactive install fontconfig google-noto-fonts noto-naskharabic-fonts noto-coloremoji-fonts; \
 		elif command -v apk >/dev/null 2>&1; then \
-			$(SUDO) apk add fontconfig font-noto font-noto-extra font-noto-emoji; \
+			$$(SUDO) apk add fontconfig font-noto font-noto-extra font-noto-emoji; \
 		else \
 			echo "ERROR: unsupported package manager. Install Fontconfig, Noto core/script fonts and Noto Color Emoji manually." >&2; exit 1; \
 		fi; \
 	fi; \
-	if command -v fc-cache >/dev/null 2>&1; then $(SUDO) fc-cache -f >/dev/null; fi; \
-	families="$(fc-list : family 2>/dev/null)"; \
-	echo "$families" | grep -qi 'Noto Sans' || { echo "ERROR: Noto language fonts are unavailable after installation." >&2; exit 1; }; \
-	echo "$families" | grep -qi 'Noto.*Arabic\|Arabic.*Noto' || { echo "ERROR: Noto Arabic/Persian-capable fonts are unavailable after installation." >&2; exit 1; }; \
-	echo "$families" | grep -qi 'Noto Color Emoji' || { echo "ERROR: Noto Color Emoji is unavailable after installation." >&2; exit 1; }; \
+	if command -v fc-cache >/dev/null 2>&1; then $$(SUDO) fc-cache -f >/dev/null; fi; \
+	families="$$(fc-list : family 2>/dev/null)"; \
+	echo "$$families" | grep -qi 'Noto Sans' || { echo "ERROR: Noto language fonts are unavailable after installation." >&2; exit 1; }; \
+	echo "$$families" | grep -qi 'Noto.*Arabic\|Arabic.*Noto' || { echo "ERROR: Noto Arabic/Persian-capable fonts are unavailable after installation." >&2; exit 1; }; \
+	echo "$$families" | grep -qi 'Noto Color Emoji' || { echo "ERROR: Noto Color Emoji is unavailable after installation." >&2; exit 1; }; \
 	echo "Unicode font fallback ready: Noto language fonts + Noto Color Emoji."
 
 
