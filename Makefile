@@ -124,27 +124,37 @@ ensure-7zip:
 	command -v 7z >/dev/null 2>&1 || { echo "ERROR: 7-Zip installation did not provide the '7z' command." >&2; exit 1; }
 
 
-# Print-screen needs at least one working X11 screenshot utility. Keep this
-# runtime dependency explicit so the default global shortcut always has a backend.
+# Print Screen supports several X11 capture backends. Do not make scrot a
+# hard requirement: some distributions/repositories omit it, while maim or
+# ImageMagick's import can provide the same full-screen capture capability.
 .PHONY: ensure-screenshot
 ensure-screenshot:
-	@if ! command -v scrot >/dev/null 2>&1; then \
-		echo "Screenshot utility (scrot) not found, installing..."; \
+	@has_capture() { command -v flameshot >/dev/null 2>&1 || command -v spectacle >/dev/null 2>&1 || command -v gnome-screenshot >/dev/null 2>&1 || command -v xfce4-screenshooter >/dev/null 2>&1 || command -v scrot >/dev/null 2>&1 || command -v maim >/dev/null 2>&1 || command -v import >/dev/null 2>&1; }; \
+	if ! has_capture; then \
+		echo "No supported screenshot utility found; trying scrot, maim and ImageMagick..."; \
 		if command -v apt-get >/dev/null 2>&1; then \
-			$(SUDO) apt-get update && $(SUDO) apt-get install -y scrot; \
+			$(SUDO) apt-get update || echo "WARNING: apt metadata refresh failed; trying available package metadata."; \
+			for pkg in scrot maim imagemagick; do has_capture && break; $(SUDO) apt-get install -y "$pkg" || echo "WARNING: could not install $pkg; trying another screenshot backend."; done; \
 		elif command -v pacman >/dev/null 2>&1; then \
-			$(SUDO) pacman -S --needed --noconfirm scrot; \
+			for pkg in scrot maim imagemagick; do has_capture && break; $(SUDO) pacman -S --needed --noconfirm "$pkg" || echo "WARNING: could not install $pkg; trying another screenshot backend."; done; \
 		elif command -v dnf >/dev/null 2>&1; then \
-			$(SUDO) dnf install -y scrot; \
+			for pkg in scrot maim ImageMagick; do has_capture && break; $(SUDO) dnf install -y "$pkg" || echo "WARNING: could not install $pkg; trying another screenshot backend."; done; \
 		elif command -v zypper >/dev/null 2>&1; then \
-			$(SUDO) zypper install -y scrot; \
+			for pkg in scrot maim ImageMagick; do has_capture && break; $(SUDO) zypper --non-interactive install "$pkg" || echo "WARNING: could not install $pkg; trying another screenshot backend."; done; \
 		elif command -v apk >/dev/null 2>&1; then \
-			$(SUDO) apk add scrot; \
+			for pkg in scrot maim imagemagick; do has_capture && break; $(SUDO) apk add "$pkg" || echo "WARNING: could not install $pkg; trying another screenshot backend."; done; \
 		else \
-			echo "ERROR: unsupported package manager. Install scrot manually." >&2; exit 1; \
+			echo "ERROR: unsupported package manager. Install scrot, maim, ImageMagick, Flameshot, Spectacle or a desktop screenshot utility manually." >&2; exit 1; \
 		fi; \
 	fi; \
-	command -v scrot >/dev/null 2>&1 || { echo "ERROR: scrot is unavailable; Print Screen cannot capture screenshots." >&2; exit 1; }
+	if command -v scrot >/dev/null 2>&1; then echo "Screenshot backend ready: scrot"; \
+	elif command -v maim >/dev/null 2>&1; then echo "Screenshot backend ready: maim"; \
+	elif command -v import >/dev/null 2>&1; then echo "Screenshot backend ready: ImageMagick import"; \
+	elif command -v flameshot >/dev/null 2>&1; then echo "Screenshot backend ready: Flameshot"; \
+	elif command -v spectacle >/dev/null 2>&1; then echo "Screenshot backend ready: Spectacle"; \
+	elif command -v gnome-screenshot >/dev/null 2>&1; then echo "Screenshot backend ready: GNOME Screenshot"; \
+	elif command -v xfce4-screenshooter >/dev/null 2>&1; then echo "Screenshot backend ready: Xfce Screenshooter"; \
+	else echo "ERROR: no supported screenshot utility is available; Print Screen cannot capture screenshots." >&2; exit 1; fi
 
 
 # The taskbar Bluetooth popup uses BlueZ's bluetoothctl client and bluetoothd.
