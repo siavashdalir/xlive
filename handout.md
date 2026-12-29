@@ -150,10 +150,11 @@ Base directory: `$XDG_CONFIG_HOME/xlight/` or `~/.config/xlight/`.
 | `icons/*.svg` | Custom close/minimize/maximize/restore icons |
 
 ### Audio Output Configuration
-- The taskbar volume popup lists available PulseAudio-compatible output sinks through `pactl list short sinks`; the active output is highlighted.
-- Selecting a sink immediately changes the session default with `pactl set-default-sink` and stores its stable sink name in `$XDG_CONFIG_HOME/xlight/audio-output` (normally `~/.config/xlight/audio-output`).
-- The session launcher retries restoration while the audio server and saved sink are becoming available. It restores only when the exact saved sink name is present; if a USB/Bluetooth device is disconnected or renamed, the current system default is left untouched.
-- `ensure-audio` installs the small `pactl` client utility when missing without installing or replacing a PulseAudio server on an existing PipeWire host. ALSA-only setups retain volume control but do not expose sink selection until a PulseAudio-compatible server is available.
+- The taskbar volume popup enumerates PipeWire sinks through native `wpctl status -n` first, then falls back to the shared PulseAudio-compatible `pactl list short sinks` API (native PulseAudio and PipeWire-Pulse). It does not infer selectable outputs from sound-card names: each displayed entry must have a backend route that can actually be selected.
+- PipeWire selection uses the runtime node ID with `wpctl set-default`, but persists the node's backend name rather than the transient numeric ID. PulseAudio-compatible selection uses `pactl set-default-sink` and moves existing sink-input streams to the chosen sink. Both paths store the preference in `$XDG_CONFIG_HOME/xlight/audio-output` (normally `~/.config/xlight/audio-output`).
+- The session launcher retries restoration while the audio server and saved sink are becoming available. It resolves a saved PipeWire node name to its current runtime ID at login, or checks the exact PulseAudio sink name. If a USB/Bluetooth device is disconnected or renamed, the current system default is left untouched.
+- ALSA-only and JACK-only sessions do not expose a portable, session-wide output-routing API equivalent to PipeWire/PulseAudio. Xlight therefore does not present raw ALSA cards or JACK ports as selectable sinks; it reports that no selectable output route is available instead of offering controls that cannot reliably route desktop application audio. For full output selection on ALSA hardware, use PipeWire or PulseAudio as the desktop audio server.
+- `ensure-audio` installs the small `pactl` client utility when missing without installing or replacing a PulseAudio server on an existing PipeWire host. Native PipeWire discovery is used when `wpctl` is available; `pactl` remains the compatibility fallback.
 
 ### Taskbar Configuration
 - Side: `top` or `bottom`.
