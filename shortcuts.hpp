@@ -473,6 +473,16 @@ public:
                     e.primary = key_trig(ControlMask, XK_Shift_R);
                 if (e.has_command && o.count("command") && !o.at("command").str.empty())
                     e.command = o.at("command").str;
+                if (e.id == "screenshot_full" && e.command == "scrot || flameshot full || import -window root ~/screenshot.png")
+                    e.command = "dir=\\\"$HOME/Pictures\\\"; mkdir -p \\\"$dir\\\"; file=\\\"$dir/Screenshot-$(date +%Y%m%d-%H%M%S).png\\\"; "
+                        "if command -v flameshot >/dev/null 2>&1 && flameshot full -p \\\"$dir\\\"; then :; "
+                        "elif command -v spectacle >/dev/null 2>&1 && spectacle -b -n -o \\\"$file\\\"; then :; "
+                        "elif command -v gnome-screenshot >/dev/null 2>&1 && gnome-screenshot -f \\\"$file\\\"; then :; "
+                        "elif command -v xfce4-screenshooter >/dev/null 2>&1 && xfce4-screenshooter -f -s \\\"$file\\\"; then :; "
+                        "elif command -v scrot >/dev/null 2>&1 && scrot \\\"$file\\\"; then :; "
+                        "elif command -v maim >/dev/null 2>&1 && maim \\\"$file\\\"; then :; "
+                        "elif command -v import >/dev/null 2>&1 && import -window root \\\"$file\\\"; then :; "
+                        "else command -v notify-send >/dev/null 2>&1 && notify-send 'Screenshot unavailable' 'Install a supported screenshot utility.'; fi";
             }
         }
         if (root.obj.count("custom") && root.obj["custom"].type == sysutil::JsonVal::Arr) {
@@ -544,7 +554,7 @@ public:
                 for (unsigned int lk : locks) {
                     XGrabKey(dpy, kc, t.mods | lk, root, False, GrabModeAsync, GrabModeAsync);
                     if (also_shift && !(t.mods & ShiftMask))
-                        XGrabKey(dpy, kc, t.mods | ShiftMask | lk, root, True, GrabModeAsync, GrabModeAsync);
+                        XGrabKey(dpy, kc, t.mods | ShiftMask | lk, root, False, GrabModeAsync, GrabModeAsync);
                 }
             }
             // Grab both Left/Right variants of modifier-only bindings
