@@ -249,7 +249,12 @@ public:
         else if (page == Page::TimeRegion) draw_time_region_page(cr, w, h);
         else if (page == Page::Shortcuts) shortcuts_panel.draw(cr, w, h);
         else if (page == Page::Devices) devices_panel.draw(cr, w, h);
-        else connectivity_panel.draw(cr, w, h);
+        else if (page == Page::Network || page == Page::RemoteDesktop) {
+            cairo_save(cr);
+            cairo_translate(cr, 0, 46);
+            connectivity_panel.draw(cr, w, std::max(1, h - 46));
+            cairo_restore(cr);
+        }
         if (auth_modal.is_open()) auth_modal.draw(cr, w, h);
     }
 
@@ -287,7 +292,10 @@ public:
             if (ev.type == ButtonPress && ev.xbutton.button == Button1 &&
                 (r_back.contains(ev.xbutton.x, ev.xbutton.y) || r_reload.contains(ev.xbutton.x, ev.xbutton.y)))
                 return on_click(ev.xbutton.x, ev.xbutton.y, win);
-            if (connectivity_panel.handle_xevent(win, ev)) return true;
+            XEvent local = ev;
+            if (ev.type == MotionNotify) local.xmotion.y -= 46;
+            else if (ev.type == ButtonPress || ev.type == ButtonRelease) local.xbutton.y -= 46;
+            if (connectivity_panel.handle_xevent(win, local)) return true;
             if (ev.type == KeyPress && XLookupKeysym(&ev.xkey, 0) == XK_Escape) { go_back(); return true; }
             return false;
         }
@@ -422,6 +430,8 @@ public:
             else if (r_time_item.contains(x, y)) nh = 4;
             else if (r_shortcuts_item.contains(x, y)) nh = 6;
             else if (r_devices_item.contains(x, y)) nh = 7;
+            else if (r_network_item.contains(x, y)) nh = 8;
+            else if (r_remote_item.contains(x, y)) nh = 9;
         } else if (page == Page::Appearance) {
             nh = hit_appearance(x, y);
         } else if (page == Page::Taskbar) {
@@ -441,7 +451,7 @@ public:
         } else if (page == Page::Devices) {
             if (devices_panel.on_motion(x, y)) return true;
         } else if (page == Page::Network || page == Page::RemoteDesktop) {
-            if (connectivity_panel.on_motion(x, y)) return true;
+            if (connectivity_panel.on_motion(x, y - 46)) return true;
         }
         if ((nh == 0 || nh == 5 || x < 0 || y < 0) && page == Page::Devices) {
             devices_panel.on_motion(-1, -1);
@@ -472,6 +482,20 @@ public:
                 page = Page::Devices;
                 hover_idx = -1;
                 devices_panel.open();
+                redraw();
+                return true;
+            }
+            if (r_network_item.contains(x, y)) {
+                page = Page::Network;
+                hover_idx = -1;
+                connectivity_panel.open(ConnectivityPanel::Mode::Vpn);
+                redraw();
+                return true;
+            }
+            if (r_remote_item.contains(x, y)) {
+                page = Page::RemoteDesktop;
+                hover_idx = -1;
+                connectivity_panel.open(ConnectivityPanel::Mode::RemoteDesktop);
                 redraw();
                 return true;
             }
@@ -597,14 +621,14 @@ public:
         } else if (page == Page::TimeRegion) {
             return click_tr(x, y);
         } else if (page == Page::Network || page == Page::RemoteDesktop) {
-            return connectivity_panel.on_click(x, y);
+            return connectivity_panel.on_click(x, y - 46);
         }
         return false;
     }
 
 private:
     int hover_idx = -1, view_w = 390, view_h = 480;
-    ui::Rect r_back{}, r_reload{}, r_appearance_item{}, r_taskbar_item{}, r_time_item{}, r_shortcuts_item{}, r_devices_item{};
+    ui::Rect r_back{}, r_reload{}, r_appearance_item{}, r_taskbar_item{}, r_time_item{}, r_shortcuts_item{}, r_devices_item{}, r_network_item{}, r_remote_item{};
     ui::Rect r_mode[4]{}, r_palette[3]{}, r_accent_preset[5]{};
     ui::Rect r_accent_input{}, r_accent_apply{}, r_accent_default{}, r_auto_dark{};
     ui::Rect r_reduced_motion{}, r_appearance_preview{};
@@ -1423,11 +1447,13 @@ private:
             c.text(ix + 40, r.y + 43, sub, 11.5, theme::text_inactive, false);
         };
 
-        r_appearance_item = {14, 58, w - 28, 56};
-        r_taskbar_item   = {14, 122, w - 28, 56};
-        r_time_item      = {14, 186, w - 28, 56};
-        r_shortcuts_item = {14, 250, w - 28, 56};
-        r_devices_item   = {14, 314, w - 28, 56};
+        r_appearance_item = {14, 58, w - 28, 48};
+        r_taskbar_item   = {14, 112, w - 28, 48};
+        r_time_item      = {14, 166, w - 28, 48};
+        r_shortcuts_item = {14, 220, w - 28, 48};
+        r_devices_item   = {14, 274, w - 28, 48};
+        r_network_item   = {14, 328, w - 28, 48};
+        r_remote_item     = {14, 382, w - 28, 48};
         const auto& appearance = theme::preferences();
         const char* mode_label = appearance.mode == theme::ColorMode::Dark ? "Dark" :
                                  appearance.mode == theme::ColorMode::Light ? "Light" :
@@ -1446,6 +1472,10 @@ private:
                   "Keyboard, media keys & mouse buttons", 2);
         draw_card(r_devices_item, hover_idx == 7, "Devices & Drivers",
                   "Detect hardware, drivers & updates", 3);
+        draw_card(r_network_item, hover_idx == 8, "Network & Internet",
+                  "VPN profiles: L2TP/IPsec, OpenVPN, WireGuard & more", 2);
+        draw_card(r_remote_item, hover_idx == 9, "Remote Desktop",
+                  "Save and launch RDP / VNC connections", 0);
     }
 
     void draw_taskbar_page(cairo_t* cr, int w) {
