@@ -134,9 +134,9 @@ ensure_pipewire_tools() {
 }
 ensure_pipewire_tools || log "WARNING: native PipeWire profile tools could not be installed."
 
-# The output selector uses pactl for a stable cross-PipeWire/PulseAudio
-# device list and default-sink API. Install only the client utilities; do not
-# replace or enable a PulseAudio server on PipeWire hosts.
+# Keep pactl as a compatibility path for native PulseAudio and PipeWire
+# sessions where native wpctl + pw-cli controls are unavailable. Install only
+# client utilities; never replace or enable a PulseAudio server on PipeWire hosts.
 ensure_pactl_client() {
     [ "${XLIVE_SKIP_AUDIO_OPTIONAL_TOOLS:-0}" = "1" ] && return 0
     # Native PipeWire profile and sink control uses wpctl + pw-cli. Do not
