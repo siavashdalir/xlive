@@ -509,7 +509,7 @@ private:
             if (index.empty() || !std::all_of(index.begin(), index.end(),
                 [](unsigned char ch) { return std::isdigit(ch); })) return;
             const std::string quoted_device_id = shell_quote(it->id);
-            command = "pw-cli set-param " + it->id +
+            command = "( pw-cli set-param " + it->id +
                 " Profile '{ index: " + index + ", save: true }' >/dev/null 2>&1 || exit 10; "
                 "attempt=0; while [ \"$attempt\" -lt 24 ]; do "
                 "for sink_id in $(wpctl status 2>/dev/null | awk '"
@@ -521,7 +521,7 @@ private:
                 "sed -n 's/^[[:space:]]*device.id = \"\\(.*\\)\"[[:space:]]*$/\\1/p' | sed -n '1p'); "
                 "if [ \"$sink_device_id\" = " + quoted_device_id + " ]; then "
                 "wpctl set-default \"$sink_id\" >/dev/null 2>&1 && exit 0; fi; "
-                "done; attempt=$((attempt + 1)); sleep 0.25; done; exit 11";
+                "done; attempt=$((attempt + 1)); sleep 0.25; done; exit 11 )";
         } else if (key.rfind("profile|", 0) == 0) {
             const std::string target = key.substr(8);
             const auto split = target.find('|');
