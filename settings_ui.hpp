@@ -1444,8 +1444,12 @@ private:
                     c.line(ix + 23, o, ix + 27, o, 1.4, theme::text_inactive);
                 }
             }
-            c.text(ix + 40, r.y + 25, title, 13.0, theme::text_active, true);
-            c.text(ix + 40, r.y + 43, sub, 11.5, theme::text_inactive, false);
+            cairo_save(cr);
+            cairo_rectangle(cr, ix + 38, r.y + 5, std::max(0.0, r.w - 54), r.h - 8);
+            cairo_clip(cr);
+            c.text(ix + 40, r.y + 25, title, 14.0, theme::text_active, true);
+            c.text(ix + 40, r.y + 43, sub, 12.5, theme::text_inactive, false);
+            cairo_restore(cr);
         };
 
         r_appearance_item = {14, 58, w - 28, 48};
