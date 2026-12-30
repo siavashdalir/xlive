@@ -20,9 +20,11 @@ class ShortcutKeycodeTests(unittest.TestCase):
         self.assertIn("is_ctrl_shift_language_trigger(dpy, entry.secondary)", SHORTCUTS)
         self.assertIn("entry.primary = key_trig(Mod1Mask, XK_Shift_R)", SHORTCUTS)
         self.assertIn("entry.secondary = key_trig(Mod4Mask, XK_space)", SHORTCUTS)
-        self.assertIn("trigger.mods != ControlMask", SHORTCUTS)
-        self.assertIn("trigger.keycode == left_shift", SHORTCUTS)
-        self.assertIn("trigger.keycode == right_shift", SHORTCUTS)
+        self.assertIn("if (trigger.mods == ControlMask)", SHORTCUTS)
+        self.assertIn("if (trigger.mods == ShiftMask)", SHORTCUTS)
+        self.assertIn("trigger.ks == XK_Control_L || trigger.ks == XK_Control_R", SHORTCUTS)
+        self.assertIn("trigger.keycode == left_shift || trigger.keycode == right_shift", SHORTCUTS)
+        self.assertIn("trigger.keycode == left_control || trigger.keycode == right_control", SHORTCUTS)
         self.assertIn("if (changed) save();", SHORTCUTS)
 
     def test_ctrl_shift_is_not_grabbed_as_a_modifier_only_shortcut(self):
