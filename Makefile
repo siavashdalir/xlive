@@ -364,7 +364,7 @@ ensure-connectivity:
 		echo "VPN/remote-desktop dependency bootstrap skipped by XLIVE_SKIP_CONNECTIVITY_BOOTSTRAP=1."; \
 	else \
 		if command -v apt-get >/dev/null 2>&1; then \
-			$(SUDO) apt-get update || { echo "ERROR: apt metadata refresh failed; connectivity dependencies were not installed." >&2; exit 1; }; \
+			$(SUDO) apt-get update || echo "WARNING: one or more apt repositories failed to refresh; continuing with available package indexes. If a required package cannot be found, repair or disable the failing repository and retry." >&2; \
 			$(SUDO) apt-get install -y network-manager || { echo "ERROR: failed to install the required 'network-manager' package. Review the apt error above." >&2; exit 1; }; \
 			command -v nmcli >/dev/null 2>&1 || { echo "ERROR: package 'network-manager' installed but nmcli is not on PATH; inspect: dpkg -L network-manager | grep /nmcli" >&2; exit 1; }; \
 			if [ -r /etc/os-release ] && . /etc/os-release && [ "$$ID" = ubuntu ] && ! apt-cache show network-manager-l2tp >/dev/null 2>&1; then \
