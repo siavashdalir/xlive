@@ -53,24 +53,21 @@ class ConnectivityBootstrapTests(unittest.TestCase):
         self.assertIn('continuing to install the declared Xlive connectivity dependencies', target)
 
     def test_remote_desktop_protocol_plugins_are_declared(self):
-        target = connectivity_target()
+        dependencies = MAKEFILE.split("CONNECTIVITY_DEB_DEPENDS :=", 1)[1].split("\n\n", 1)[0]
         for package in ("remmina-plugin-rdp", "remmina-plugin-vnc",
-                        "remmina-plugin-spice", "remmina-plugins-rdp",
-                        "remmina-plugins-vnc", "remmina-plugins-spice"):
+                        "remmina-plugin-spice", "tigervnc-viewer"):
             with self.subTest(package=package):
-                self.assertIn(package, target)
+                self.assertIn(package, dependencies)
 
-    def test_apt_installs_and_verifies_networkmanager_before_optional_plugins(self):
+    def test_nmcli_is_installed_as_a_required_networkmanager_dependency(self):
         target = connectivity_target()
-        self.assertIn('apt-get install -y network-manager ||', target)
-        self.assertIn('apt-get install -y network-manager', target)
-        self.assertIn('[ -x /usr/bin/nmcli ]', target)
-        self.assertIn('dpkg-query -L network-manager', target)
-        self.assertIn('apt-get install -y "$pkg"', target)
-        self.assertIn('add-apt-repository -y universe', target)
+        dependencies = MAKEFILE.split("CONNECTIVITY_DEB_DEPENDS :=", 1)[1].split("\n\n", 1)[0]
+        self.assertIn("network-manager", dependencies)
+        self.assertIn('apt-get install -y $(CONNECTIVITY_DEB_DEPENDS)', target)
+        self.assertIn('command -v nmcli', target)
         self.assertIn('apt-get update || echo "WARNING:', target)
-        self.assertIn('continuing with available package indexes', target)
-        self.assertNotIn('apt metadata refresh failed', target)
+        self.assertIn('continuing to install the declared Xlive connectivity dependencies', target)
+
     def test_bootstrap_can_be_skipped_without_mutating_host(self):
         self.assertIn("XLIVE_SKIP_CONNECTIVITY_BOOTSTRAP", connectivity_target())
 
