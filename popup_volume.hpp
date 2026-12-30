@@ -3,9 +3,11 @@
 #include <X11/Xlib.h>
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -25,8 +27,11 @@ class VolumePopup : public PopupBase {
     std::unique_ptr<ui::Canvas> cv;
     bool open_ = false;
     int pw = 330, ph = 176;
+    int anchor_cx_ = 0, anchor_y_ = 0;
+    TaskbarSide anchor_side_ = TaskbarSide::Bottom;
     int vol = 50;
-    bool muted = false, dragging = false, hover_mute = false;
+    bool muted = false, dragging = false, hover_mute = false, scanning_ = false;
+    uint64_t refresh_seq_ = 0;
     int sink_scroll_ = 0;
     std::string default_sink_;
     std::vector<Sink> sinks_;
@@ -68,9 +73,10 @@ public:
 
     void toggle(int anchor_cx, int anchor_y, TaskbarSide side) {
         if (open_) { wm().close_popup(this); return; }
-        refresh_state();
-        ph = 132 + std::min(5, (int)sinks_.size()) * 27;
-        if (sinks_.empty()) ph = 150;
+        anchor_cx_ = anchor_cx;
+        anchor_y_ = anchor_y;
+        anchor_side_ = side;
+        ph = popup_height_for_sinks();
         auto& api = wm();
         int x = std::clamp(anchor_cx - pw / 2, 8, std::max(8, api.scr_w - pw - 8));
         int y = side == TaskbarSide::Bottom ? anchor_y - ph - 8 : anchor_y + 8;
@@ -89,6 +95,7 @@ public:
         open_ = true;
         dragging = false;
         api.open_popup(this, false);
+        refresh_async();
     }
 
     void close() override {
@@ -241,16 +248,219 @@ private:
                name.find("handsfree") != std::string::npos ||
                name == "pro-audio";
     }
+    struct AudioSnapshot {
+        bool has_wpctl = false;
+        bool has_pw_cli = false;
+        bool has_pactl = false;
+        std::string wpctl_status;
+        std::map<std::string, std::string> wpctl_inspect;
+        std::map<std::string, std::string> pw_profile;
+        std::map<std::string, std::string> pw_enum_profile;
+        std::string pactl_cards;
+        std::string pactl_sinks;
+        std::string pactl_short_sinks;
+        std::string pactl_default_sink;
+    };
+
+    int popup_height_for_sinks() const {
+        if (sinks_.empty()) return 150;
+        return 132 + std::min(5, (int)sinks_.size()) * 27;
+    }
+
+    void update_popup_geometry() {
+        if (!open_ || !w_ || !cv) return;
+        int nph = popup_height_for_sinks();
+        if (nph != ph) {
+            ph = nph;
+            auto& api = wm();
+            int x = std::clamp(anchor_cx_ - pw / 2, 8, std::max(8, api.scr_w - pw - 8));
+            int y = anchor_side_ == TaskbarSide::Bottom ? anchor_y_ - ph - 8 : anchor_y_ + 8;
+            y = std::clamp(y, 8, std::max(8, api.scr_h - ph - 8));
+            XMoveResizeWindow(api.dpy, w_, x, y, (unsigned)pw, (unsigned)ph);
+            cv->resize(pw, ph);
+        }
+        cv->invalidate_all();
+    }
+
+    void apply_volume_output(const std::string& vol_out, const std::string& mute_out) {
+        if (backend == Backend::Wpctl) {
+            auto pos = vol_out.find("Volume:");
+            if (pos != std::string::npos)
+                vol = std::clamp((int)(std::atof(vol_out.c_str() + pos + 7) * 100.0 + 0.5), 0, 100);
+            muted = vol_out.find("[MUTED]") != std::string::npos;
+        } else if (backend == Backend::Pactl) {
+            auto pct = vol_out.find('%');
+            if (pct != std::string::npos) {
+                size_t p = pct;
+                while (p > 0 && std::isdigit((unsigned char)vol_out[p - 1])) --p;
+                vol = std::clamp(std::atoi(vol_out.substr(p, pct - p).c_str()), 0, 100);
+            }
+            muted = mute_out.find("yes") != std::string::npos;
+        } else if (backend == Backend::Amixer) {
+            auto lb = vol_out.find('['), rb = vol_out.find("%]", lb == std::string::npos ? 0 : lb);
+            if (lb != std::string::npos && rb != std::string::npos)
+                vol = std::clamp(std::atoi(vol_out.substr(lb + 1, rb - lb - 1).c_str()), 0, 100);
+            muted = vol_out.find("[off]") != std::string::npos;
+        }
+    }
+
+    void refresh_async() {
+        const uint64_t seq = ++refresh_seq_;
+        scanning_ = true;
+        if (open_ && cv) cv->invalidate_all();
+
+        const std::string cmd =
+            "has_wpctl=0; has_pw_cli=0; has_pactl=0; has_amixer=0; "
+            "command -v wpctl >/dev/null 2>&1 && has_wpctl=1; "
+            "command -v pw-cli >/dev/null 2>&1 && has_pw_cli=1; "
+            "command -v pactl >/dev/null 2>&1 && has_pactl=1; "
+            "command -v amixer >/dev/null 2>&1 && has_amixer=1; "
+            "printf '__XL_HDR__:TOOLS:%s:%s:%s:%s\\n' \"$has_wpctl\" \"$has_pw_cli\" \"$has_pactl\" \"$has_amixer\"; "
+            "printf '__XL_HDR__:WPCTL_VOL\\n'; "
+            "[ \"$has_wpctl\" -eq 1 ] && wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null; "
+            "printf '__XL_HDR__:PACTL_VOL\\n'; "
+            "[ \"$has_pactl\" -eq 1 ] && pactl get-sink-volume @DEFAULT_SINK@ 2>/dev/null; "
+            "printf '__XL_HDR__:PACTL_MUTE\\n'; "
+            "[ \"$has_pactl\" -eq 1 ] && pactl get-sink-mute @DEFAULT_SINK@ 2>/dev/null; "
+            "printf '__XL_HDR__:AMIXER_VOL\\n'; "
+            "[ \"$has_amixer\" -eq 1 ] && amixer get Master 2>/dev/null; "
+            "printf '__XL_HDR__:WPCTL_STATUS\\n'; "
+            "status=''; "
+            "if [ \"$has_wpctl\" -eq 1 ]; then "
+            "  status=$(wpctl status 2>/dev/null); "
+            "  printf '%s\\n' \"$status\"; "
+            "  ids=$(printf '%s\\n' \"$status\" | awk '"
+            "    /Devices:/ { sect=1; next } "
+            "    /Sinks:/ { sect=2; next } "
+            "    /Sink endpoints:|Sources:|Streams:|Video/ { sect=0 } "
+            "    sect>0 { line=$0; sub(/^[^0-9]*/, \"\", line); "
+            "      if (match(line, /^[0-9]+\\./)) print substr(line, 1, RLENGTH-1) }'); "
+            "  for id in $ids; do "
+            "    printf '__XL_HDR__:INSPECT:%s\\n' \"$id\"; "
+            "    wpctl inspect \"$id\" 2>/dev/null; "
+            "  done; "
+            "  if [ \"$has_pw_cli\" -eq 1 ]; then "
+            "    dev_ids=$(printf '%s\\n' \"$status\" | awk '"
+            "      /Devices:/ { in_dev=1; next } "
+            "      /Sinks:/ { in_dev=0 } "
+            "      in_dev { line=$0; sub(/^[^0-9]*/, \"\", line); "
+            "        if (match(line, /^[0-9]+\\./)) print substr(line, 1, RLENGTH-1) }'); "
+            "    for did in $dev_ids; do "
+            "      printf '__XL_HDR__:PW_PROF:%s\\n' \"$did\"; "
+            "      pw-cli enum-params \"$did\" Profile 2>/dev/null; "
+            "      printf '__XL_HDR__:PW_ENUM:%s\\n' \"$did\"; "
+            "      pw-cli enum-params \"$did\" EnumProfile 2>/dev/null; "
+            "    done; "
+            "  fi; "
+            "fi; "
+            "if [ \"$has_pactl\" -eq 1 ]; then "
+            "  printf '__XL_HDR__:PACTL_CARDS\\n'; pactl list cards 2>/dev/null; "
+            "  printf '__XL_HDR__:PACTL_SINKS\\n'; pactl list sinks 2>/dev/null; "
+            "  printf '__XL_HDR__:PACTL_SHORT\\n'; pactl list short sinks 2>/dev/null; "
+            "  printf '__XL_HDR__:PACTL_DEF\\n'; pactl get-default-sink 2>/dev/null; "
+            "fi; "
+            "printf '__XL_HDR__:END\\n'";
+
+        wm().async.run(cmd, [this, seq](const std::string& raw) {
+            if (seq != refresh_seq_) return;
+            scanning_ = false;
+            AudioSnapshot snap;
+            std::string wpctl_vol, pactl_vol, pactl_mute, amixer_vol;
+            bool has_amixer = false;
+
+            std::istringstream lines(raw);
+            std::string line, cur_hdr, cur_arg, cur_body;
+            auto flush_section = [&]() {
+                if (cur_hdr.empty()) return;
+                if (cur_hdr == "WPCTL_VOL") wpctl_vol = cur_body;
+                else if (cur_hdr == "PACTL_VOL") pactl_vol = cur_body;
+                else if (cur_hdr == "PACTL_MUTE") pactl_mute = cur_body;
+                else if (cur_hdr == "AMIXER_VOL") amixer_vol = cur_body;
+                else if (cur_hdr == "WPCTL_STATUS") snap.wpctl_status = cur_body;
+                else if (cur_hdr == "INSPECT") snap.wpctl_inspect[cur_arg] = cur_body;
+                else if (cur_hdr == "PW_PROF") snap.pw_profile[cur_arg] = cur_body;
+                else if (cur_hdr == "PW_ENUM") snap.pw_enum_profile[cur_arg] = cur_body;
+                else if (cur_hdr == "PACTL_CARDS") snap.pactl_cards = cur_body;
+                else if (cur_hdr == "PACTL_SINKS") snap.pactl_sinks = cur_body;
+                else if (cur_hdr == "PACTL_SHORT") snap.pactl_short_sinks = cur_body;
+                else if (cur_hdr == "PACTL_DEF") snap.pactl_default_sink = cur_body;
+                cur_body.clear();
+            };
+
+            const std::string prefix = "__XL_HDR__:";
+            while (std::getline(lines, line)) {
+                if (line.rfind(prefix, 0) == 0) {
+                    flush_section();
+                    const std::string rest = line.substr(prefix.size());
+                    const auto colon = rest.find(':');
+                    cur_hdr = colon == std::string::npos ? rest : rest.substr(0, colon);
+                    cur_arg = colon == std::string::npos ? std::string() : rest.substr(colon + 1);
+                    if (cur_hdr == "TOOLS") {
+                        // Format: has_wpctl:has_pw_cli:has_pactl:has_amixer
+                        snap.has_wpctl = cur_arg.size() >= 1 && cur_arg[0] == '1';
+                        snap.has_pw_cli = cur_arg.size() >= 3 && cur_arg[2] == '1';
+                        snap.has_pactl = cur_arg.size() >= 5 && cur_arg[4] == '1';
+                        has_amixer = cur_arg.size() >= 7 && cur_arg[6] == '1';
+                        cur_hdr.clear();
+                    }
+                    continue;
+                }
+                cur_body += line;
+                cur_body += '\n';
+            }
+            flush_section();
+
+            if (backend == Backend::NoBackend) {
+                if (snap.has_wpctl && !wpctl_vol.empty()) backend = Backend::Wpctl;
+                else if (snap.has_pactl) backend = Backend::Pactl;
+                else if (has_amixer) backend = Backend::Amixer;
+            }
+            if (backend == Backend::Wpctl) apply_volume_output(wpctl_vol, {});
+            else if (backend == Backend::Pactl) apply_volume_output(pactl_vol, pactl_mute);
+            else if (backend == Backend::Amixer) apply_volume_output(amixer_vol, {});
+
+            parse_sinks(snap);
+            update_popup_geometry();
+            if (on_state_changed) on_state_changed();
+        });
+    }
+
     void refresh_sinks() {
+        AudioSnapshot snap;
+        snap.has_wpctl = system("command -v wpctl >/dev/null 2>&1") == 0;
+        snap.has_pw_cli = system("command -v pw-cli >/dev/null 2>&1") == 0;
+        snap.has_pactl = system("command -v pactl >/dev/null 2>&1") == 0;
+        if (snap.has_wpctl)
+            snap.wpctl_status = sysutil::exec_sync("wpctl status 2>/dev/null");
+        parse_sinks(snap);
+    }
+
+    void parse_sinks(const AudioSnapshot& snap) {
         sinks_.clear();
         default_sink_.clear();
+
+        auto get_inspect = [&](const std::string& id) -> std::string {
+            auto it = snap.wpctl_inspect.find(id);
+            if (it != snap.wpctl_inspect.end()) return it->second;
+            return sysutil::exec_sync(("wpctl inspect " + id + " 2>/dev/null").c_str());
+        };
+        auto get_pw_profile = [&](const std::string& id) -> std::string {
+            auto it = snap.pw_profile.find(id);
+            if (it != snap.pw_profile.end()) return it->second;
+            return sysutil::exec_sync(("pw-cli enum-params " + id + " Profile 2>/dev/null").c_str());
+        };
+        auto get_pw_enum = [&](const std::string& id) -> std::string {
+            auto it = snap.pw_enum_profile.find(id);
+            if (it != snap.pw_enum_profile.end()) return it->second;
+            return sysutil::exec_sync(("pw-cli enum-params " + id + " EnumProfile 2>/dev/null").c_str());
+        };
 
         // PipeWire's normal status view displays node descriptions intended
         // for people. Do not use --name here: it deliberately prints internal
         // identifiers such as alsa_output.pci-0000_00_1b.0. These names are
         // retained separately as stable selection keys.
-        if (system("command -v wpctl >/dev/null 2>&1") == 0) {
-            const std::string status = sysutil::exec_sync("wpctl status 2>/dev/null");
+        if (snap.has_wpctl) {
+            const std::string& status = snap.wpctl_status;
             std::istringstream input(status);
             std::string line;
             bool in_sinks = false;
@@ -276,8 +486,7 @@ private:
                 display = trim_line_value(display);
                 if (display.empty()) continue;
 
-                const std::string inspect = sysutil::exec_sync(
-                    ("wpctl inspect " + id + " 2>/dev/null").c_str());
+                const std::string inspect = get_inspect(id);
                 std::string node_name = property_value(inspect, "node.name");
                 const std::string nick = property_value(inspect, "node.nick");
                 if (display == node_name || display.empty()) {
@@ -303,9 +512,8 @@ private:
         // WirePlumber versions where wpctl has set-profile but no get-profile,
         // and does not require the PulseAudio compatibility bridge.
         std::vector<Sink> profile_sinks;
-        if (system("command -v pw-cli >/dev/null 2>&1") == 0 &&
-            system("command -v wpctl >/dev/null 2>&1") == 0) {
-            const std::string status = sysutil::exec_sync("wpctl status 2>/dev/null");
+        if (snap.has_pw_cli && snap.has_wpctl) {
+            const std::string& status = snap.wpctl_status;
             std::istringstream device_lines(status);
             std::string line;
             bool in_devices = false;
@@ -323,8 +531,7 @@ private:
                 if (digit_end == 0 || digit_end >= trimmed.size() || trimmed[digit_end] != '.')
                     continue;
                 const std::string device_id = trimmed.substr(0, digit_end);
-                const std::string inspect = sysutil::exec_sync(
-                    ("wpctl inspect " + device_id + " 2>/dev/null").c_str());
+                const std::string inspect = get_inspect(device_id);
                 const std::string media_class = property_value(inspect, "media.class");
                 const std::string device_api = property_value(inspect, "device.api");
                 const std::string device_name = property_value(inspect, "device.name");
@@ -340,12 +547,10 @@ private:
                     ? property_value(inspect, "node.name") : device_name;
                 if (stable_device_name.empty()) continue;
 
-                const std::string current_output = sysutil::exec_sync(
-                    ("pw-cli enum-params " + device_id + " Profile 2>/dev/null").c_str());
+                const std::string current_output = get_pw_profile(device_id);
                 if (active_profile.empty())
                     active_profile = spa_property(current_output, "name", "String ");
-                const std::string enum_output = sysutil::exec_sync(
-                    ("pw-cli enum-params " + device_id + " EnumProfile 2>/dev/null").c_str());
+                const std::string enum_output = get_pw_enum(device_id);
                 std::istringstream profile_lines(enum_output);
                 std::string profile_line, profile_block;
                 auto add_profile_block = [&]() {
@@ -381,9 +586,10 @@ private:
 
         // PulseAudio-compatible profile discovery remains as the fallback
         // for native PulseAudio and for PipeWire installations without pw-cli.
-        if (profile_sinks.empty() &&
-            system("command -v pactl >/dev/null 2>&1") == 0) {
-            const std::string cards = sysutil::exec_sync("pactl list cards 2>/dev/null");
+        if (profile_sinks.empty() && snap.has_pactl) {
+            const std::string cards = snap.pactl_cards.empty()
+                ? sysutil::exec_sync("pactl list cards 2>/dev/null")
+                : snap.pactl_cards;
             std::istringstream card_lines(cards);
             std::string line, card_name, card_description, active_profile;
             std::vector<std::string> card_profiles;
@@ -437,8 +643,10 @@ private:
 
         // Native PulseAudio and PipeWire-Pulse: use each sink's Description
         // for the visible label, and Name only as its routing identifier.
-        if (sinks_.empty() && system("command -v pactl >/dev/null 2>&1") == 0) {
-            const std::string listing = sysutil::exec_sync("pactl list sinks 2>/dev/null");
+        if (sinks_.empty() && snap.has_pactl) {
+            const std::string listing = snap.pactl_sinks.empty()
+                ? sysutil::exec_sync("pactl list sinks 2>/dev/null")
+                : snap.pactl_sinks;
             std::istringstream input(listing);
             std::string line, sink_name, description;
             auto add_sink = [&]() {
@@ -463,16 +671,18 @@ private:
             // Older servers or minimal pactl implementations may not provide
             // the full description block. Keep routing available as a fallback.
             if (sinks_.empty()) {
-                std::istringstream short_input(
-                    sysutil::exec_sync("pactl list short sinks 2>/dev/null"));
+                std::istringstream short_input(snap.pactl_short_sinks.empty()
+                    ? sysutil::exec_sync("pactl list short sinks 2>/dev/null")
+                    : snap.pactl_short_sinks);
                 while (std::getline(short_input, line)) {
                     std::istringstream fields(line);
                     std::string index, name;
                     if (fields >> index >> name) sinks_.push_back({name, index, name});
                 }
             }
-            const std::string pulse_default = trim_line_value(
-                sysutil::exec_sync("pactl get-default-sink 2>/dev/null"));
+            const std::string pulse_default = trim_line_value(snap.pactl_default_sink.empty()
+                ? sysutil::exec_sync("pactl get-default-sink 2>/dev/null")
+                : snap.pactl_default_sink);
             if (!pulse_default.empty()) default_sink_ = pulse_default;
         }
 
@@ -551,11 +761,11 @@ private:
                 const size_t pos = output.rfind(marker);
                 if (pos == std::string::npos ||
                     std::atoi(output.c_str() + pos + marker.size()) != 0) {
-                    refresh_state();
+                    refresh_async();
                     return;
                 }
                 persist_selection(persisted);
-                refresh_state();
+                refresh_async();
             });
             return;
         }
@@ -643,7 +853,9 @@ private:
         c.text(14, 102, "Output device", 11.5, theme::text_active, true);
         r_sink_list = {10, 110, pw - 20, std::max(0, ph - 116)};
         if (sinks_.empty()) {
-            c.text(16, 130, "No selectable audio outputs detected", 9.5, tokens.text_muted);
+            c.text(16, 130,
+                   scanning_ ? "Detecting audio outputs..." : "No selectable audio outputs detected",
+                   9.5, tokens.text_muted);
         } else {
             int shown = std::min(5, (int)sinks_.size());
             for (int i = 0; i < shown; ++i) {

@@ -114,7 +114,7 @@ class AudioBootstrapTests(unittest.TestCase):
         self.assertIn('awaiting_value = true;', popup)
         self.assertIn('line.find("Prop: key")', popup)
         self.assertIn('device.id = "\\(.*\\)"', SESSION)
-        self.assertIn('pw-cli enum-params " + device_id + " Profile', popup)
+        self.assertIn('pw-cli enum-params " + id + " Profile', popup)
         self.assertIn('wpctl set-default \\"$sink_id\\"', popup)
         self.assertIn('device.id = \\"\\\\(.*\\\\)\\"', popup)
         self.assertIn('trim_line_value(profile_line).rfind("Object:", 0)', popup)
@@ -141,7 +141,8 @@ class AudioBootstrapTests(unittest.TestCase):
         for marker in (
             "command = \"( pw-cli set-param", "exit 11 )", "attempt=0; while",
             "__XLIVE_AUDIO_RC=", "persist_selection(persisted)",
-            "wpctl set-default", "refresh_state();",
+            "wpctl set-default", "refresh_async();",
+            "XMoveResizeWindow", "Detecting audio outputs...",
         ):
             with self.subTest(marker=marker):
                 self.assertIn(marker, popup)
