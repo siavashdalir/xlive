@@ -25,6 +25,9 @@ jobs:
             libdbus-1-dev libxrandr-dev librsvg2-dev \
             libgtk-3-dev
 
+      - name: Test Settings window framing and pointer event routing
+        run: python3 -m unittest discover -s tests -p 'test_settings_window_lifecycle.py' -v
+
       - name: Test VPN and remote desktop dependency bootstrap
         run: python3 -m unittest discover -s tests -p 'test_makefile_connectivity.py' -v
 
