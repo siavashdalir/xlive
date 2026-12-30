@@ -28,23 +28,37 @@ class ConnectivitySettingsTests(unittest.TestCase):
         self.assertIn("c.text(option.x + 14, option.y + 27, label, 13.0", CONNECTIVITY)
 
     def test_connectivity_forms_use_non_overlapping_responsive_geometry(self):
-        # draw_input() renders each label above its input. Keep enough baseline
-        # clearance from the preceding 32px input and from the protocol selector.
-        self.assertIn("c.text(r.x, r.y - 7, label, 11.5", CONNECTIVITY)
+        # Captions have their own baseline and 16px clearance from the prior
+        # 36px input row; the first row is well below the protocol selector.
+        self.assertIn("c.text(r.x, r.y - 12, label, 11.0", CONNECTIVITY)
         self.assertEqual(CONNECTIVITY.count("const bool compact = w < 440;"), 2)
-        self.assertIn("{16, 126, column_w, 32}", CONNECTIVITY)
-        self.assertIn("{16, 180, column_w, 32}", CONNECTIVITY)
-        self.assertIn("{16, 126, w - 32, 32}", CONNECTIVITY)
-        self.assertIn("{16, 178, w - 32, 32}", CONNECTIVITY)
-        self.assertIn("{16, 230, w - 32, 32}", CONNECTIVITY)
-        self.assertIn("draw_status(c, 286, w)", CONNECTIVITY)
-        self.assertIn("draw_status(c, 338, w)", CONNECTIVITY)
-        # The label baseline is y-7; each stacked row is 52px apart,
-        # leaving 13px from the previous input's bottom to that baseline.
-        stacked_rows = (126, 178, 230)
-        for previous, current in zip(stacked_rows, stacked_rows[1:]):
-            clearance = (current - 7) - (previous + 32)
-            self.assertGreaterEqual(clearance, 13)
+        for y in (148, 212, 276):
+            self.assertIn(f"{{16, {y}, w - 32, 36}}", CONNECTIVITY)
+        for previous, current in ((148, 212), (212, 276)):
+            caption_baseline = current - 12
+            previous_bottom = previous + 36
+            self.assertGreaterEqual(caption_baseline - previous_bottom, 16)
+        self.assertIn("remember_vpn_.set_rect({16, 260,", CONNECTIVITY)
+        self.assertIn("remember_remote_.set_rect({16, 260,", CONNECTIVITY)
+        self.assertIn("draw_status(c, 350, w)", CONNECTIVITY)
+        self.assertIn("draw_status(c, 410, w)", CONNECTIVITY)
+        self.assertIn("list_y_ = 384", CONNECTIVITY)
+        self.assertIn("list_y_ = 444", CONNECTIVITY)
+
+    def test_remembered_form_settings_are_explicit_opt_in_and_private(self):
+        self.assertIn('ui::controls::Checkbox remember_vpn_{"Remember these settings"}', CONNECTIVITY)
+        self.assertIn('ui::controls::Checkbox remember_remote_{"Remember these settings"}', CONNECTIVITY)
+        self.assertIn("remember_vpn_.on_change", CONNECTIVITY)
+        self.assertIn("remember_remote_.on_change", CONNECTIVITY)
+        self.assertIn("restore_remembered_form()", CONNECTIVITY)
+        self.assertIn("O_NOFOLLOW", CONNECTIVITY)
+        self.assertIn("fchmod(fd, 0600)", CONNECTIVITY)
+        self.assertIn('"/vpn-form-settings"', CONNECTIVITY)
+        self.assertIn('"/remote-desktop-form-settings"', CONNECTIVITY)
+        self.assertIn("vpn_user_.text()", CONNECTIVITY)
+        self.assertIn("remote_user_.text()", CONNECTIVITY)
+        self.assertNotIn("vpn_password_", CONNECTIVITY)
+        self.assertNotIn("remote_password_", CONNECTIVITY)
 
     def test_vpn_protocols_and_networkmanager_operations_are_wired(self):
         for protocol in ("l2tp", "openvpn", "wireguard", "strongswan", "openconnect"):
