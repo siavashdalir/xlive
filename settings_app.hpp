@@ -128,15 +128,6 @@ public:
     ~SettingsApp(){ close(); }
     bool is_open() const { return open_; }
 
-    // Called at the start of the WM event dispatcher. Close Settings for an
-    // outside click, but do not consume or replay the event: the normal target
-    // (application, taskbar, or root desktop) must still receive it.
-    bool dismiss_if_outside(const XEvent& ev) {
-        if (!open_ || view_.has_wallpaper_picker() || view_.has_auth_prompt() || ev.type != ButtonPress || ev.xbutton.window == win_)
-            return false;
-        close();
-        return true;
-    }
     void set_taskbar_state(TaskbarSide side, int full, int mini) {
         taskbar_side_=side; taskbar_height_=full;
         view_.current_side=side; view_.full_height=full; view_.mini_height=mini;
@@ -162,8 +153,9 @@ public:
         view_.current_side=TaskbarSide::Bottom; view_.full_height=44; view_.mini_height=18;
         open_=true; open_page(page); XMapRaised(client_dpy_,win_);
 
-        // Outside-click dismissal is handled by the WM event dispatcher;
-        // Settings never grabs the global pointer.
+        // Settings is a persistent, independently managed top-level window.
+        // It has no popup grab and remains open until its close control or WM
+        // titlebar close action is explicitly selected.
         XFlush(client_dpy_);
     }
     void close() {
