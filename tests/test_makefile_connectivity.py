@@ -65,7 +65,9 @@ class ConnectivityBootstrapTests(unittest.TestCase):
         self.assertIn('command -v nmcli', target)
         self.assertIn('apt-get install -y "$pkg"', target)
         self.assertIn('add-apt-repository -y universe', target)
-        self.assertIn('apt metadata refresh failed', target)
+        self.assertIn('apt-get update || echo "WARNING:', target)
+        self.assertIn('continuing with available package indexes', target)
+        self.assertNotIn('apt metadata refresh failed', target)
     def test_bootstrap_can_be_skipped_without_mutating_host(self):
         self.assertIn("XLIVE_SKIP_CONNECTIVITY_BOOTSTRAP", connectivity_target())
 
