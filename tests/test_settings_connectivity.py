@@ -45,6 +45,12 @@ class ConnectivitySettingsTests(unittest.TestCase):
         self.assertIn("list_y_ = 384", CONNECTIVITY)
         self.assertIn("list_y_ = 444", CONNECTIVITY)
 
+    def test_private_form_file_helpers_call_posix_open(self):
+        self.assertIn("::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600)", CONNECTIVITY)
+        self.assertIn("::open(path.c_str(), O_RDONLY | O_NOFOLLOW)", CONNECTIVITY)
+        self.assertNotIn("int fd = open(tmp.c_str()", CONNECTIVITY)
+        self.assertNotIn("int fd = open(path.c_str()", CONNECTIVITY)
+
     def test_remembered_form_settings_are_explicit_opt_in_and_private(self):
         self.assertIn('ui::controls::Checkbox remember_vpn_{"Remember these settings"}', CONNECTIVITY)
         self.assertIn('ui::controls::Checkbox remember_remote_{"Remember these settings"}', CONNECTIVITY)
