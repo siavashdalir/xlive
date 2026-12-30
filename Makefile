@@ -372,6 +372,10 @@ ensure-connectivity:
 	else \
 		if command -v apt-get >/dev/null 2>&1; then \
 			$(SUDO) apt-get update || echo "WARNING: some apt indexes could not be refreshed; continuing to install the declared Xlive connectivity dependencies." >&2; \
+			if [ -r /etc/os-release ] && . /etc/os-release && [ "$ID" = ubuntu ] && ! apt-cache show network-manager-l2tp >/dev/null 2>&1; then \
+				command -v add-apt-repository >/dev/null 2>&1 || $(SUDO) apt-get install -y software-properties-common; \
+				if command -v add-apt-repository >/dev/null 2>&1; then $(SUDO) add-apt-repository -y universe && $(SUDO) apt-get update || echo "WARNING: Ubuntu Universe could not be refreshed; mandatory plugin installation will report any missing packages." >&2; fi; \
+			fi; \
 			$(SUDO) apt-get install -y $(CONNECTIVITY_DEB_DEPENDS) || { echo "ERROR: failed to install the required VPN/remote-desktop dependency set." >&2; exit 1; }; \
 			command -v nmcli >/dev/null 2>&1 || { echo "ERROR: network-manager was requested but nmcli is still unavailable; verify the installed package contents." >&2; exit 1; }; \
 		elif command -v pacman >/dev/null 2>&1; then \
