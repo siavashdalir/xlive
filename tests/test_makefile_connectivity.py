@@ -36,18 +36,34 @@ class ConnectivityBootstrapTests(unittest.TestCase):
             with self.subTest(package=package):
                 self.assertIn(package, target)
 
-    def test_networkmanager_plugins_are_conditional(self):
+    def test_networkmanager_and_vpn_plugins_are_unconditional(self):
         target = connectivity_target()
-        self.assertIn('if command -v nmcli >/dev/null 2>&1; then packages=', target)
-        self.assertIn("network-manager-l2tp", target)
-        self.assertIn("network-manager-openvpn", target)
-        self.assertNotIn("network-manager ", target)
+        for package in ("network-manager", "networkmanager", "NetworkManager",
+                        "network-manager-l2tp", "network-manager-openvpn",
+                        "network-manager-openconnect", "network-manager-strongswan",
+                        "NetworkManager-l2tp", "NetworkManager-openvpn",
+                        "NetworkManager-openconnect", "NetworkManager-strongswan",
+                        "networkmanager-l2tp", "networkmanager-openvpn",
+                        "networkmanager-openconnect", "networkmanager-strongswan"):
+            with self.subTest(package=package):
+                self.assertIn(package, target)
+        self.assertNotIn('if command -v nmcli >/dev/null 2>&1; then packages=', target)
+        self.assertIn("command -v nmcli", target)
+        self.assertIn("ppp", target)
+
+    def test_remote_desktop_protocol_plugins_are_declared(self):
+        target = connectivity_target()
+        for package in ("remmina-plugin-rdp", "remmina-plugin-vnc",
+                        "remmina-plugin-spice", "remmina-plugins-rdp",
+                        "remmina-plugins-vnc", "remmina-plugins-spice"):
+            with self.subTest(package=package):
+                self.assertIn(package, target)
 
     def test_bootstrap_can_be_skipped_without_mutating_host(self):
         self.assertIn("XLIVE_SKIP_CONNECTIVITY_BOOTSTRAP", connectivity_target())
 
     def test_handout_documents_provider_preservation_and_security(self):
-        self.assertIn("bootstrap never installs NetworkManager just to obtain VPN support", HANDOUT)
+        self.assertIn("installed unconditionally by", HANDOUT)
         self.assertIn("must not be placed in command-line arguments", HANDOUT)
         self.assertIn("Remmina", HANDOUT)
 
