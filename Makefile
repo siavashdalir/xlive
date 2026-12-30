@@ -26,7 +26,7 @@ endif
 CFLAGS_EXTRA := $(shell pkg-config --cflags $(PKG_LIBS))
 LDFLAGS_EXTRA := $(shell pkg-config --libs $(PKG_LIBS))
 
-HEADERS := anim.hpp ui.hpp widgets.hpp wm_types.hpp sys_utils.hpp \
+HEADERS := anim.hpp ui.hpp widgets.hpp widgets_controls.hpp wm_types.hpp sys_utils.hpp \
            language.hpp framework.hpp shortcuts.hpp alt_tab.hpp settings_shortcuts.hpp \
            settings_drivers.hpp settings_connectivity.hpp settings_ui.hpp start_menu.hpp popup_volume.hpp \
            popup_lang.hpp popup_network.hpp popup_bluetooth.hpp popup_task_item.hpp \
