@@ -62,7 +62,9 @@ class ConnectivityBootstrapTests(unittest.TestCase):
     def test_apt_installs_and_verifies_networkmanager_before_optional_plugins(self):
         target = connectivity_target()
         self.assertIn('apt-get install -y network-manager ||', target)
-        self.assertIn('command -v nmcli', target)
+        self.assertIn('apt-get install -y network-manager', target)
+        self.assertIn('[ -x /usr/bin/nmcli ]', target)
+        self.assertIn('dpkg-query -L network-manager', target)
         self.assertIn('apt-get install -y "$pkg"', target)
         self.assertIn('add-apt-repository -y universe', target)
         self.assertIn('apt-get update || echo "WARNING:', target)
