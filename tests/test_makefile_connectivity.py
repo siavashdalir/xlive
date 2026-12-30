@@ -29,12 +29,12 @@ class ConnectivityBootstrapTests(unittest.TestCase):
         self.assertIn("ensure-connectivity", phony)
 
     def test_standalone_vpn_and_remote_desktop_packages_are_declared(self):
-        target = connectivity_target()
+        dependencies = MAKEFILE.split("CONNECTIVITY_DEB_DEPENDS :=", 1)[1].split("\n\n", 1)[0]
         for package in ("openvpn", "wireguard-tools", "strongswan", "xl2tpd",
                         "openconnect", "remmina", "remmina-plugin-rdp",
-                        "remmina-plugin-vnc", "remmina-plugin-spice", "tigervnc"):
+                        "remmina-plugin-vnc", "remmina-plugin-spice", "tigervnc-viewer"):
             with self.subTest(package=package):
-                self.assertIn(package, target)
+                self.assertIn(package, dependencies)
 
     def test_debian_connectivity_dependencies_are_centralized_and_required(self):
         target = connectivity_target()
