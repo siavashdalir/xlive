@@ -364,7 +364,17 @@ ensure-connectivity:
 		echo "VPN/remote-desktop dependency bootstrap skipped by XLIVE_SKIP_CONNECTIVITY_BOOTSTRAP=1."; \
 	else \
 		if command -v apt-get >/dev/null 2>&1; then \
-			$(SUDO) apt-get update && $(SUDO) apt-get install -y network-manager openvpn wireguard-tools strongswan xl2tpd ppp openconnect network-manager-l2tp network-manager-openvpn network-manager-openconnect network-manager-strongswan remmina remmina-plugin-rdp remmina-plugin-vnc remmina-plugin-spice tigervnc-viewer; \
+			$(SUDO) apt-get update || { echo "ERROR: apt metadata refresh failed; connectivity dependencies were not installed." >&2; exit 1; }; \
+			$(SUDO) apt-get install -y network-manager || { echo "ERROR: failed to install the required 'network-manager' package. Review the apt error above." >&2; exit 1; }; \
+			command -v nmcli >/dev/null 2>&1 || { echo "ERROR: package 'network-manager' installed but nmcli is not on PATH; inspect: dpkg -L network-manager | grep /nmcli" >&2; exit 1; }; \
+			if [ -r /etc/os-release ] && . /etc/os-release && [ "$$ID" = ubuntu ] && ! apt-cache show network-manager-l2tp >/dev/null 2>&1; then \
+				command -v add-apt-repository >/dev/null 2>&1 || $(SUDO) apt-get install -y software-properties-common; \
+				if command -v add-apt-repository >/dev/null 2>&1; then $(SUDO) add-apt-repository -y universe && $(SUDO) apt-get update || echo "WARNING: could not enable/update Ubuntu Universe; some VPN plugins may be unavailable." >&2; fi; \
+			fi; \
+			$(SUDO) apt-get install -y openvpn wireguard-tools xl2tpd ppp openconnect remmina tigervnc-viewer || { echo "ERROR: required VPN/remote-desktop runtime packages could not all be installed. Review apt output above." >&2; exit 1; }; \
+			for pkg in network-manager-l2tp network-manager-openvpn network-manager-openconnect network-manager-strongswan remmina-plugin-rdp remmina-plugin-vnc remmina-plugin-spice; do \
+				$(SUDO) apt-get install -y "$$pkg" || echo "WARNING: optional connectivity plugin '$$pkg' could not be installed; check enabled apt components and package availability." >&2; \
+			done; \
 		elif command -v pacman >/dev/null 2>&1; then \
 			$(SUDO) pacman -S --needed --noconfirm networkmanager openvpn wireguard-tools strongswan xl2tpd ppp openconnect networkmanager-l2tp networkmanager-openvpn networkmanager-openconnect networkmanager-strongswan remmina tigervnc; \
 		elif command -v dnf >/dev/null 2>&1; then \
