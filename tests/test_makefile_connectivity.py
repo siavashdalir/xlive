@@ -59,6 +59,13 @@ class ConnectivityBootstrapTests(unittest.TestCase):
             with self.subTest(package=package):
                 self.assertIn(package, target)
 
+    def test_apt_installs_and_verifies_networkmanager_before_optional_plugins(self):
+        target = connectivity_target()
+        self.assertIn('apt-get install -y network-manager ||', target)
+        self.assertIn('command -v nmcli', target)
+        self.assertIn('apt-get install -y "$pkg"', target)
+        self.assertIn('add-apt-repository -y universe', target)
+        self.assertIn('apt metadata refresh failed', target)
     def test_bootstrap_can_be_skipped_without_mutating_host(self):
         self.assertIn("XLIVE_SKIP_CONNECTIVITY_BOOTSTRAP", connectivity_target())
 
