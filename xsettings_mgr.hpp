@@ -57,7 +57,7 @@ public:
     void publish() {
         if (!dpy_ || !owner_) return;
         const auto& p=theme::preferences();
-        std::vector<unsigned char> b; b.push_back('l'); b.insert(b.end(),3,0); u32(b,serial_++);
+        std::vector<unsigned char> b; b.push_back(0); b.insert(b.end(),3,0); u32(b,serial_++);
         const uint32_t count=12; u32(b,count);
         const char* mode=theme::mode_name(p.mode);
         entry_string(b,"Net/ThemeName", mode);
