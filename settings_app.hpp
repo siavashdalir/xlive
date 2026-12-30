@@ -167,6 +167,26 @@ remove close hover reset        view_.reset(); search_.set_focused(false); open_
     }
     bool handle_xevent(XEvent& ev) {
         if(!open_) return false;
+
+        // Taskbar calls this handler from the global event dispatcher. Only
+        // consume events that belong to the Settings client; otherwise a click
+        // on another application could be mistaken for a Settings control and
+        // prevent the WM from replaying/releasing that application's button grab.
+        switch (ev.type) {
+            case Expose: if (ev.xexpose.window != win_) return false; break;
+            case ConfigureNotify: if (ev.xconfigure.window != win_) return false; break;
+            case ClientMessage: if (ev.xclient.window != win_) return false; break;
+            case MotionNotify: if (ev.xmotion.window != win_) return false; break;
+            case ButtonPress:
+            case ButtonRelease: if (ev.xbutton.window != win_) return false; break;
+            case KeyPress:
+            case KeyRelease: if (ev.xkey.window != win_) return false; break;
+            case SelectionRequest: if (ev.xselectionrequest.owner != win_) return false; break;
+            case SelectionNotify: if (ev.xselection.requestor != win_) return false; break;
+            case SelectionClear: if (ev.xselectionclear.window != win_) return false; break;
+            default: return false;
+        }
+
         // ExplorerWindow events are routed globally by the WM dispatcher before
         // this Settings client receives events.
         if(ev.type==Expose && ev.xexpose.window==win_) { canvas_->expose({ev.xexpose.x,ev.xexpose.y,ev.xexpose.width,ev.xexpose.height}); return true; }
