@@ -300,7 +300,7 @@ private:
 
     int rec_idx = -1, rec_slot = -1;
     bool rec_mod_pending = false;
-    KeyCode rec_mod_kc = 0;
+    unsigned int rec_mod_kc = 0;
     shortcuts::Trigger rec_mod_trig{};
     std::string status_msg = "Click a shortcut pill to bind key, media key, or mouse button";
 
@@ -375,7 +375,7 @@ private:
     }
 
     void on_record_key_press(XKeyEvent& e) {
-        if (!e.keycode) return;
+        if (!shortcuts::valid_x11_keycode(e.keycode)) return;
         const unsigned int mods = shortcuts::normalize_mods(e.state);
         const KeySym modifier_ks = shortcuts::modifier_keysym_for_keycode(wm().dpy, e.keycode);
         const KeySym ks = modifier_ks != NoSymbol
