@@ -880,12 +880,27 @@ public:
 
 private:
     static bool is_ctrl_shift_language_trigger(Display* dpy, const Trigger& trigger) {
-        if (trigger.kind != TriggerKind::Key || trigger.mods != ControlMask) return false;
-        if (trigger.ks == XK_Shift_L || trigger.ks == XK_Shift_R) return true;
-        if (!dpy || !trigger.keycode) return false;
-        const KeyCode left_shift = resolve_keycode_for_keysym(dpy, XK_Shift_L);
-        const KeyCode right_shift = resolve_keycode_for_keysym(dpy, XK_Shift_R);
-        return trigger.keycode == left_shift || trigger.keycode == right_shift;
+        if (trigger.kind != TriggerKind::Key) return false;
+
+        // Recording the last modifier pressed can serialize either:
+        // Ctrl+Shift_R (Ctrl first), or Shift+Ctrl_R (Shift first).
+        if (trigger.mods == ControlMask) {
+            if (trigger.ks == XK_Shift_L || trigger.ks == XK_Shift_R) return true;
+            if (dpy && trigger.keycode) {
+                const KeyCode left_shift = resolve_keycode_for_keysym(dpy, XK_Shift_L);
+                const KeyCode right_shift = resolve_keycode_for_keysym(dpy, XK_Shift_R);
+                if (trigger.keycode == left_shift || trigger.keycode == right_shift) return true;
+            }
+        }
+        if (trigger.mods == ShiftMask) {
+            if (trigger.ks == XK_Control_L || trigger.ks == XK_Control_R) return true;
+            if (dpy && trigger.keycode) {
+                const KeyCode left_control = resolve_keycode_for_keysym(dpy, XK_Control_L);
+                const KeyCode right_control = resolve_keycode_for_keysym(dpy, XK_Control_R);
+                if (trigger.keycode == left_control || trigger.keycode == right_control) return true;
+            }
+        }
+        return false;
     }
 
     void migrate_language_switch_bindings(Display* dpy) {
