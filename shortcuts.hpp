@@ -595,13 +595,6 @@ public:
                 const auto& o = it->second.obj;
                 if (o.count("primary")) e.primary = parse_trigger(o.at("primary").str);
                 if (o.count("secondary")) e.secondary = parse_trigger(o.at("secondary").str);
-                // Migrate both the former Alt+Left-Shift default and the
-                // temporary Ctrl+Shift default back to Alt+Right-Shift.
-                if (e.id == "switch_lang" &&
-                    (e.primary == key_trig(Mod1Mask, XK_Shift_L) ||
-                     e.primary == key_trig(ControlMask, XK_Shift_L) ||
-                     e.primary == key_trig(ControlMask, XK_Shift_R)))
-                    e.primary = key_trig(Mod1Mask, XK_Shift_R);
                 if (e.has_command && o.count("command") && !o.at("command").str.empty())
                     e.command = o.at("command").str;
                 if (e.id == "screenshot_full" && e.command == "scrot || flameshot full || import -window root ~/screenshot.png")
@@ -674,6 +667,7 @@ public:
 
     void grab_all(Display* dpy, Window root) {
         if (!dpy || !root) return;
+        migrate_language_switch_bindings(dpy);
         ungrab_all(dpy, root);
         if (recording_) return;
 
@@ -885,6 +879,39 @@ public:
     }
 
 private:
+    static bool is_ctrl_shift_language_trigger(Display* dpy, const Trigger& trigger) {
+        if (trigger.kind != TriggerKind::Key || trigger.mods != ControlMask) return false;
+        if (trigger.ks == XK_Shift_L || trigger.ks == XK_Shift_R) return true;
+        if (!dpy || !trigger.keycode) return false;
+        const KeyCode left_shift = resolve_keycode_for_keysym(dpy, XK_Shift_L);
+        const KeyCode right_shift = resolve_keycode_for_keysym(dpy, XK_Shift_R);
+        return trigger.keycode == left_shift || trigger.keycode == right_shift;
+    }
+
+    void migrate_language_switch_bindings(Display* dpy) {
+        bool changed = false;
+        for (auto& entry : entries) {
+            if (entry.action != ActionId::SwitchLanguage) continue;
+
+            // Alt+Right-Shift is the sole modifier-based language switch.
+            // Migrate temporary Ctrl+Shift assignments even if they were saved
+            // in the secondary slot or serialized as physical KeycodeNN values.
+            if (is_ctrl_shift_language_trigger(dpy, entry.primary)) {
+                entry.primary = key_trig(Mod1Mask, XK_Shift_R);
+                changed = true;
+            } else if (entry.primary == key_trig(Mod1Mask, XK_Shift_L)) {
+                entry.primary = key_trig(Mod1Mask, XK_Shift_R);
+                changed = true;
+            }
+
+            if (is_ctrl_shift_language_trigger(dpy, entry.secondary)) {
+                entry.secondary = key_trig(Mod4Mask, XK_space);
+                changed = true;
+            }
+        }
+        if (changed) save();
+    }
+
     const ShortcutEntry* find_by_trigger(const Trigger& t) const {
         if (t.empty()) return nullptr;
         for (const auto& e : entries) {
