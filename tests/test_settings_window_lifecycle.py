@@ -43,21 +43,21 @@ class SettingsWindowLifecycleTests(unittest.TestCase):
         self.assertIn("ev.xselectionrequest.owner != win_", event_guard)
         self.assertIn("default: return false", event_guard)
 
-    def test_client_click_grabs_are_async_and_alt_drag_reuses_active_grab(self):
+    def test_client_clicks_replay_and_alt_drag_reuses_active_grab(self):
         grab_start = WM.index("static void grab_buttons(Frame* f)")
         focus_start = WM.index("static void set_focused(Frame* f, bool on)")
         grab_code = WM[grab_start:focus_start]
-        self.assertIn("GrabModeAsync, GrabModeAsync", grab_code)
-        self.assertIn("ButtonReleaseMask | PointerMotionMask", grab_code)
-        self.assertNotIn("GrabModeSync", grab_code)
+        self.assertIn("ButtonPressMask, GrabModeSync, GrabModeAsync", grab_code)
+        self.assertIn("ReplayPointer is required here", grab_code)
 
         drag_start = WM.index("static bool begin_drag(")
         drag_end = WM.index("static void do_drag(", drag_start)
         drag_code = WM[drag_start:drag_end]
         self.assertIn("XChangeActivePointerGrab", drag_code)
         self.assertIn("continue_client_grab", drag_code)
+        self.assertIn("XAllowEvents(dpy, AsyncPointer, grab_time)", drag_code)
 
-        self.assertIn("if (!started) XAllowEvents(dpy, ReplayPointer, e.time)", WM)
+        self.assertIn("XAllowEvents(dpy, ReplayPointer, e.time)", WM)
         focus_start = WM.index("static void set_focused(Frame* f, bool on)")
         focus_end = WM.index("static void raise_frame(", focus_start)
         self.assertNotIn("grab_buttons(f)", WM[focus_start:focus_end])
