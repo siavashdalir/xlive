@@ -680,12 +680,12 @@ static void constrain_client(Frame* f, int& cw, int& ch) {
 static void grab_buttons(Frame* f) {
     XUngrabButton(dpy, AnyButton, AnyModifier, f->client);
 
-    // Observe client clicks for click-to-focus, but never freeze the pointer.
-    // ButtonRelease and Motion are selected so an Alt-drag can continue under
-    // this already-active passive grab without attempting a second XGrabPointer.
+    // Hold each client click synchronously until the WM either replays it to
+    // the application (ordinary left/right clicks) or takes ownership for an
+    // Alt-drag. ReplayPointer is required here; an asynchronous passive grab
+    // consumes the event and cannot replay it to the client.
     XGrabButton(dpy, AnyButton, AnyModifier, f->client, False,
-                ButtonPressMask | ButtonReleaseMask | PointerMotionMask,
-                GrabModeAsync, GrabModeAsync, None, None);
+                ButtonPressMask, GrabModeSync, GrabModeAsync, None, None);
 }
 
 static void set_focused(Frame* f, bool on) {
@@ -1153,6 +1153,9 @@ static bool begin_drag(Frame* f, bool resize, unsigned edges, int rx, int ry, un
         // Convert that grab into the drag instead of requesting a second grab,
         // which can fail with AlreadyGrabbed and strand pointer ownership.
         XChangeActivePointerGrab(dpy, PointerMotionMask | ButtonReleaseMask, cursor, grab_time);
+        // Changing the active grab does not thaw a synchronous passive grab.
+        // Release the pointer for the drag only after the drag state is ready.
+        XAllowEvents(dpy, AsyncPointer, grab_time);
     } else {
         const int grab = XGrabPointer(dpy, root, False, PointerMotionMask | ButtonReleaseMask,
                                       GrabModeAsync, GrabModeAsync, None, cursor, CurrentTime);
