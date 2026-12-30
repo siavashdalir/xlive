@@ -8,10 +8,13 @@ WM = (ROOT / "xlight.cpp").read_text(encoding="utf-8")
 
 
 class SettingsWindowLifecycleTests(unittest.TestCase):
-    def test_settings_is_a_normal_managed_top_level_window(self):
+    def test_settings_is_explicitly_adopted_by_the_window_manager(self):
         self.assertIn("XCreateWindow(client_dpy_,DefaultRootWindow(client_dpy_)", APP)
         self.assertIn('"_NET_WM_WINDOW_TYPE_NORMAL"', APP)
         self.assertIn("XSetWMProtocols(client_dpy_,win_,&del,1)", APP)
+        self.assertIn("wm().manage_client_window(win_)", APP)
+        self.assertIn("api.manage_client_window = [](Window w)", WM)
+        self.assertNotIn("XMapRaised(client_dpy_,win_)", APP)
         self.assertNotIn("override_redirect", APP)
         self.assertNotIn("XSetTransientForHint", APP)
 
@@ -20,10 +23,34 @@ class SettingsWindowLifecycleTests(unittest.TestCase):
         self.assertNotIn("dismiss_settings_on_outside_click", TASKBAR)
         self.assertNotIn("dismiss_settings_on_outside_click", WM)
 
-    def test_explicit_close_actions_remain_available(self):
-        self.assertIn("close_rect_.contains(x,y)", APP)
+    def test_settings_uses_only_the_window_manager_close_control(self):
+        self.assertNotIn("close_rect_", APP)
+        self.assertNotIn("close_hover_", APP)
         self.assertIn('"WM_DELETE_WINDOW"', APP)
         self.assertIn("void close_settings()", TASKBAR)
+
+    def test_settings_does_not_take_pointer_or_keyboard_grabs(self):
+        self.assertNotIn("XGrabPointer", APP)
+        self.assertNotIn("XGrabKeyboard", APP)
+
+    def test_client_click_grabs_are_async_and_alt_drag_reuses_active_grab(self):
+        grab_start = WM.index("static void grab_buttons(Frame* f)")
+        focus_start = WM.index("static void set_focused(Frame* f, bool on)")
+        grab_code = WM[grab_start:focus_start]
+        self.assertIn("GrabModeAsync, GrabModeAsync", grab_code)
+        self.assertIn("ButtonReleaseMask | PointerMotionMask", grab_code)
+        self.assertNotIn("GrabModeSync", grab_code)
+
+        drag_start = WM.index("static bool begin_drag(")
+        drag_end = WM.index("static void do_drag(", drag_start)
+        drag_code = WM[drag_start:drag_end]
+        self.assertIn("XChangeActivePointerGrab", drag_code)
+        self.assertIn("continue_client_grab", drag_code)
+
+        self.assertIn("if (!started) XAllowEvents(dpy, ReplayPointer, e.time)", WM)
+        focus_start = WM.index("static void set_focused(Frame* f, bool on)")
+        focus_end = WM.index("static void raise_frame(", focus_start)
+        self.assertNotIn("grab_buttons(f)", WM[focus_start:focus_end])
 
 
 if __name__ == "__main__":
