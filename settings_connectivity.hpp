@@ -336,7 +336,7 @@ private:
             dir_st.st_uid != geteuid()) return false;
 
         const std::string tmp = path + ".tmp." + std::to_string((long long)getpid());
-        int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+        int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
         if (fd < 0) return false;
         bool ok = fchmod(fd, 0600) == 0;
         size_t offset = 0;
@@ -357,7 +357,7 @@ private:
         struct stat dir_st{};
         if (lstat(dir.c_str(), &dir_st) != 0 || !S_ISDIR(dir_st.st_mode) ||
             dir_st.st_uid != geteuid()) return false;
-        int fd = open(path.c_str(), O_RDONLY | O_NOFOLLOW);
+        int fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW);
         if (fd < 0) return false;
         struct stat st{};
         bool ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
