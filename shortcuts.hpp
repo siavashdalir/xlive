@@ -31,7 +31,7 @@ struct Trigger {
     unsigned int mods = 0;   // ControlMask | Mod1Mask | ShiftMask | Mod4Mask
     KeySym ks = NoSymbol;     // retained for display and legacy config migration
     unsigned int button = 0; // X11 button number (1..32)
-    KeyCode keycode = 0;      // physical X11 key; matching is layout-independent
+    unsigned int keycode = 0; // physical X11 keycode; matching is layout-independent
 
     bool empty() const { return kind == TriggerKind::Empty; }
     bool operator==(const Trigger& o) const {
@@ -110,8 +110,12 @@ inline KeySym normalize_keysym(KeySym ks) {
 
 inline bool is_modifier_keysym(KeySym ks);
 
-inline KeySym keycode_to_sym(Display* dpy, KeyCode kc) {
-    if (!dpy || !kc) return NoSymbol;
+inline bool valid_x11_keycode(unsigned int kc) {
+    return kc > 0 && kc <= 255;
+}
+
+inline KeySym keycode_to_sym(Display* dpy, unsigned int kc) {
+    if (!dpy || !valid_x11_keycode(kc)) return NoSymbol;
     XKeyEvent fake{};
     fake.display = dpy;
     fake.keycode = kc;
@@ -119,11 +123,12 @@ inline KeySym keycode_to_sym(Display* dpy, KeyCode kc) {
     return normalize_keysym(XLookupKeysym(&fake, 0));
 }
 
-inline KeySym modifier_keysym_for_keycode(Display* dpy, KeyCode kc) {
-    if (!dpy || !kc) return NoSymbol;
+inline KeySym modifier_keysym_for_keycode(Display* dpy, unsigned int kc) {
+    if (!dpy || !valid_x11_keycode(kc)) return NoSymbol;
+    const KeyCode x_keycode = static_cast<KeyCode>(kc);
     for (unsigned int group = 0; group < 4; ++group) {
         for (unsigned int level = 0; level < 8; ++level) {
-            const KeySym candidate = XkbKeycodeToKeysym(dpy, kc, group, level);
+            const KeySym candidate = XkbKeycodeToKeysym(dpy, x_keycode, group, level);
             if (is_modifier_keysym(candidate)) return candidate;
         }
     }
@@ -418,7 +423,7 @@ class ShortcutManager {
 
     // Modifier-only tap state (Super_L/R tap, Alt+Shift tap, etc.)
     bool tap_active = false;
-    KeyCode tap_kc = 0;
+    unsigned int tap_kc = 0;
     Trigger tap_trigger{};
     bool tap_used = false;
 
@@ -676,8 +681,8 @@ public:
             if (t.kind != TriggerKind::Key) return;
             if (!t.keycode) t.keycode = resolve_keycode_for_keysym(dpy, t.ks);
             if (t.keycode && t.ks == NoSymbol) t.ks = keycode_to_sym(dpy, t.keycode);
-            const KeyCode kc = t.keycode;
-            if (!kc) return;
+            if (!valid_x11_keycode(t.keycode)) return;
+            const int kc = static_cast<int>(t.keycode);
 
             for (unsigned int lk : locks) {
                 XGrabKey(dpy, kc, t.mods | lk, root, False, GrabModeAsync, GrabModeAsync);
@@ -733,7 +738,7 @@ public:
     // ---- Event matching & execution
     // ---- Event matching & execution
     bool handle_key_press(Display* dpy, XKeyEvent& e) {
-        if (recording_ || !e.keycode) return false;
+        if (recording_ || !valid_x11_keycode(e.keycode)) return false;
         const unsigned int mods = normalize_mods(e.state);
         KeySym ks = modifier_keysym_for_keycode(dpy, e.keycode);
         if (ks == NoSymbol) ks = keycode_to_sym(dpy, e.keycode);
