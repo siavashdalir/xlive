@@ -366,7 +366,12 @@ ensure-connectivity:
 		if command -v apt-get >/dev/null 2>&1; then \
 			$(SUDO) apt-get update || echo "WARNING: one or more apt repositories failed to refresh; continuing with available package indexes. If a required package cannot be found, repair or disable the failing repository and retry." >&2; \
 			$(SUDO) apt-get install -y network-manager || { echo "ERROR: failed to install the required 'network-manager' package. Review the apt error above." >&2; exit 1; }; \
-			command -v nmcli >/dev/null 2>&1 || { echo "ERROR: package 'network-manager' installed but nmcli is not on PATH; inspect: dpkg -L network-manager | grep /nmcli" >&2; exit 1; }; \
+			if [ ! -x /usr/bin/nmcli ]; then \
+				echo "ERROR: Ubuntu package network-manager did not install /usr/bin/nmcli; checking package contents." >&2; \
+				dpkg-query -L network-manager 2>/dev/null | grep -qx /usr/bin/nmcli || { echo "ERROR: installed network-manager package does not contain /usr/bin/nmcli. Check apt-cache policy network-manager and dpkg -s network-manager." >&2; exit 1; }; \
+			fi; \
+			[ -x /usr/bin/nmcli ] || { echo "ERROR: /usr/bin/nmcli is missing or not executable after installing network-manager." >&2; exit 1; }; \
+			echo "Verified NetworkManager CLI: /usr/bin/nmcli"; \
 			if [ -r /etc/os-release ] && . /etc/os-release && [ "$$ID" = ubuntu ] && ! apt-cache show network-manager-l2tp >/dev/null 2>&1; then \
 				command -v add-apt-repository >/dev/null 2>&1 || $(SUDO) apt-get install -y software-properties-common; \
 				if command -v add-apt-repository >/dev/null 2>&1; then $(SUDO) add-apt-repository -y universe && $(SUDO) apt-get update || echo "WARNING: could not enable/update Ubuntu Universe; some VPN plugins may be unavailable." >&2; fi; \
