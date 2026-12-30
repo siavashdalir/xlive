@@ -160,7 +160,7 @@ public:
     }
     void close() {
         if (!open_) return;
-remove close hover reset        view_.reset(); search_.set_focused(false); open_=false; canvas_.reset();
+        view_.reset(); search_.set_focused(false); open_=false; canvas_.reset();
         if (client_dpy_ && win_) XDestroyWindow(client_dpy_,win_);
         win_=None;
         client_dpy_=nullptr;
