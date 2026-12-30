@@ -22,8 +22,6 @@ class SettingsApp {
     int hover_ = -1, selected_ = 0;
     bool open_ = false, compact_ = false;
     ui::Rect search_rect_{};
-    ui::Rect close_rect_{};
-    bool close_hover_ = false;
     static constexpr int rail_w = 220;
     struct Nav { const char* title; const char* keywords; int view_page; };
     static const std::array<Nav,15>& nav() {
@@ -87,14 +85,6 @@ class SettingsApp {
         c.fill_rect(content_x,0,content_w,46,t.surface_elevated);
         c.text(content_x+22,29,lang::translate("Settings")+"  /  "+lang::translate(nav()[(size_t)selected_].title),14,t.text_primary,true);
 
-        // A dedicated in-app close control, separate from the WM titlebar button.
-        close_rect_ = {width_-44, 7, 32, 32};
-        if (close_hover_)
-            c.fill_rounded_rect(close_rect_.x,close_rect_.y,close_rect_.w,close_rect_.h,7,t.surface_selected);
-        const double cx = close_rect_.x + close_rect_.w/2.0;
-        const double cy = close_rect_.y + close_rect_.h/2.0;
-        c.line(cx-5,cy-5,cx+5,cy+5,1.8,t.text_secondary);
-        c.line(cx+5,cy-5,cx-5,cy+5,1.8,t.text_secondary);
         c.line(content_x,45,width_,45,1,t.divider);
         if(nav()[(size_t)selected_].view_page>=0) {
             cairo_save(cr); cairo_rectangle(cr,content_x+1,46,content_w-2,height_-96); cairo_clip(cr);
@@ -151,17 +141,26 @@ public:
         Atom normal=XInternAtom(client_dpy_,"_NET_WM_WINDOW_TYPE_NORMAL",False), type=XInternAtom(client_dpy_,"_NET_WM_WINDOW_TYPE",False); XChangeProperty(client_dpy_,win_,type,XA_ATOM,32,PropModeReplace,(unsigned char*)&normal,1);
         canvas_=std::make_unique<ui::Canvas>(win_,width_,height_); canvas_->background=[this](cairo_t* cr,const ui::Rect&,ui::Canvas&){draw(cr);};
         view_.current_side=TaskbarSide::Bottom; view_.full_height=44; view_.mini_height=18;
-        open_=true; open_page(page); XMapRaised(client_dpy_,win_);
+        open_=true;
+        open_page(page);
 
-        // Settings is a persistent, independently managed top-level window.
-        // It has no popup grab and remains open until its close control or WM
-        // titlebar close action is explicitly selected.
+        // This window is created by the WM itself, so its MapWindow request
+        // cannot be redirected back to the same X client as a MapRequest.
+        // Adopt it explicitly to receive the standard frame, titlebar controls,
+        // resize handles, stacking, focus and taskbar integration.
+        if (!wm().manage_client_window || !wm().manage_client_window(win_)) {
+            open_=false;
+            canvas_.reset();
+            XDestroyWindow(client_dpy_,win_);
+            win_=None;
+            client_dpy_=nullptr;
+            return;
+        }
         XFlush(client_dpy_);
     }
     void close() {
         if (!open_) return;
-        close_hover_ = false;
-        view_.reset(); search_.set_focused(false); open_=false; canvas_.reset();
+remove close hover reset        view_.reset(); search_.set_focused(false); open_=false; canvas_.reset();
         if (client_dpy_ && win_) XDestroyWindow(client_dpy_,win_);
         win_=None;
         client_dpy_=nullptr;
@@ -197,18 +196,12 @@ public:
             if (search_.handle_xevent(wm().dpy, win_, ev)) return true;
         }
         if(ev.type==MotionNotify) {
-            const bool over_close = close_rect_.contains(ev.xmotion.x,ev.xmotion.y);
-            if (over_close != close_hover_) { close_hover_=over_close; invalidate(); }
             int x=ev.xmotion.x,y=ev.xmotion.y; int rw=width_<760?64:rail_w;
             if(x<rw && y>=88) {int i=(y-88)/37+scroll_, idx=0; for(int n=0;n<(int)nav().size();++n) if(matches(n,sysutil::lower_str(sysutil::trim(search_.text())))){if(idx++==i){hover_=n;break;}} invalidate();return true;}
             if(x>=rw+1) { XEvent local=ev; local.xmotion.x-=rw+1; local.xmotion.y-=46; return view_.handle_xevent(win_,local); }
         }
         if(ev.type==ButtonPress) {
             int x=ev.xbutton.x,y=ev.xbutton.y,rw=width_<760?64:rail_w;
-            if (ev.xbutton.button==Button1 && close_rect_.contains(x,y)) {
-                close();
-                return true;
-            }
             if((ev.xbutton.button==Button4||ev.xbutton.button==Button5)&&x<rw){scroll_=std::max(0,scroll_+(ev.xbutton.button==Button4?-1:1));invalidate();return true;}
             if(x<rw&&search_rect_.contains(x,y)) return search_.handle_xevent(wm().dpy,win_,ev);
             if(x<rw&&y>=88&&ev.xbutton.button==Button1){int i=(y-88)/37+scroll_,idx=0;std::string q=sysutil::lower_str(sysutil::trim(search_.text()));for(int n=0;n<(int)nav().size();++n)if(matches(n,q)){if(idx++==i){open_page(n);break;}}return true;}
