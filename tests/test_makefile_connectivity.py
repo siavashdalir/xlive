@@ -1,3 +1,4 @@
+import re
 import subprocess
 import unittest
 from pathlib import Path
@@ -7,17 +8,22 @@ MAKEFILE = (ROOT / "Makefile").read_text(encoding="utf-8")
 HANDOUT = (ROOT / "handout.md").read_text(encoding="utf-8")
 
 
-def connectivity_target():
-    start = MAKEFILE.index("\nensure-connectivity:\n") + 1
-    end = MAKEFILE.index("\n\nensure-sqlite:", start)
+def make_target(name):
+    start = MAKEFILE.index(f"\n{name}:\n") + 1
+    following = re.search(r"(?m)^[A-Za-z0-9_.-]+:", MAKEFILE[start + 1:])
+    end = start + 1 + following.start() if following else len(MAKEFILE)
     return MAKEFILE[start:end]
+
+
+def connectivity_target():
+    return make_target("ensure-connectivity")
 
 
 class ConnectivityBootstrapTests(unittest.TestCase):
     def test_bootstrap_is_used_by_default_and_direct_xlight_builds(self):
         all_build = next(line for line in MAKEFILE.splitlines() if line.startswith("all-build:"))
         xlight = next(line for line in MAKEFILE.splitlines() if line.startswith("xlight:"))
-        phony = next(line for line in MAKEFILE.splitlines() if line.startswith(".PHONY:"))
+        phony = "\n".join(line for line in MAKEFILE.splitlines() if line.startswith(".PHONY:"))
         self.assertIn("ensure-connectivity", all_build)
         self.assertIn("ensure-connectivity", xlight)
         self.assertIn("ensure-connectivity", phony)
@@ -41,13 +47,13 @@ class ConnectivityBootstrapTests(unittest.TestCase):
         self.assertIn("XLIVE_SKIP_CONNECTIVITY_BOOTSTRAP", connectivity_target())
 
     def test_handout_documents_provider_preservation_and_security(self):
-        self.assertIn("never install NetworkManager just to obtain VPN support", HANDOUT)
+        self.assertIn("bootstrap never installs NetworkManager just to obtain VPN support", HANDOUT)
         self.assertIn("must not be placed in command-line arguments", HANDOUT)
         self.assertIn("Remmina", HANDOUT)
 
     def test_networking_recipe_escapes_shell_variables_for_make(self):
         start = MAKEFILE.index("\nensure-networking:\n") + 1
-        end = MAKEFILE.index("\n\nensure-connectivity:", start)
+        end = MAKEFILE.index("\nensure-connectivity:", start)
         target = MAKEFILE[start:end]
         self.assertIn('$$wifi_active', target)
         self.assertIn('$$active', target)
