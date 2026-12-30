@@ -132,12 +132,6 @@ public:
     bool is_collapsed() const { return collapsed; }
     Window window() const { return win; }
 
-    // Dismiss Settings before any shortcut/taskbar/WM handler can consume an
-    // outside click. The event itself remains untouched for normal dispatch.
-    void dismiss_settings_on_outside_click(const XEvent& ev) {
-        settings_app.dismiss_if_outside(ev);
-    }
-
     void append_pollfds(std::vector<pollfd>& pfds) const { net_popup.append_pollfds(pfds); }
     void handle_async_poll() { net_popup.handle_poll(); }
     void tick_async() { net_popup.tick(); }
