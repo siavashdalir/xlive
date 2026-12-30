@@ -13,9 +13,17 @@ class ShortcutKeycodeTests(unittest.TestCase):
             'key_trig(Mod1Mask, XK_Shift_R), key_trig(Mod4Mask, XK_space)',
             SHORTCUTS,
         )
-        self.assertIn("temporary Ctrl+Shift default back to Alt+Right-Shift", SHORTCUTS)
-        self.assertIn("e.primary == key_trig(ControlMask, XK_Shift_R)", SHORTCUTS)
-        self.assertIn("e.primary = key_trig(Mod1Mask, XK_Shift_R)", SHORTCUTS)
+        self.assertIn("migrate_language_switch_bindings(dpy)", SHORTCUTS)
+
+    def test_saved_ctrl_shift_language_binding_is_removed_from_both_slots(self):
+        self.assertIn("is_ctrl_shift_language_trigger(dpy, entry.primary)", SHORTCUTS)
+        self.assertIn("is_ctrl_shift_language_trigger(dpy, entry.secondary)", SHORTCUTS)
+        self.assertIn("entry.primary = key_trig(Mod1Mask, XK_Shift_R)", SHORTCUTS)
+        self.assertIn("entry.secondary = key_trig(Mod4Mask, XK_space)", SHORTCUTS)
+        self.assertIn("trigger.mods != ControlMask", SHORTCUTS)
+        self.assertIn("trigger.keycode == left_shift", SHORTCUTS)
+        self.assertIn("trigger.keycode == right_shift", SHORTCUTS)
+        self.assertIn("if (changed) save();", SHORTCUTS)
 
     def test_ctrl_shift_is_not_grabbed_as_a_modifier_only_shortcut(self):
         self.assertNotIn("Also grab Ctrl when Shift is already held", SHORTCUTS)
