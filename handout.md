@@ -58,6 +58,7 @@ This handout gives AI assistants sufficient project context to modify Xlight wit
 - Slow external commands and file operations must execute asynchronously (`AsyncRunner` is defined in `wm_types.hpp`; Phase B providers use `service_process.hpp`, with shell-free `fork()`/`execv()`, non-blocking pipes and deadlines)
 - Each popup or major feature should remain in its own header
 - All editable single-line UI controls use `fw::InputBox`; mouse activation explicitly assigns X11 keyboard focus to the owning client window, rather than relying only on the widget's logical focus flag
+- The WM-owned Settings client (`WM_CLASS` resource name `xlight-settings`) is excluded from the synchronous passive `XGrabButton` policy used for external clients. Settings dispatches its own button events; applying the passive grab to it can leave the synchronous pointer frozen when its handler consumes a press without replaying it. External application clients retain synchronous `ReplayPointer` click handling and the Alt-drag active-grab transition.
 - All Cairo text, arc, circle, and rounded-rectangle drawing uses `fw::Cairo`
 - Taskbar group labels represent the application identity (desktop-entry display name when available, otherwise executable/WM_CLASS identity); individual window titles remain inside the group picker and never replace the app label when focus changes.
 - The taskbar's application icon follows the app identity: a desktop-entry icon is preferred, with the first/main group member as fallback; it does not switch to whichever window is focused.
