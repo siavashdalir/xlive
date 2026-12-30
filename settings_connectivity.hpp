@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "framework.hpp"
+#include "widgets_controls.hpp"
 #include "sys_utils.hpp"
 #include "wm_types.hpp"
 
@@ -38,12 +39,16 @@ public:
         remote_user_.set_placeholder("Username (optional)");
         for (fw::InputBox* input : all_inputs()) {
             input->on_redraw = [this]() { redraw(); };
+            input->on_change = [this](const std::string&) { persist_if_remembered(); };
         }
+        remember_vpn_.on_change = [this](bool checked) { set_remember_enabled(checked); };
+        remember_remote_.on_change = [this](bool checked) { set_remember_enabled(checked); };
     }
 
     void open(Mode mode) {
         reset();
         mode_ = mode;
+        restore_remembered_form();
         if (mode_ == Mode::Vpn) refresh_vpn();
         else load_remote_profiles();
         redraw();
@@ -132,11 +137,16 @@ public:
         }
         if (ev.type != ButtonPress) return false;
         const int x = ev.xbutton.x, y = ev.xbutton.y;
+        if (ev.xbutton.button == Button1) {
+            if (mode_ == Mode::Vpn && remember_vpn_.handle_press(x, y)) return true;
+            if (mode_ == Mode::RemoteDesktop && remember_remote_.handle_press(x, y)) return true;
+        }
         if (ev.xbutton.button == Button1 && protocol_menu_open_) {
             for (size_t i = 0; i < protocol_option_rects_.size(); ++i) {
                 if (protocol_option_rects_[i].contains(x, y)) {
                     if (mode_ == Mode::Vpn) vpn_protocol_ = (int)i;
                     else remote_protocol_ = (int)i;
+                    persist_if_remembered();
                     protocol_menu_open_ = false;
                     hover_ = -1;
                     redraw();
@@ -231,6 +241,8 @@ private:
     std::string status_;
     fw::InputBox vpn_name_, vpn_gateway_, vpn_user_, vpn_file_;
     fw::InputBox remote_name_, remote_host_, remote_port_, remote_user_;
+    ui::controls::Checkbox remember_vpn_{"Remember these settings"};
+    ui::controls::Checkbox remember_remote_{"Remember these settings"};
     ui::Rect protocol_rect_{}, add_rect_{}, refresh_rect_{}, list_rect_{};
     std::vector<ui::Rect> row_primary_, row_delete_;
     std::vector<VpnProfile> vpn_profiles_;
@@ -273,9 +285,172 @@ private:
     static void draw_input(fw::Cairo& c, fw::InputBox& input, const ui::Rect& r,
                            const char* label) {
         const auto& t = theme::active_tokens();
-        c.text(r.x, r.y - 7, label, 11.5, t.text_secondary);
+        // Keep the caption in its own row, well above the InputBox placeholder.
+        c.text(r.x, r.y - 12, label, 11.0, t.text_secondary, true);
         input.set_rect(r);
         input.draw(c.raw());
+    }
+
+    ui::controls::Checkbox& active_remember_checkbox() {
+        return mode_ == Mode::Vpn ? remember_vpn_ : remember_remote_;
+    }
+
+    static std::string hex_encode(const std::string& value) {
+        static const char digits[] = "0123456789abcdef";
+        std::string out;
+        out.reserve(value.size() * 2);
+        for (unsigned char ch : value) {
+            out.push_back(digits[ch >> 4]);
+            out.push_back(digits[ch & 0x0f]);
+        }
+        return out;
+    }
+
+    static bool hex_decode(const std::string& encoded, std::string& value) {
+        if (encoded.size() % 2 != 0 || encoded.size() > 8192) return false;
+        auto nibble = [](char ch) -> int {
+            if (ch >= '0' && ch <= '9') return ch - '0';
+            if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+            if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
+            return -1;
+        };
+        value.clear();
+        value.reserve(encoded.size() / 2);
+        for (size_t i = 0; i < encoded.size(); i += 2) {
+            int hi = nibble(encoded[i]), lo = nibble(encoded[i + 1]);
+            if (hi < 0 || lo < 0) { value.clear(); return false; }
+            value.push_back(static_cast<char>((hi << 4) | lo));
+        }
+        return value.find('\0') == std::string::npos;
+    }
+
+    std::string remembered_form_path() const {
+        const std::string dir = sysutil::config_dir();
+        return dir + (mode_ == Mode::Vpn ? "/vpn-form-settings" : "/remote-desktop-form-settings");
+    }
+
+    static bool write_private_file(const std::string& path, const std::string& contents) {
+        const std::string dir = sysutil::config_dir();
+        struct stat dir_st{};
+        if (lstat(dir.c_str(), &dir_st) != 0 || !S_ISDIR(dir_st.st_mode) ||
+            dir_st.st_uid != geteuid()) return false;
+
+        const std::string tmp = path + ".tmp." + std::to_string((long long)getpid());
+        int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+        if (fd < 0) return false;
+        bool ok = fchmod(fd, 0600) == 0;
+        size_t offset = 0;
+        while (ok && offset < contents.size()) {
+            ssize_t n = write(fd, contents.data() + offset, contents.size() - offset);
+            if (n < 0) { if (errno == EINTR) continue; ok = false; break; }
+            offset += static_cast<size_t>(n);
+        }
+        if (ok && fsync(fd) != 0) ok = false;
+        if (close(fd) != 0) ok = false;
+        if (ok && rename(tmp.c_str(), path.c_str()) != 0) ok = false;
+        if (!ok) unlink(tmp.c_str());
+        return ok;
+    }
+
+    static bool read_private_file(const std::string& path, std::string& contents) {
+        int fd = open(path.c_str(), O_RDONLY | O_NOFOLLOW);
+        if (fd < 0) return false;
+        struct stat st{};
+        bool ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
+                  st.st_uid == geteuid() && st.st_size >= 0 && st.st_size <= 16384;
+        if (ok) (void)fchmod(fd, 0600);
+        contents.clear();
+        char buffer[1024];
+        while (ok) {
+            ssize_t n = read(fd, buffer, sizeof(buffer));
+            if (n < 0) { if (errno == EINTR) continue; ok = false; break; }
+            if (n == 0) break;
+            contents.append(buffer, static_cast<size_t>(n));
+            if (contents.size() > 16384) { ok = false; break; }
+        }
+        close(fd);
+        if (!ok) contents.clear();
+        return ok;
+    }
+
+    bool save_remembered_form() {
+        std::vector<std::string> values;
+        if (mode_ == Mode::Vpn) {
+            values = {std::to_string(vpn_protocol_), vpn_name_.text(), vpn_gateway_.text(),
+                      vpn_user_.text(), vpn_file_.text()};
+        } else {
+            values = {std::to_string(remote_protocol_), remote_name_.text(), remote_host_.text(),
+                      remote_port_.text(), remote_user_.text()};
+        }
+        std::ostringstream out;
+        out << "XLIVE-CONNECTIVITY-FORM-1\n";
+        for (const auto& value : values) out << hex_encode(value) << '\n';
+        return write_private_file(remembered_form_path(), out.str());
+    }
+
+    bool remove_remembered_form() {
+        const std::string path = remembered_form_path();
+        struct stat st{};
+        if (lstat(path.c_str(), &st) != 0) return errno == ENOENT;
+        if (!S_ISREG(st.st_mode) || st.st_uid != geteuid()) return false;
+        return unlink(path.c_str()) == 0;
+    }
+
+    void persist_if_remembered() {
+        if (!active_remember_checkbox().checked()) return;
+        if (!save_remembered_form()) {
+            status_ = "Could not securely save these form settings.";
+            active_remember_checkbox().set_checked(false);
+            redraw();
+        }
+    }
+
+    void set_remember_enabled(bool enabled) {
+        if (enabled) {
+            if (save_remembered_form()) status_ = "These non-secret settings will be remembered on this device.";
+            else {
+                active_remember_checkbox().set_checked(false);
+                status_ = "Could not securely save these form settings.";
+            }
+        } else {
+            status_ = remove_remembered_form()
+                ? "Remembered form settings were removed."
+                : "Could not remove the remembered form settings.";
+        }
+        redraw();
+    }
+
+    void restore_remembered_form() {
+        active_remember_checkbox().set_checked(false);
+        std::string contents;
+        if (!read_private_file(remembered_form_path(), contents)) return;
+        std::istringstream input(contents);
+        std::string line, values[5];
+        if (!std::getline(input, line) || line != "XLIVE-CONNECTIVITY-FORM-1") return;
+        for (std::string& value : values) {
+            std::string encoded;
+            if (!std::getline(input, encoded) || !hex_decode(encoded, value)) return;
+        }
+        char* end = nullptr;
+        long protocol = std::strtol(values[0].c_str(), &end, 10);
+        if (end == values[0].c_str() || *end != '\0') return;
+        if (mode_ == Mode::Vpn) {
+            if (protocol < 0 || protocol > 4) return;
+            vpn_protocol_ = static_cast<int>(protocol);
+            vpn_name_.set_text(values[1], true);
+            vpn_gateway_.set_text(values[2], true);
+            vpn_user_.set_text(values[3], true);
+            vpn_file_.set_text(values[4], true);
+        } else {
+            if (protocol < 0 || protocol > 1) return;
+            remote_protocol_ = static_cast<int>(protocol);
+            remote_name_.set_text(values[1], true);
+            remote_host_.set_text(values[2], true);
+            remote_port_.set_text(values[3], true);
+            remote_user_.set_text(values[4], true);
+        }
+        active_remember_checkbox().set_checked(true);
+        status_ = "Restored remembered non-secret form settings.";
     }
     void draw_status(fw::Cairo& c, int y, int w) {
         const auto& t = theme::active_tokens();
@@ -334,33 +509,42 @@ private:
             vpn_name_.set_rect({}); vpn_name_.set_focused(false);
             vpn_gateway_.set_rect({}); vpn_user_.set_rect({});
             vpn_gateway_.set_focused(false); vpn_user_.set_focused(false);
-            draw_input(c, vpn_file_, {16, 126, w - 32, 32}, "CONFIG FILE PATH");
-            c.text(16, 169, "The imported file supplies the profile name and settings.", 11.5, t.text_muted);
-            add_rect_ = {16, 191, 126, 36};
-            refresh_rect_ = {152, 191, 112, 36};
-            draw_status(c, 247, w);
-            c.text(16, 276, "Saved VPN connections", 12.5, t.text_primary, true);
-            list_y_ = 278;
+            draw_input(c, vpn_file_, {16, 148, w - 32, 36}, "CONFIG FILE PATH");
+            c.text(16, 198, "The imported file supplies the profile name and settings.", 11.5, t.text_muted);
+            remember_vpn_.set_rect({16, 220, std::min(280, w - 32), 26});
+            remember_vpn_.draw(cr);
+            remember_remote_.set_rect({});
+            add_rect_ = {16, 254, 126, 36};
+            refresh_rect_ = {152, 254, 112, 36};
+            draw_status(c, 310, w);
+            c.text(16, 340, "Saved VPN connections", 12.5, t.text_primary, true);
+            list_y_ = 344;
         } else if (compact) {
-            draw_input(c, vpn_name_, {16, 126, w - 32, 32}, "PROFILE NAME");
+            draw_input(c, vpn_name_, {16, 148, w - 32, 36}, "PROFILE NAME");
             vpn_file_.set_rect({}); vpn_file_.set_focused(false);
-            draw_input(c, vpn_gateway_, {16, 178, w - 32, 32}, "VPN SERVER / GATEWAY");
-            draw_input(c, vpn_user_, {16, 230, w - 32, 32}, "USERNAME");
-            add_rect_ = {16, 282, 126, 36};
-            refresh_rect_ = {152, 282, 112, 36};
-            draw_status(c, 338, w);
-            c.text(16, 368, "Saved VPN connections", 12.5, t.text_primary, true);
-            list_y_ = 370;
+            draw_input(c, vpn_gateway_, {16, 212, w - 32, 36}, "VPN SERVER / GATEWAY");
+            draw_input(c, vpn_user_, {16, 276, w - 32, 36}, "USERNAME");
+            remember_vpn_.set_rect({16, 320, std::min(280, w - 32), 26});
+            remember_vpn_.draw(cr);
+            remember_remote_.set_rect({});
+            add_rect_ = {16, 354, 126, 36};
+            refresh_rect_ = {152, 354, 112, 36};
+            draw_status(c, 410, w);
+            c.text(16, 440, "Saved VPN connections", 12.5, t.text_primary, true);
+            list_y_ = 444;
         } else {
-            draw_input(c, vpn_name_, {16, 126, column_w, 32}, "PROFILE NAME");
+            draw_input(c, vpn_name_, {16, 148, column_w, 36}, "PROFILE NAME");
             vpn_file_.set_rect({}); vpn_file_.set_focused(false);
-            draw_input(c, vpn_gateway_, {second_x, 126, second_w, 32}, "VPN SERVER / GATEWAY");
-            draw_input(c, vpn_user_, {16, 180, column_w, 32}, "USERNAME");
-            add_rect_ = {16, 232, 126, 36};
-            refresh_rect_ = {152, 232, 112, 36};
-            draw_status(c, 286, w);
-            c.text(16, 316, "Saved VPN connections", 12.5, t.text_primary, true);
-            list_y_ = 318;
+            draw_input(c, vpn_gateway_, {second_x, 148, second_w, 36}, "VPN SERVER / GATEWAY");
+            draw_input(c, vpn_user_, {16, 212, column_w, 36}, "USERNAME");
+            remember_vpn_.set_rect({16, 260, std::min(280, w - 32), 26});
+            remember_vpn_.draw(cr);
+            remember_remote_.set_rect({});
+            add_rect_ = {16, 294, 126, 36};
+            refresh_rect_ = {152, 294, 112, 36};
+            draw_status(c, 350, w);
+            c.text(16, 380, "Saved VPN connections", 12.5, t.text_primary, true);
+            list_y_ = 384;
         }
         draw_button(c, add_rect_, "Add VPN", hover_ == 2, true);
         draw_button(c, refresh_rect_, "Refresh", hover_ == 3);
@@ -415,23 +599,29 @@ private:
         draw_button(c, protocol_rect_, std::string("Protocol: ") + remote_protocol_name(remote_protocol_) + "  v",
                     hover_ == 1);
         if (compact) {
-            draw_input(c, remote_name_, {16, 126, w - 32, 32}, "PROFILE NAME");
-            draw_input(c, remote_host_, {16, 178, w - 32, 32}, "HOSTNAME / IP");
-            draw_input(c, remote_port_, {16, 230, 90, 32}, "PORT");
-            draw_input(c, remote_user_, {122, 230, w - 138, 32}, "USERNAME (OPTIONAL)");
-            add_rect_ = {16, 282, 154, 36};
-            draw_status(c, 338, w);
-            c.text(16, 368, "Saved remote desktop connections", 12.5, t.text_primary, true);
-            list_y_ = 370;
+            draw_input(c, remote_name_, {16, 148, w - 32, 36}, "PROFILE NAME");
+            draw_input(c, remote_host_, {16, 212, w - 32, 36}, "HOSTNAME / IP");
+            draw_input(c, remote_port_, {16, 276, 90, 36}, "PORT");
+            draw_input(c, remote_user_, {122, 276, w - 138, 36}, "USERNAME (OPTIONAL)");
+            remember_remote_.set_rect({16, 320, std::min(280, w - 32), 26});
+            remember_remote_.draw(cr);
+            remember_vpn_.set_rect({});
+            add_rect_ = {16, 354, 154, 36};
+            draw_status(c, 410, w);
+            c.text(16, 440, "Saved remote desktop connections", 12.5, t.text_primary, true);
+            list_y_ = 444;
         } else {
-            draw_input(c, remote_name_, {16, 126, column_w, 32}, "PROFILE NAME");
-            draw_input(c, remote_host_, {second_x, 126, w - 16 - second_x, 32}, "HOSTNAME / IP");
-            draw_input(c, remote_port_, {16, 180, 90, 32}, "PORT");
-            draw_input(c, remote_user_, {122, 180, w - 138, 32}, "USERNAME (OPTIONAL)");
-            add_rect_ = {16, 232, 154, 36};
-            draw_status(c, 286, w);
-            c.text(16, 316, "Saved remote desktop connections", 12.5, t.text_primary, true);
-            list_y_ = 318;
+            draw_input(c, remote_name_, {16, 148, column_w, 36}, "PROFILE NAME");
+            draw_input(c, remote_host_, {second_x, 148, w - 16 - second_x, 36}, "HOSTNAME / IP");
+            draw_input(c, remote_port_, {16, 212, 90, 36}, "PORT");
+            draw_input(c, remote_user_, {122, 212, w - 138, 36}, "USERNAME (OPTIONAL)");
+            remember_remote_.set_rect({16, 260, std::min(280, w - 32), 26});
+            remember_remote_.draw(cr);
+            remember_vpn_.set_rect({});
+            add_rect_ = {16, 294, 154, 36};
+            draw_status(c, 350, w);
+            c.text(16, 380, "Saved remote desktop connections", 12.5, t.text_primary, true);
+            list_y_ = 384;
         }
         refresh_rect_ = {};
         draw_button(c, add_rect_, "Save connection", hover_ == 2, true);
