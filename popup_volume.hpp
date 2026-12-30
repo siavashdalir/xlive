@@ -368,7 +368,7 @@ private:
                         "pwprofile|" + stable_device_name + "|" + index, true});
                 };
                 while (std::getline(profile_lines, profile_line)) {
-                    if (profile_line.rfind("Object:", 0) == 0) {
+                    if (trim_line_value(profile_line).rfind("Object:", 0) == 0) {
                         add_profile_block();
                         profile_block.clear();
                     }
@@ -518,7 +518,7 @@ private:
                 "in_sinks { line=$0; sub(/^[^0-9]*/, \"\", line); "
                 "if (match(line, /^[0-9]+\\./)) print substr(line, 1, RLENGTH-1) }'); do "
                 "sink_device_id=$(wpctl inspect \"$sink_id\" 2>/dev/null | "
-                "sed -n 's/^[[:space:]]*device.id = \"\\(.*\\)\"[[:space:]]*$/\\1/p' | sed -n '1p'); "
+                "sed -n 's/^[[:space:]\\*]*device.id = \"\\(.*\\)\"[[:space:]]*$/\\1/p' | sed -n '1p'); "
                 "if [ \"$sink_device_id\" = " + quoted_device_id + " ]; then "
                 "wpctl set-default \"$sink_id\" >/dev/null 2>&1 && exit 0; fi; "
                 "done; attempt=$((attempt + 1)); sleep 0.25; done; exit 11 )";
