@@ -858,6 +858,19 @@ static void close_frames(const std::vector<Frame*>& group) {
     XFlush(dpy);
 }
 
+// Settings is an in-process Xlight client whose button events are dispatched
+// directly by SettingsApp. It must not receive the synchronous passive grab
+// used for external clients, otherwise its handler can consume ButtonPress
+// without ReplayPointer/AsyncPointer and leave the server pointer frozen.
+static bool is_wm_owned_settings_client(Window w) {
+    XClassHint hint{};
+    if (!XGetClassHint(dpy, w, &hint)) return false;
+    const bool settings = hint.res_name && std::strcmp(hint.res_name, "xlight-settings") == 0;
+    if (hint.res_name) XFree(hint.res_name);
+    if (hint.res_class) XFree(hint.res_class);
+    return settings;
+}
+
 // ------------------------------------------------------------------ manage / unmanage
 static void read_hints(Frame* f) {
     XWMHints* h = XGetWMHints(dpy, f->client);
@@ -1030,7 +1043,7 @@ static void manage(Window w, bool existing, const ReloadEntry* re = nullptr, boo
     }
 
     send_configure(f);
-    grab_buttons(f);
+    if (!is_wm_owned_settings_client(w)) grab_buttons(f);
 
     if (re) {
         f->saved = re->saved;
