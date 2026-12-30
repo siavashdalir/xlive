@@ -287,7 +287,7 @@ The XDG FileChooser backend is provided by `xlight-files --portal` and opens the
 - Standard modifier/key combinations.
 - Modifier-only taps resolved on release when no intervening key was pressed.
 - `Super_L`/`Super_R` Start Menu.
-- Default keyboard-layout switching with `Alt+Right Shift`, accepted in either modifier press order.
+- Default keyboard-layout switching with `Alt+Right Shift`, accepted in either modifier press order. Ctrl+Shift is not a language-switch binding; previously saved Ctrl+Shift assignments in either the primary or secondary language shortcut slot are migrated to Alt+Right Shift / Super+Space.
 - `XF86*` media/hardware keys.
 - Extra mouse buttons.
 - User-editable launcher, screenshot, lock, and custom commands.
@@ -749,6 +749,7 @@ Historical changes are incorporated into the main sections. This log retains con
 | #41 | `settings_connectivity.hpp`, `tests/test_settings_connectivity.py`, `handout.md` | First attempt to improve VPN and Remote Desktop form spacing with responsive two-column forms; subsequent user testing reported that the overlap persisted, so this entry is historical rather than the final layout specification. |
 | #42 | `shortcuts.hpp`, `settings_shortcuts.hpp`, `tests/test_shortcut_keycodes.py`, `.github/workflows/linux-build.yml`, `handout.md` | Restored the default language switch to Alt+Right Shift, migrated the temporary Ctrl+Shift binding back, removed the Ctrl-while-Shift passive grabs that intercepted application keyboard input, and changed global shortcut registration/matching and Settings-recorded bindings to use physical X11 keycodes. Built-ins resolve across XKB groups/levels and fall back to standard physical key names when a single-layout map (including Persian) does not expose Latin KeySyms. Added regression tests for layout-independent matching and both Alt/Right-Shift press orders. Runtime testing on the user's Xorg session remains required. |
 | #43 | `settings_connectivity.hpp`, `widgets_controls.hpp`, `Makefile`, `tests/test_settings_connectivity.py`, `handout.md` | Reworked VPN and Remote Desktop form spacing after the first fix did not resolve the user's overlap report: captions are placed on a distinct baseline, fields start lower below the protocol selector, and rows use 64px vertical separation. Added a per-page opt-in **Remember these settings** checkbox that securely saves only non-secret form values in owner-only files and removes the file when unchecked. Added the shared checkbox header to Makefile dependency tracking plus geometry and persistence regression assertions. Live rendering and target-system build remain to be verified. |
+| #44 | `shortcuts.hpp`, `tests/test_shortcut_keycodes.py`, `handout.md` | Removed Ctrl+Shift from both saved language-switch binding slots. At startup the shortcut manager migrates legacy Ctrl+Shift primary bindings to Alt+Right Shift and secondary bindings to Super+Space, including old physical-KeyCode encodings, then persists the cleaned settings. |
 ### Future Updates
 For every architectural or documented behavior change:
 1. Update the affected main section(s)
