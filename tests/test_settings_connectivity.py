@@ -97,8 +97,9 @@ class ConnectivitySettingsTests(unittest.TestCase):
         self.assertIn("lstat(path.c_str()", CONNECTIVITY)
         self.assertIn("remmina_path()", CONNECTIVITY)
 
-    def test_new_header_is_a_build_dependency(self):
+    def test_new_headers_are_build_dependencies(self):
         self.assertIn("settings_connectivity.hpp", MAKEFILE)
+        self.assertIn("widgets_controls.hpp", MAKEFILE)
 
     def test_documentation_distinguishes_provider_requirements(self):
         self.assertIn("NetworkManager", HANDOUT)
