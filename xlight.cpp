@@ -678,7 +678,6 @@ static void constrain_client(Frame* f, int& cw, int& ch) {
 
 // ------------------------------------------------------------------ focus / stacking
 static void grab_buttons(Frame* f) {
-    static const unsigned lock[4] = {0, LockMask, Mod2Mask, LockMask | Mod2Mask};
     XUngrabButton(dpy, AnyButton, AnyModifier, f->client);
 
     // Observe client clicks for click-to-focus, but never freeze the pointer.
