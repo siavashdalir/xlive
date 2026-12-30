@@ -353,12 +353,16 @@ private:
     }
 
     static bool read_private_file(const std::string& path, std::string& contents) {
+        const std::string dir = sysutil::config_dir();
+        struct stat dir_st{};
+        if (lstat(dir.c_str(), &dir_st) != 0 || !S_ISDIR(dir_st.st_mode) ||
+            dir_st.st_uid != geteuid()) return false;
         int fd = open(path.c_str(), O_RDONLY | O_NOFOLLOW);
         if (fd < 0) return false;
         struct stat st{};
         bool ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
                   st.st_uid == geteuid() && st.st_size >= 0 && st.st_size <= 16384;
-        if (ok) (void)fchmod(fd, 0600);
+        if (ok && fchmod(fd, 0600) != 0) ok = false;
         contents.clear();
         char buffer[1024];
         while (ok) {
