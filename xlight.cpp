@@ -1151,7 +1151,7 @@ static bool begin_drag(Frame* f, bool resize, unsigned edges, int rx, int ry, un
     if (continue_client_grab) {
         // The button press already activated the WM's passive client grab.
         // Convert that grab into the drag instead of requesting a second grab,
-        // which would fail with AlreadyGrabbed and could strand synchronous input.
+        // which can fail with AlreadyGrabbed and strand pointer ownership.
         XChangeActivePointerGrab(dpy, PointerMotionMask | ButtonReleaseMask, cursor, grab_time);
     } else {
         const int grab = XGrabPointer(dpy, root, False, PointerMotionMask | ButtonReleaseMask,
