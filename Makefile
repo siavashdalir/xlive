@@ -356,36 +356,31 @@ ensure-audio:
 	@XLIVE_TARGET_USER="$(TARGET_USER)" sh scripts/ensure-audio.sh
 
 
-# VPN and remote-desktop runtime clients. These packages do not enable or
-# replace a host network manager. Standalone VPN engines are installed so
-# systemd-networkd/ConnMan/Wicked/ifupdown hosts remain usable; NetworkManager
-# VPN plugins are added only when nmcli already exists.
+# VPN profile management uses NetworkManager's nmcli API. Install NetworkManager
+# and its protocol plugins unconditionally; standalone VPN engines alone are not
+# sufficient for the in-app VPN profile UI. Do not explicitly switch providers.
 ensure-connectivity:
 	@if [ "${XLIVE_SKIP_CONNECTIVITY_BOOTSTRAP:-0}" = "1" ]; then \
 		echo "VPN/remote-desktop dependency bootstrap skipped by XLIVE_SKIP_CONNECTIVITY_BOOTSTRAP=1."; \
 	else \
 		if command -v apt-get >/dev/null 2>&1; then \
-			packages="openvpn wireguard-tools strongswan xl2tpd openconnect remmina remmina-plugin-rdp remmina-plugin-vnc remmina-plugin-spice tigervnc-viewer"; \
-			if command -v nmcli >/dev/null 2>&1; then packages="$packages network-manager-l2tp network-manager-openvpn network-manager-openconnect network-manager-strongswan network-manager-pptp network-manager-sstp network-manager-fortisslvpn"; fi; \
-			$(SUDO) apt-get update && $(SUDO) apt-get install -y $packages; \
+			$(SUDO) apt-get update && $(SUDO) apt-get install -y network-manager openvpn wireguard-tools strongswan xl2tpd ppp openconnect network-manager-l2tp network-manager-openvpn network-manager-openconnect network-manager-strongswan remmina remmina-plugin-rdp remmina-plugin-vnc remmina-plugin-spice tigervnc-viewer; \
 		elif command -v pacman >/dev/null 2>&1; then \
-			$(SUDO) pacman -S --needed --noconfirm openvpn wireguard-tools strongswan xl2tpd openconnect remmina tigervnc; \
+			$(SUDO) pacman -S --needed --noconfirm networkmanager openvpn wireguard-tools strongswan xl2tpd ppp openconnect networkmanager-l2tp networkmanager-openvpn networkmanager-openconnect networkmanager-strongswan remmina tigervnc; \
 		elif command -v dnf >/dev/null 2>&1; then \
-			packages="openvpn wireguard-tools strongswan xl2tpd openconnect remmina tigervnc"; \
-			if command -v nmcli >/dev/null 2>&1; then packages="$packages NetworkManager-l2tp NetworkManager-openvpn NetworkManager-openconnect NetworkManager-strongswan NetworkManager-pptp NetworkManager-sstp"; fi; \
-			$(SUDO) dnf install -y $packages; \
+			$(SUDO) dnf install -y NetworkManager openvpn wireguard-tools strongswan xl2tpd ppp openconnect NetworkManager-l2tp NetworkManager-openvpn NetworkManager-openconnect NetworkManager-strongswan remmina remmina-plugins-rdp remmina-plugins-vnc remmina-plugins-spice tigervnc; \
 		elif command -v zypper >/dev/null 2>&1; then \
-			$(SUDO) zypper install -y openvpn wireguard-tools strongswan xl2tpd openconnect remmina tigervnc; \
+			$(SUDO) zypper install -y NetworkManager openvpn wireguard-tools strongswan xl2tpd ppp openconnect NetworkManager-l2tp NetworkManager-openvpn NetworkManager-openconnect NetworkManager-strongswan remmina remmina-plugin-rdp remmina-plugin-vnc remmina-plugin-spice tigervnc; \
 		elif command -v apk >/dev/null 2>&1; then \
-			$(SUDO) apk add openvpn wireguard-tools strongswan xl2tpd openconnect remmina tigervnc || { echo "WARNING: some optional VPN/remote-desktop packages are unavailable in this Alpine repository."; }; \
+			$(SUDO) apk add networkmanager networkmanager-cli openvpn wireguard-tools strongswan xl2tpd ppp openconnect remmina tigervnc || { echo "WARNING: some VPN/remote-desktop packages or plugins are unavailable in this Alpine repository."; }; \
 		else \
-			echo "ERROR: unsupported package manager. Install OpenVPN, WireGuard tools, strongSwan, xl2tpd, OpenConnect, Remmina and TigerVNC manually." >&2; exit 1; \
+			echo "ERROR: unsupported package manager. Install NetworkManager (nmcli), its VPN plugins, VPN engines, Remmina protocol plugins and TigerVNC manually." >&2; exit 1; \
 		fi; \
+		command -v nmcli >/dev/null 2>&1 || { echo "ERROR: NetworkManager installation did not provide 'nmcli'; VPN profile management cannot work." >&2; exit 1; }; \
 		for tool in openvpn wg-quick openconnect remmina; do \
-			command -v "$tool" >/dev/null 2>&1 || echo "WARNING: optional connectivity tool '$tool' is unavailable; its protocol/client will be disabled."; \
+			command -v "$$tool" >/dev/null 2>&1 || echo "WARNING: optional connectivity tool '$$tool' is unavailable; its protocol/client may be disabled."; \
 		done; \
 	fi
-
 ensure-sqlite:
 	@if ! command -v sqlite3 >/dev/null 2>&1 || ! pkg-config --exists sqlite3 2>/dev/null; then \
 		echo "SQLite tools/development headers not found, installing..."; \
