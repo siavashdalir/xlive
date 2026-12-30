@@ -45,7 +45,10 @@ class ShortcutKeycodeTests(unittest.TestCase):
         self.assertIn("XkbGetNames(dpy, XkbKeyNamesMask, xkb)", SHORTCUTS)
 
     def test_trigger_matching_uses_physical_keycode(self):
-        self.assertIn("KeyCode keycode = 0;", SHORTCUTS)
+        self.assertIn("unsigned int keycode = 0;", SHORTCUTS)
+        self.assertIn("valid_x11_keycode(unsigned int kc)", SHORTCUTS)
+        self.assertIn("static_cast<int>(t.keycode)", SHORTCUTS)
+        self.assertIn("static_cast<KeyCode>(kc)", SHORTCUTS)
         self.assertIn(
             "if (keycode && o.keycode) return mods == o.mods && keycode == o.keycode;",
             SHORTCUTS,
