@@ -347,7 +347,7 @@ private:
         }
         if (ok && fsync(fd) != 0) ok = false;
         if (close(fd) != 0) ok = false;
-        if (ok && rename(tmp.c_str(), path.c_str()) != 0) ok = false;
+        if (ok && std::rename(tmp.c_str(), path.c_str()) != 0) ok = false;
         if (!ok) unlink(tmp.c_str());
         return ok;
     }
@@ -393,6 +393,10 @@ private:
     }
 
     bool remove_remembered_form() {
+        const std::string dir = sysutil::config_dir();
+        struct stat dir_st{};
+        if (lstat(dir.c_str(), &dir_st) != 0 || !S_ISDIR(dir_st.st_mode) ||
+            dir_st.st_uid != geteuid()) return false;
         const std::string path = remembered_form_path();
         struct stat st{};
         if (lstat(path.c_str(), &st) != 0) return errno == ENOENT;
@@ -403,6 +407,7 @@ private:
     void persist_if_remembered() {
         if (!active_remember_checkbox().checked()) return;
         if (!save_remembered_form()) {
+            (void)remove_remembered_form();
             status_ = "Could not securely save these form settings.";
             active_remember_checkbox().set_checked(false);
             redraw();
@@ -413,6 +418,7 @@ private:
         if (enabled) {
             if (save_remembered_form()) status_ = "These non-secret settings will be remembered on this device.";
             else {
+                (void)remove_remembered_form();
                 active_remember_checkbox().set_checked(false);
                 status_ = "Could not securely save these form settings.";
             }
