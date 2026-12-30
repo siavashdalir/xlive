@@ -1342,10 +1342,6 @@ static void on_client_message(XClientMessageEvent& e) {
 }
 
 static void handle_event(XEvent& ev) {
-    // Close only the Settings popup before any handler can consume an
-    // outside click. Do not grab or replay the pointer; continue dispatching
-    // this same event to its original target.
-    taskbar.dismiss_settings_on_outside_click(ev);
     if (alt_tab.is_active() && alt_tab.handle_xevent(ev)) return;
     if (!shortcuts::manager().is_recording()) {
         if (ev.type == KeyPress && shortcuts::manager().handle_key_press(dpy, ev.xkey)) return;
