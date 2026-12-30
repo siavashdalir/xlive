@@ -43,6 +43,10 @@ class SettingsWindowLifecycleTests(unittest.TestCase):
         self.assertIn("ev.xselectionrequest.owner != win_", event_guard)
         self.assertIn("default: return false", event_guard)
 
+    def test_settings_client_skips_synchronous_passive_button_grab(self):
+        self.assertIn('std::strcmp(hint.res_name, "xlight-settings") == 0', WM)
+        self.assertIn('if (!is_wm_owned_settings_client(w)) grab_buttons(f);', WM)
+
     def test_client_clicks_replay_and_alt_drag_reuses_active_grab(self):
         grab_start = WM.index("static void grab_buttons(Frame* f)")
         focus_start = WM.index("static void set_focused(Frame* f, bool on)")
