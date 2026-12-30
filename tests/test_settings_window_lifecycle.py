@@ -33,6 +33,16 @@ class SettingsWindowLifecycleTests(unittest.TestCase):
         self.assertNotIn("XGrabPointer", APP)
         self.assertNotIn("XGrabKeyboard", APP)
 
+    def test_settings_ignores_pointer_and_keyboard_events_from_other_windows(self):
+        guard_start = APP.index("switch (ev.type)")
+        guard_end = APP.index("// ExplorerWindow events are routed globally", guard_start)
+        event_guard = APP[guard_start:guard_end]
+        self.assertIn("ev.xmotion.window != win_", event_guard)
+        self.assertIn("ev.xbutton.window != win_", event_guard)
+        self.assertIn("ev.xkey.window != win_", event_guard)
+        self.assertIn("ev.xselectionrequest.owner != win_", event_guard)
+        self.assertIn("default: return false", event_guard)
+
     def test_client_click_grabs_are_async_and_alt_drag_reuses_active_grab(self):
         grab_start = WM.index("static void grab_buttons(Frame* f)")
         focus_start = WM.index("static void set_focused(Frame* f, bool on)")
