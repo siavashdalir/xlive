@@ -681,25 +681,20 @@ static void grab_buttons(Frame* f) {
     static const unsigned lock[4] = {0, LockMask, Mod2Mask, LockMask | Mod2Mask};
     XUngrabButton(dpy, AnyButton, AnyModifier, f->client);
 
-    // Keep a passive synchronous click grab on every managed client, including
-    // the focused one. This lets the WM observe outside clicks while Settings
-    // is open. on_button_press() replays ordinary clicks to the application,
-    // so the client still receives its original click after Settings closes.
+    // Observe client clicks for click-to-focus, but never freeze the pointer.
+    // ButtonRelease and Motion are selected so an Alt-drag can continue under
+    // this already-active passive grab without attempting a second XGrabPointer.
     XGrabButton(dpy, AnyButton, AnyModifier, f->client, False,
-                ButtonPressMask, GrabModeSync, GrabModeSync, None, None);
-
-    for (unsigned m : lock)
-        for (unsigned b : {Button1, Button3})
-            XGrabButton(dpy, b, Mod1Mask | m, f->client, False,
-                        ButtonPressMask | ButtonReleaseMask | PointerMotionMask, GrabModeAsync, GrabModeAsync, None, None);
+                ButtonPressMask | ButtonReleaseMask | PointerMotionMask,
+                GrabModeAsync, GrabModeAsync, None, None);
 }
 
 static void set_focused(Frame* f, bool on) {
     f->focused = on;
     f->cv->focus.go(on ? 1 : 0, 180, anim::Ease::OutCubic);
     f->cv->wake();
-    // Frames have no visible X border; resize affordances are separate InputOnly windows.
-    grab_buttons(f);
+    // Client button grabs are installed once in manage(); focus changes must
+    // not tear down an active passive grab during a button-press dispatch.
     taskbar.on_frame_updated(f);
     taskbar.invalidate();
 }
@@ -1150,14 +1145,22 @@ static void set_edge_cursor(Frame* f, unsigned edges) {
     XDefineCursor(dpy, f->frame, edges ? cur_edge[edges] : cur_arrow);
 }
 
-static bool begin_drag(Frame* f, bool resize, unsigned edges, int rx, int ry, unsigned button) {
+static bool begin_drag(Frame* f, bool resize, unsigned edges, int rx, int ry, unsigned button,
+                        bool continue_client_grab = false, Time grab_time = CurrentTime) {
     if (!f || f->maximized || f->fullscreen) return false;
     Cursor cursor = resize && edges ? cur_edge[edges] : cur_arrow;
-    const int grab = XGrabPointer(dpy, root, False, PointerMotionMask | ButtonReleaseMask,
-                                  GrabModeAsync, GrabModeAsync, None, cursor, CurrentTime);
-    if (grab != GrabSuccess) {
-        if (debug_on) std::fprintf(stderr, "xlight: pointer grab for move/resize failed (%d)\\n", grab);
-        return false;
+    if (continue_client_grab) {
+        // The button press already activated the WM's passive client grab.
+        // Convert that grab into the drag instead of requesting a second grab,
+        // which would fail with AlreadyGrabbed and could strand synchronous input.
+        XChangeActivePointerGrab(dpy, PointerMotionMask | ButtonReleaseMask, cursor, grab_time);
+    } else {
+        const int grab = XGrabPointer(dpy, root, False, PointerMotionMask | ButtonReleaseMask,
+                                      GrabModeAsync, GrabModeAsync, None, cursor, CurrentTime);
+        if (grab != GrabSuccess) {
+            if (debug_on) std::fprintf(stderr, "xlight: pointer grab for move/resize failed (%d)\\n", grab);
+            return false;
+        }
     }
     drag = {true, f, resize, edges, rx, ry, {f->x, f->y, f->w, f->h}, button};
     return true;
@@ -1218,11 +1221,17 @@ static void on_button_press(XButtonEvent& e) {
         Frame* f = ci->second;
         if ((e.state & Mod1Mask) && (e.button == Button1 || e.button == Button3)) {
             focus_frame(f);
-            if (e.button == Button1) begin_drag(f, false, 0, e.x_root, e.y_root, e.button);
-            else {
-                unsigned edges = ((e.x_root - f->x) < f->w / 2 ? E_L : E_R) | ((e.y_root - f->y) < f->h / 2 ? E_T : E_B);
-                begin_drag(f, true, edges, e.x_root, e.y_root, e.button);
+            bool started = false;
+            if (e.button == Button1) {
+                started = begin_drag(f, false, 0, e.x_root, e.y_root, e.button, true, e.time);
+            } else {
+                unsigned edges = ((e.x_root - f->x) < f->w / 2 ? E_L : E_R) |
+                                 ((e.y_root - f->y) < f->h / 2 ? E_T : E_B);
+                started = begin_drag(f, true, edges, e.x_root, e.y_root, e.button, true, e.time);
             }
+            // Never leave the pointer held by a passive grab when drag setup
+            // is rejected (for example, on a maximized/fullscreen client).
+            if (!started) XAllowEvents(dpy, ReplayPointer, e.time);
          } else {
             focus_frame(f);
             XAllowEvents(dpy, ReplayPointer, e.time);
