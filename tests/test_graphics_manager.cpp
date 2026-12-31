@@ -94,6 +94,32 @@ int main() {
     assert(va.state==CapabilityState::Validated && vaapi_supports_codec(va,"H264"));
     auto picom=evaluate_picom_config("backend = \"glx\";\nvsync = true;\n","/tmp/picom.conf",true,false);
     assert(picom.backend_state==CapabilityState::Failed && picom.vsync_enabled);
+    auto picom_hw=evaluate_picom_config("backend = \"glx\";\nvsync = true;\n","/tmp/picom.conf",true,true);
+    assert(picom_hw.backend_state==CapabilityState::Available && picom_hw.effective_backend=="glx");
+    assert(picom_hw.backend_source=="config_file");
+    auto picom_stopped=evaluate_picom_config("backend = \"glx\";\nvsync = true;\n","/tmp/picom.conf",false,true);
+    assert(picom_stopped.backend_state==CapabilityState::NotTested);
+    auto picom_unknown_glx=evaluate_picom_config("backend = \"glx\";\nvsync = true;\n","/tmp/picom.conf",true,false,{},{},false);
+    assert(picom_unknown_glx.backend_state==CapabilityState::Unknown);
+    auto picom_cli=evaluate_picom_config(
+        "backend-extra = \"xrender\";\nbackend = \"glx\"; # comment\nvsync = false; # true\n",
+        "/tmp/picom.conf",true,false,{},
+        "picom\x1f--config\x1f/etc/xdg/picom.conf\x1f--backend\x1fxrender",true);
+    assert(picom_cli.configured_backend=="glx" && !picom_cli.vsync_enabled);
+    assert(picom_cli.effective_backend=="xrender" && picom_cli.backend_source=="cli_flag");
+    assert(picom_cli.config_overridden_by_cli && picom_cli.backend_state==CapabilityState::Available);
+    assert(picom_cli.note.find("/etc/xdg/picom.conf")!=std::string::npos);
+
+    auto missing_sw=parse_switcherooctl_probe_result(make_shell_probe_result("\n__XL_EXIT__:127\n"),mesa);
+    assert(!missing_sw.binary_present && missing_sw.state==CapabilityState::NotApplicable);
+    auto timeout_sw=parse_switcherooctl_probe_result(make_shell_probe_result("\n__XL_EXIT__:124\n"),mesa);
+    assert(timeout_sw.query_failed && timeout_sw.state==CapabilityState::Failed);
+    auto failed_sw=parse_switcherooctl_probe_result(make_shell_probe_result("dbus error\n__XL_EXIT__:1\n"),mesa);
+    assert(failed_sw.query_failed && failed_sw.state==CapabilityState::Failed);
+    auto bad_marker_sw=parse_switcherooctl_probe_result(make_shell_probe_result("truncated"),mesa);
+    assert(!bad_marker_sw.binary_present && bad_marker_sw.state==CapabilityState::Unknown);
+    auto ok_sw=parse_switcherooctl_probe_result(make_shell_probe_result(list+"\n__XL_EXIT__:0\n"),mesa);
+    assert(ok_sw.service_available && ok_sw.gpu_indices.at("0000:01:00.0")==1);
 
     // PCI display ownership is reported separately from active renderer selection.
     const fs::path root=temp_dir(), sys=root/"sys", dev=root/"dev-dri";
