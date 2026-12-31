@@ -245,9 +245,15 @@ public:
             }
             bool hg = r_gear.contains(x, y);
             int nr = hit_row(x, y);
-            if (hg != hover_gear || nr != hover_row) {
+            int ng = -1;
+            if (gpu_menu_open) {
+                for (size_t i = 0; i < gpu_option_rects.size(); ++i)
+                    if (gpu_option_rects[i].contains(x, y)) { ng = static_cast<int>(i); break; }
+            }
+            if (hg != hover_gear || nr != hover_row || ng != hover_gpu_option) {
                 hover_gear = hg;
                 hover_row = nr;
+                hover_gpu_option = ng;
                 if (cv) cv->invalidate_all();
             }
             return true;
@@ -257,8 +263,8 @@ public:
                 settings.on_motion(-1, -1);
                 return true;
             }
-            if (hover_row != -1 || hover_gear) {
-                hover_row = -1; hover_gear = false;
+            if (hover_row != -1 || hover_gear || hover_gpu_option != -1) {
+                hover_row = -1; hover_gear = false; hover_gpu_option = -1;
                 if (cv) cv->invalidate_all();
             }
             return true;
@@ -279,6 +285,30 @@ public:
             }
             if (in_settings) {
                 settings.handle_xevent(w_, ev);
+                return true;
+            }
+            if (gpu_menu_open) {
+                if (gpu_menu_rect.contains(x, y)) {
+                    if (ev.xbutton.button == Button1) {
+                        for (size_t i = 0; i < gpu_option_rects.size(); ++i) {
+                            if (gpu_option_rects[i].contains(x, y)) {
+                                if (gpu_options[i].enabled) select_gpu_option(static_cast<int>(i));
+                                return true;
+                            }
+                        }
+                    }
+                    return true;
+                }
+                gpu_menu_open = false;
+                gpu_context_app = -1;
+                hover_gpu_option = -1;
+                if (cv) cv->invalidate_all();
+                if (ev.xbutton.button != Button3) return true;
+            }
+            if (ev.xbutton.button == Button3) {
+                int idx = hit_row(x, y);
+                if (idx >= 0 && !rows[(size_t)idx].is_header)
+                    open_gpu_menu(rows[(size_t)idx].app_idx, x, y);
                 return true;
             }
             if (ev.xbutton.button == Button4 || ev.xbutton.button == Button5) {
