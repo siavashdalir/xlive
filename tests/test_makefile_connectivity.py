@@ -9,10 +9,12 @@ HANDOUT = (ROOT / "handout.md").read_text(encoding="utf-8")
 
 
 def make_target(name):
-    start = MAKEFILE.index(f"\n{name}:\n") + 1
-    following = re.search(r"(?m)^[A-Za-z0-9_.-]+:", MAKEFILE[start + 1:])
-    end = start + 1 + following.start() if following else len(MAKEFILE)
-    return MAKEFILE[start:end]
+    header = re.search(rf"(?m)^{re.escape(name)}:[^\n]*\n", MAKEFILE)
+    if header is None:
+        raise AssertionError(f"Makefile target not found: {name}")
+    following = re.search(r"(?m)^[A-Za-z0-9_.-]+:", MAKEFILE[header.end():])
+    end = header.end() + following.start() if following else len(MAKEFILE)
+    return MAKEFILE[header.start():end]
 
 
 def connectivity_target():
@@ -70,8 +72,8 @@ class ConnectivityBootstrapTests(unittest.TestCase):
         self.assertIn("XLIVE_SKIP_CONNECTIVITY_BOOTSTRAP", connectivity_target())
 
     def test_handout_documents_provider_preservation_and_security(self):
-        self.assertIn("installed unconditionally by", HANDOUT)
-        self.assertIn("must not be placed in command-line arguments", HANDOUT)
+        self.assertIn("Required runtime dependency installed and verified before optional plugins by `ensure-connectivity`", HANDOUT)
+        self.assertIn("VPN secrets are not placed in command-line arguments", HANDOUT)
         self.assertIn("Remmina", HANDOUT)
 
     def test_networking_recipe_escapes_shell_variables_for_make(self):
