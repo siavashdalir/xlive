@@ -63,6 +63,10 @@ int main() {
     pref.method=OffloadMethod::MesaDriPrime; pref.vulkan_restrict_device=true;
     plan=build_launch_plan(pref,mesa,sw);
     assert(plan.allowed && plan.env_overrides.at("DRI_PRIME")=="pci-0000_01_00_0!");
+    std::vector<GpuDevice> one_usable=mesa;
+    one_usable[1].has_render_node=false; one_usable[1].render_node_accessible=false;
+    plan=build_launch_plan(pref,one_usable,{});
+    assert(!plan.allowed && plan.explanation.find("Fewer than two GPUs")!=std::string::npos);
 
     std::vector<GpuDevice> nvidia={
         make_gpu("0000:00:02.0","8086",DriverFamily::IntelMesa),
@@ -157,6 +161,11 @@ int main() {
     assert(inventory.size()==2 && inventory[0].drives_display && !inventory[1].drives_display);
     assert(inventory[0].has_render_node && inventory[1].has_render_node);
     assert(inventory[0].supported_offload_methods[0]==OffloadMethod::MesaDriPrime);
+    fs::remove_all(sys/"class/drm/renderD129");
+    auto one_render_inventory=discover_gpus(opts);
+    assert(one_render_inventory.size()==2 && one_render_inventory[0].has_render_node);
+    assert(!one_render_inventory[1].has_render_node);
+    assert(one_render_inventory[0].supported_offload_methods[0]==OffloadMethod::SystemDefault);
 
     const fs::path pref_path=root/"config/xlight/gpu-preferences.conf";
     AppPreferenceStore store(pref_path);
