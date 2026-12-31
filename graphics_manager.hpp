@@ -125,6 +125,7 @@ inline std::string to_lower(std::string s) {
 }
 
 inline std::string read_small_file(const std::filesystem::path& p, size_t max_bytes = 4096) {
+    if (max_bytes == 0) return {};
     std::ifstream ifs(p);
     if (!ifs) return {};
     std::string out;
