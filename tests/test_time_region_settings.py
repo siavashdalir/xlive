@@ -16,7 +16,7 @@ class TimeRegionSettingsTests(unittest.TestCase):
         reader = SETTINGS.split("static std::string read_cur_timezone()", 1)[1].split(
             "static std::string read_cur_locale()", 1
         )[0]
-        self.assertLess(reader.index('readlink("/etc/localtime")'), reader.index('std::ifstream f("/etc/timezone")'))
+        self.assertLess(reader.index('readlink("/etc/localtime",'), reader.index('std::ifstream f("/etc/timezone")'))
 
     def test_settings_page_entry_initializes_time_region_providers(self):
         opener = SETTINGS.split("void open_page(Page next)", 1)[1].split(
