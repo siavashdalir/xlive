@@ -129,7 +129,7 @@ public:
         wm().async.run("timeout 2s switcherooctl list 2>&1", [this, alive](const std::string& output) {
             if (alive.expired()) return;
             switcheroo_status = graphics::parse_switcherooctl_list_output(output, gpu_devices);
-            if (gpu_menu_open) build_gpu_options();
+            if (gpu_menu_open) open_gpu_menu(gpu_context_app, gpu_menu_rect.x, gpu_menu_rect.y);
             if (cv) cv->invalidate_all();
         });
         in_settings = false;
