@@ -68,7 +68,7 @@ class StartMenuPopup : public PopupBase {
 
 public:
     StartMenuPopup() {
-        search.set_placeholder("Search installed apps...");
+        search.set_placeholder("Search apps (right-click for GPU)...");
         search.on_change = [this](const std::string&) {
             scroll_y = 0;
             rebuild_rows();
@@ -422,7 +422,9 @@ private:
         system.preference.method = graphics::OffloadMethod::SystemDefault;
         gpu_options.push_back(system);
 
+        size_t shown_gpus = 0;
         for (const auto& gpu : gpu_devices) {
+            if (shown_gpus++ >= 10) break;
             GpuMenuOption option;
             option.preference.app_id = app_id;
             option.preference.exec_path = "/bin/sh";
@@ -453,6 +455,12 @@ private:
             if (!option.enabled && option.preference.method != graphics::OffloadMethod::Unsupported)
                 option.label += " (not available)";
             gpu_options.push_back(std::move(option));
+        }
+        if (gpu_devices.size() > 10) {
+            GpuMenuOption more;
+            more.label = "Additional GPUs omitted";
+            more.enabled = false;
+            gpu_options.push_back(std::move(more));
         }
         if (gpu_devices.empty()) {
             GpuMenuOption none;
@@ -519,14 +527,19 @@ private:
             const auto& r = gpu_option_rects[i];
             if (static_cast<int>(i) == hover_gpu_option)
                 c.fill_rounded_rect(r.x + 2, r.y + 2, r.w - 4, r.h - 4, 4, theme::title_active);
+            cairo_save(cr);
+            cairo_rectangle(cr, r.x + 6, r.y + 2, r.w - 12, r.h - 4);
+            cairo_clip(cr);
             c.text(r.x + 8, r.y + 19, gpu_options[i].label, 9.4,
                    gpu_options[i].enabled ? theme::text_active : theme::text_inactive,
                    gpu_options[i].enabled && i == 0);
+            cairo_restore(cr);
         }
     }
 
     void launch_app(int app_idx) {
         if (app_idx < 0 || app_idx >= (int)all_apps.size()) return;
+        launch_notice.clear();
         const auto& app = all_apps[(size_t)app_idx];
         std::string cmd = app.exec;
         const std::string app_id = gpu_app_id(app);
