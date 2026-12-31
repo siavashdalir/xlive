@@ -61,6 +61,7 @@ class StartMenuPopup : public PopupBase {
     int hover_gpu_option = -1;
     std::string launch_notice;
     std::shared_ptr<int> lifetime = std::make_shared<int>(0);
+    unsigned long long gpu_probe_generation = 0;
 
     fw::InputBox search;
     SettingsView settings;
@@ -125,11 +126,12 @@ public:
         gpu_menu_open = false;
         gpu_context_app = -1;
         launch_notice.clear();
+        const auto probe_generation = ++gpu_probe_generation;
         std::weak_ptr<int> alive = lifetime;
         wm().async.run(
             "if command -v switcherooctl >/dev/null 2>&1; then if command -v timeout >/dev/null 2>&1; then timeout 2s switcherooctl list 2>&1; else (exit 125); fi; else (exit 127); fi; printf '\\n__XL_EXIT__:%d\\n' $?",
-            [this, alive](const std::string& output) {
-                if (alive.expired()) return;
+            [this, alive, probe_generation](const std::string& output) {
+                if (alive.expired() || probe_generation != gpu_probe_generation) return;
                 switcheroo_status = xlight::graphics::parse_switcherooctl_probe_result(
                     xlight::graphics::make_shell_probe_result(output), gpu_devices);
                 if (gpu_menu_open) open_gpu_menu(gpu_context_app, gpu_menu_rect.x, gpu_menu_rect.y);
