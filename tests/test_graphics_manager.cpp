@@ -130,6 +130,10 @@ int main() {
 
     // PCI display ownership is reported separately from active renderer selection.
     const fs::path root=temp_dir(), sys=root/"sys", dev=root/"dev-dri";
+    const fs::path fake_render=root/"fake-render-node";
+    put(fake_render,"not a device node");
+    const auto fake_access=default_access_checker(fake_render.string());
+    assert(!fake_access[0] && !fake_access[1] && !fake_access[2]);
     const fs::path p0=sys/"bus/pci/devices/0000:00:02.0";
     const fs::path p1=sys/"bus/pci/devices/0000:01:00.0";
     put(p0/"class","0x030000\n"); put(p0/"vendor","0x8086\n"); put(p0/"device","0x0116\n");
