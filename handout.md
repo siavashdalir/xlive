@@ -54,6 +54,7 @@ This handout gives AI assistants sufficient project context to modify Xlight wit
 - PCI display-connector ownership is not treated as proof of the active OpenGL renderer; GLX, Vulkan, and VA-API probes are reported as active-session capabilities unless a reliable per-device mapping exists
 - GPU offload is selected per application at launch: use an explicit switcherooctl GPU index when PCI mapping is available, Mesa DRI_PRIME for supported Mesa drivers, or NVIDIA PRIME Render Offload only for a verified modern proprietary driver and unambiguous target
 - Never install or switch GPU drivers automatically, mutate render-node ACLs/groups, force global GPU environment variables, or claim arbitrary JavaScript/DOM/layout work can be offloaded to the GPU
+- VPN credentials and other secrets must not be placed in command-line arguments; use the existing protected credential flow.
 - Single-threaded event loops using `poll()`
 - Idle CPU target: 0%; `poll(-1)` when no work is scheduled
 - Animation cadence: approximately 60 FPS (16.6 ms) only while active
