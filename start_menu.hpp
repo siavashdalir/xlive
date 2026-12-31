@@ -126,12 +126,15 @@ public:
         gpu_context_app = -1;
         launch_notice.clear();
         std::weak_ptr<int> alive = lifetime;
-        wm().async.run("timeout 2s switcherooctl list 2>&1", [this, alive](const std::string& output) {
-            if (alive.expired()) return;
-            switcheroo_status = xlight::graphics::parse_switcherooctl_list_output(output, gpu_devices);
-            if (gpu_menu_open) open_gpu_menu(gpu_context_app, gpu_menu_rect.x, gpu_menu_rect.y);
-            if (cv) cv->invalidate_all();
-        });
+        wm().async.run(
+            "if command -v switcherooctl >/dev/null 2>&1; then timeout 2s switcherooctl list 2>&1; else exit 127; fi; printf '\\n__XL_EXIT__:%d\\n' $?",
+            [this, alive](const std::string& output) {
+                if (alive.expired()) return;
+                switcheroo_status = xlight::graphics::parse_switcherooctl_probe_result(
+                    xlight::graphics::make_shell_probe_result(output), gpu_devices);
+                if (gpu_menu_open) open_gpu_menu(gpu_context_app, gpu_menu_rect.x, gpu_menu_rect.y);
+                if (cv) cv->invalidate_all();
+            });
         in_settings = false;
         settings.reset();
         settings.current_side = side;
@@ -143,7 +146,7 @@ public:
         settings.on_wake_anim = [this]() { if (cv) cv->wake(); };
 
         search.clear(false);
-        search.set_placeholder("Search installed apps...");
+        search.set_placeholder("Search apps (right-click for GPU)...");
         search.set_focused(true);
         scroll_y = 0;
         hover_row = -1;
