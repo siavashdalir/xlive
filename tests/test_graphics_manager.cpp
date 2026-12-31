@@ -68,9 +68,9 @@ int main() {
     pref.method=OffloadMethod::NvidiaPrimeOffload; pref.vulkan_restrict_device=false;
     plan=build_launch_plan(pref,nvidia,{});
     assert(plan.allowed && plan.env_overrides.at("__NV_PRIME_RENDER_OFFLOAD")=="1");
-    nvidia.push_back(make_gpu("0000:02:00.0","10de",DriverFamily::NvidiaProprietary));
+    nvidia.push_back(make_gpu("0000:02:00.0","10de",DriverFamily::NvidiaLegacyProprietary));
     plan=build_launch_plan(pref,nvidia,{});
-    assert(!plan.allowed && plan.explanation.find("Multiple proprietary NVIDIA")!=std::string::npos);
+    assert(!plan.allowed && plan.explanation.find("Multiple NVIDIA devices")!=std::string::npos);
 
     const std::string nvidia_list =
         "Device: 0\n Name: Intel Graphics\n Default: yes\n Environment: DRI_PRIME=pci-0000_00_02_0\n\n"
