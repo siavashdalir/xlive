@@ -365,7 +365,7 @@ private:
     double spinner_angle = 0.0;
     std::string pkg_mgr;
     std::string status_msg = "Scanning devices & drivers...";
-    graphics::GraphicsReport graphics_report;
+    xlight::graphics::GraphicsReport graphics_report;
     bool graphics_probes_started = false;
 
     ui::Rect r_filters[5]{}, r_scan_btn{}, r_sync_btn{}, r_list{}, r_upd_all{}, r_install_all{};
@@ -374,31 +374,31 @@ private:
     void wake() { if (on_wake_anim) on_wake_anim(); }
 
     void refresh_graphics_report() {
-        graphics_report = graphics::GraphicsReport{};
-        graphics_report.gpus = graphics::discover_gpus();
-        graphics_report.timestamp = graphics::detail::iso_timestamp_now();
+        graphics_report = xlight::graphics::GraphicsReport{};
+        graphics_report.gpus = xlight::graphics::discover_gpus();
+        graphics_report.timestamp = xlight::graphics::detail::iso_timestamp_now();
         graphics_probes_started = false;
     }
 
-    graphics::ProbeRunResult make_async_probe_result(const std::string& output,
+    xlight::graphics::ProbeRunResult make_async_probe_result(const std::string& output,
                                                        const std::string& success_marker) const {
-        graphics::ProbeRunResult result;
+        xlight::graphics::ProbeRunResult result;
         result.output = output;
         const std::string low = sysutil::lower_str(output);
         if (!success_marker.empty() && output.find(success_marker) != std::string::npos) {
-            result.status = graphics::ProbeStatus::Succeeded;
+            result.status = xlight::graphics::ProbeStatus::Succeeded;
             result.exit_code = 0;
         } else if (low.find("not found") != std::string::npos ||
                    low.find("no such file or directory") != std::string::npos ||
                    low.find("failed to run command") != std::string::npos) {
-            result.status = graphics::ProbeStatus::ToolMissing;
+            result.status = xlight::graphics::ProbeStatus::ToolMissing;
             result.exit_code = 127;
             result.error_message = "Optional diagnostic utility is not installed.";
         } else if (low.find("timed out") != std::string::npos) {
-            result.status = graphics::ProbeStatus::TimedOut;
+            result.status = xlight::graphics::ProbeStatus::TimedOut;
             result.error_message = "Optional diagnostic utility timed out.";
         } else {
-            result.status = graphics::ProbeStatus::Failed;
+            result.status = xlight::graphics::ProbeStatus::Failed;
             result.exit_code = 1;
             result.error_message = "Optional graphics validation did not produce the expected capability output.";
         }
@@ -410,25 +410,25 @@ private:
         graphics_probes_started = true;
         // External utilities run asynchronously; timeout bounds each individual probe.
         wm().async.run("timeout 3s glxinfo -B 2>&1", [this](const std::string& out) {
-            graphics_report.active_glx = graphics::parse_glxinfo_output(
+            graphics_report.active_glx = xlight::graphics::parse_glxinfo_output(
                 make_async_probe_result(out, "OpenGL renderer string:"));
             update_selected_graphics_status();
             redraw();
         });
         wm().async.run("timeout 3s vulkaninfo --summary 2>&1", [this](const std::string& out) {
-            graphics_report.vulkan = graphics::parse_vulkaninfo_output(
+            graphics_report.vulkan = xlight::graphics::parse_vulkaninfo_output(
                 make_async_probe_result(out, "deviceName"));
             update_selected_graphics_status();
             redraw();
         });
         wm().async.run("timeout 3s vainfo 2>&1", [this](const std::string& out) {
-            graphics_report.media_vaapi = graphics::parse_vainfo_output(
+            graphics_report.media_vaapi = xlight::graphics::parse_vainfo_output(
                 make_async_probe_result(out, "VAProfile"));
             update_selected_graphics_status();
             redraw();
         });
         wm().async.run("timeout 3s switcherooctl list 2>&1", [this](const std::string& out) {
-            graphics_report.switcheroo = graphics::parse_switcherooctl_list_output(out, graphics_report.gpus);
+            graphics_report.switcheroo = xlight::graphics::parse_switcherooctl_list_output(out, graphics_report.gpus);
             update_selected_graphics_status();
             redraw();
         });
@@ -441,9 +441,9 @@ private:
                 std::ifstream file(config_path);
                 std::ostringstream config;
                 if (file) config << file.rdbuf();
-                const bool glx_ok = graphics_report.active_glx.state == graphics::CapabilityState::Validated &&
+                const bool glx_ok = graphics_report.active_glx.state == xlight::graphics::CapabilityState::Validated &&
                                     !graphics_report.active_glx.is_software;
-                graphics_report.compositor = graphics::evaluate_picom_config(
+                graphics_report.compositor = xlight::graphics::evaluate_picom_config(
                     config.str(), config_path, out.find("RUNNING") != std::string::npos, glx_ok);
                 update_selected_graphics_status();
                 redraw();
@@ -455,19 +455,19 @@ private:
         if (pci.size() == 7) pci = "0000:" + pci;
         pci = sysutil::lower_str(pci);
         auto it = std::find_if(graphics_report.gpus.begin(), graphics_report.gpus.end(),
-            [&](const graphics::GpuDevice& gpu) { return gpu.pci_address == pci; });
+            [&](const xlight::graphics::GpuDevice& gpu) { return gpu.pci_address == pci; });
         if (it == graphics_report.gpus.end()) {
             status_msg += "  •  GPU inventory details unavailable";
             return;
         }
-        status_msg += "  •  " + it->bound_driver + " (" + graphics::to_string(it->driver_family) + ")";
+        status_msg += "  •  " + it->bound_driver + " (" + xlight::graphics::to_string(it->driver_family) + ")";
         status_msg += it->has_render_node
             ? (it->render_node_accessible ? "  •  render node accessible" : "  •  render node permission denied")
             : "  •  no render node";
         status_msg += "  •  " + it->offload_reason;
-        status_msg += "  •  session GLX: " + std::string(graphics::to_string(graphics_report.active_glx.state));
-        status_msg += "  •  Vulkan: " + std::string(graphics::to_string(graphics_report.vulkan.state));
-        status_msg += "  •  VA-API: " + std::string(graphics::to_string(graphics_report.media_vaapi.state));
+        status_msg += "  •  session GLX: " + std::string(xlight::graphics::to_string(graphics_report.active_glx.state));
+        status_msg += "  •  Vulkan: " + std::string(xlight::graphics::to_string(graphics_report.vulkan.state));
+        status_msg += "  •  VA-API: " + std::string(xlight::graphics::to_string(graphics_report.media_vaapi.state));
     }
 
     void update_selected_graphics_status() {
