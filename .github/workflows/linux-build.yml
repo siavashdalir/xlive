@@ -87,6 +87,7 @@ jobs:
           sh -n xlight-session
           sh -n xlight-session-dev
           sh -n xlight-session-common.sh
+          sh -n scripts/graphics_probe_check.sh
           sh tests/test_session_launcher.sh
 
       - name: Test Firefox portal policy configuration
