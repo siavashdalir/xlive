@@ -368,6 +368,7 @@ private:
     xlight::graphics::GraphicsReport graphics_report;
     bool graphics_probes_started = false;
     bool picom_probe_done = false;
+    unsigned long long graphics_probe_generation = 0;
     bool picom_running = false;
     std::string picom_process_args;
     std::string picom_version;
@@ -378,6 +379,7 @@ private:
     void wake() { if (on_wake_anim) on_wake_anim(); }
 
     void refresh_graphics_report() {
+        ++graphics_probe_generation;
         graphics_report = xlight::graphics::GraphicsReport{};
         graphics_report.gpus = xlight::graphics::discover_gpus();
         graphics_report.timestamp = xlight::graphics::detail::iso_timestamp_now();
@@ -422,19 +424,24 @@ private:
     void start_graphics_probes() {
         if (graphics_probes_started) return;
         graphics_probes_started = true;
-        wm().async.run("if command -v glxinfo >/dev/null 2>&1; then if command -v timeout >/dev/null 2>&1; then timeout 3s glxinfo -B 2>&1; else (exit 125); fi; else (exit 127); fi; printf '\\n__XL_EXIT__:%d\\n' $?", [this](const std::string& out) {
+        const auto generation = graphics_probe_generation;
+        wm().async.run("if command -v glxinfo >/dev/null 2>&1; then if command -v timeout >/dev/null 2>&1; then timeout 3s glxinfo -B 2>&1; else (exit 125); fi; else (exit 127); fi; printf '\\n__XL_EXIT__:%d\\n' $?", [this, generation](const std::string& out) {
+            if (generation != graphics_probe_generation) return;
             graphics_report.active_glx = xlight::graphics::parse_glxinfo_output(xlight::graphics::make_shell_probe_result(out));
             recompute_compositor_status(); update_selected_graphics_status(); redraw();
         });
-        wm().async.run("if command -v vulkaninfo >/dev/null 2>&1; then if command -v timeout >/dev/null 2>&1; then timeout 3s vulkaninfo --summary 2>&1; else (exit 125); fi; else (exit 127); fi; printf '\\n__XL_EXIT__:%d\\n' $?", [this](const std::string& out) {
+        wm().async.run("if command -v vulkaninfo >/dev/null 2>&1; then if command -v timeout >/dev/null 2>&1; then timeout 3s vulkaninfo --summary 2>&1; else (exit 125); fi; else (exit 127); fi; printf '\\n__XL_EXIT__:%d\\n' $?", [this, generation](const std::string& out) {
+            if (generation != graphics_probe_generation) return;
             graphics_report.vulkan = xlight::graphics::parse_vulkaninfo_output(xlight::graphics::make_shell_probe_result(out));
             update_selected_graphics_status(); redraw();
         });
-        wm().async.run("if command -v vainfo >/dev/null 2>&1; then if command -v timeout >/dev/null 2>&1; then timeout 3s vainfo 2>&1; else (exit 125); fi; else (exit 127); fi; printf '\\n__XL_EXIT__:%d\\n' $?", [this](const std::string& out) {
+        wm().async.run("if command -v vainfo >/dev/null 2>&1; then if command -v timeout >/dev/null 2>&1; then timeout 3s vainfo 2>&1; else (exit 125); fi; else (exit 127); fi; printf '\\n__XL_EXIT__:%d\\n' $?", [this, generation](const std::string& out) {
+            if (generation != graphics_probe_generation) return;
             graphics_report.media_vaapi = xlight::graphics::parse_vainfo_output(xlight::graphics::make_shell_probe_result(out));
             update_selected_graphics_status(); redraw();
         });
-        wm().async.run("if command -v switcherooctl >/dev/null 2>&1; then if command -v timeout >/dev/null 2>&1; then timeout 3s switcherooctl list 2>&1; else (exit 125); fi; else (exit 127); fi; printf '\\n__XL_EXIT__:%d\\n' $?", [this](const std::string& out) {
+        wm().async.run("if command -v switcherooctl >/dev/null 2>&1; then if command -v timeout >/dev/null 2>&1; then timeout 3s switcherooctl list 2>&1; else (exit 125); fi; else (exit 127); fi; printf '\\n__XL_EXIT__:%d\\n' $?", [this, generation](const std::string& out) {
+            if (generation != graphics_probe_generation) return;
             graphics_report.switcheroo = xlight::graphics::parse_switcherooctl_probe_result(xlight::graphics::make_shell_probe_result(out), graphics_report.gpus);
             update_selected_graphics_status(); redraw();
         });
@@ -459,7 +466,8 @@ if command -v picom >/dev/null 2>&1; then
     printf 'VERSION=%s\n' "$ver"
 fi
 )SH";
-        wm().async.run(kPicomProbe, [this](const std::string& out) {
+        wm().async.run(kPicomProbe, [this, generation](const std::string& out) {
+            if (generation != graphics_probe_generation) return;
             picom_probe_done = true; picom_running = false; picom_process_args.clear(); picom_version.clear();
             std::istringstream iss(out); std::string line;
             while (std::getline(iss, line)) {
