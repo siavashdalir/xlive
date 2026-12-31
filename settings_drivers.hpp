@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "framework.hpp"
+#include "graphics_manager.hpp"
 #include "sys_utils.hpp"
 #include "privilege.hpp"
 #include "wm_types.hpp"
@@ -364,6 +365,8 @@ private:
     double spinner_angle = 0.0;
     std::string pkg_mgr;
     std::string status_msg = "Scanning devices & drivers...";
+    graphics::GraphicsReport graphics_report;
+    bool graphics_probes_started = false;
 
     ui::Rect r_filters[5]{}, r_scan_btn{}, r_sync_btn{}, r_list{}, r_upd_all{}, r_install_all{};
 
@@ -483,6 +486,7 @@ private:
                 const auto& d = devices[(size_t)selected_idx];
                 if (!busy) {
                     status_msg = d.name + " [" + d.bus_id + "]";
+                    if (d.category == "GPU") append_graphics_device_status(d);
                     if (!d.pkg.empty()) status_msg += "  \xE2\x80\xA2  " + d.pkg;
                 }
                 redraw();
@@ -972,6 +976,8 @@ fi
                 has_scanned = true;
                 parse_scan_output(out);
                 rebuild_filter();
+                refresh_graphics_report();
+                start_graphics_probes();
                 int iss = count_issues();
                 status_msg = "Scan complete: " + std::to_string(devices.size()) + " devices" +
                              (iss > 0 ? (" (" + std::to_string(iss) + " need attention)") : " (all OK)");
