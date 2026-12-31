@@ -507,6 +507,18 @@ inline ProbeRunResult run_probe_bounded(const std::vector<std::string>& argv,
     if (::pipe(pipefd) != 0) {
         res.status = ProbeStatus::Failed; res.error_message = "pipe() failed"; return res;
     }
+    for (int i = 0; i < 2; ++i) {
+        if (pipefd[i] <= STDERR_FILENO) {
+            const int moved_fd = ::fcntl(pipefd[i], F_DUPFD, STDERR_FILENO + 1);
+            if (moved_fd < 0) {
+                ::close(pipefd[0]); ::close(pipefd[1]);
+                res.status = ProbeStatus::Failed; res.error_message = "Could not reserve probe pipe descriptors";
+                return res;
+            }
+            ::close(pipefd[i]);
+            pipefd[i] = moved_fd;
+        }
+    }
     for (int fd : pipefd) {
         const int descriptor_flags = ::fcntl(fd, F_GETFD, 0);
         if (descriptor_flags < 0 || ::fcntl(fd, F_SETFD, descriptor_flags | FD_CLOEXEC) < 0) {
