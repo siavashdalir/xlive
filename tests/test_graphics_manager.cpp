@@ -1,0 +1,141 @@
+#include "graphics_manager.hpp"
+
+#include <cassert>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <sys/stat.h>
+#include <unistd.h>
+
+using namespace xlight::graphics;
+namespace fs = std::filesystem;
+
+static void put(const fs::path& p, const std::string& s) {
+    fs::create_directories(p.parent_path());
+    std::ofstream f(p);
+    assert(f.good());
+    f << s;
+}
+static fs::path temp_dir() {
+    std::string p = "/tmp/xlight-gcm-XXXXXX";
+    std::vector<char> b(p.begin(), p.end()); b.push_back('\0');
+    char* q = ::mkdtemp(b.data()); assert(q); return q;
+}
+static GpuDevice make_gpu(const std::string& pci, const std::string& vendor,
+                          DriverFamily family) {
+    GpuDevice g; g.pci_address=pci; g.vendor_id=vendor; g.driver_family=family;
+    g.has_render_node=true; g.render_node_accessible=true; return g;
+}
+
+int main() {
+    assert(detail::is_valid_pci_address("0000:01:00.0"));
+    assert(!detail::is_valid_pci_address("01:00.0"));
+    assert(detail::pci_to_dri_prime_token("0000:01:00.0")=="pci-0000_01_00_0");
+    assert(detail::pci_to_dri_prime_token("0000:01:00.0",true)=="pci-0000_01_00_0!");
+
+    assert(classify_driver_family("10de","0df4","nvidia","390.157")==DriverFamily::NvidiaLegacyProprietary);
+    assert(classify_driver_family("10de","ffff","nvidia","550.90")==DriverFamily::NvidiaProprietary);
+    assert(classify_driver_family("10de","0df4","nvidia","")==DriverFamily::NvidiaProprietaryUnknown);
+    assert(classify_driver_family("10de","0df4","nouveau","")==DriverFamily::NouveauMesa);
+
+    std::vector<GpuDevice> mesa = {
+        make_gpu("0000:00:02.0","8086",DriverFamily::IntelMesa),
+        make_gpu("0000:01:00.0","1002",DriverFamily::AmdMesa)
+    };
+    const std::string list =
+        "Device: 0\n  Name: Intel Graphics\n  Default: yes\n  Environment: DRI_PRIME=pci-0000_00_02_0\n\n"
+        "Device: 1\n  Name: AMD Radeon\n  Default: no\n  Discrete: yes\n  Environment: DRI_PRIME=pci-0000_01_00_0\n";
+    SwitcherooStatus sw=parse_switcherooctl_list_output(list,mesa);
+    assert(sw.service_available && sw.has_dual_gpu && sw.gpu_indices.at("0000:01:00.0")==1);
+
+    AppGpuPreference pref;
+    pref.app_id="sample.desktop"; pref.exec_path="/bin/sh";
+    pref.args={"-c","printf ok"}; pref.target_pci_address="0000:01:00.0";
+    pref.method=OffloadMethod::SwitcherooControl;
+    LaunchPlan plan=build_launch_plan(pref,mesa,sw);
+    assert(plan.allowed && plan.exec_path=="switcherooctl");
+    assert(plan.args.size()==6 && plan.args[0]=="launch" && plan.args[1]=="--gpu" && plan.args[2]=="1");
+
+    pref.method=OffloadMethod::MesaDriPrime; pref.vulkan_restrict_device=true;
+    plan=build_launch_plan(pref,mesa,sw);
+    assert(plan.allowed && plan.env_overrides.at("DRI_PRIME")=="pci-0000_01_00_0!");
+
+    std::vector<GpuDevice> nvidia={
+        make_gpu("0000:00:02.0","8086",DriverFamily::IntelMesa),
+        make_gpu("0000:01:00.0","10de",DriverFamily::NvidiaProprietary)
+    };
+    pref.method=OffloadMethod::NvidiaPrimeOffload; pref.vulkan_restrict_device=false;
+    plan=build_launch_plan(pref,nvidia,{});
+    assert(plan.allowed && plan.env_overrides.at("__NV_PRIME_RENDER_OFFLOAD")=="1");
+    nvidia.push_back(make_gpu("0000:02:00.0","10de",DriverFamily::NvidiaProprietary));
+    plan=build_launch_plan(pref,nvidia,{});
+    assert(!plan.allowed && plan.explanation.find("Multiple proprietary NVIDIA")!=std::string::npos);
+
+    const std::string nvidia_list =
+        "Device: 0\n Name: Intel Graphics\n Default: yes\n Environment: DRI_PRIME=pci-0000_00_02_0\n\n"
+        "Device: 1\n Name: NVIDIA Graphics\n Default: no\n Environment: __GLX_VENDOR_LIBRARY_NAME=nvidia __NV_PRIME_RENDER_OFFLOAD=1\n";
+    std::vector<GpuDevice> one_nvidia={
+        make_gpu("0000:00:02.0","8086",DriverFamily::IntelMesa),
+        make_gpu("0000:01:00.0","10de",DriverFamily::NvidiaProprietary)
+    };
+    sw=parse_switcherooctl_list_output(nvidia_list,one_nvidia);
+    assert(sw.gpu_indices.at("0000:01:00.0")==1);
+
+    ProbeRunResult p; p.status=ProbeStatus::Succeeded;
+    p.output="direct rendering: Yes\nOpenGL renderer string: llvmpipe (LLVM)\n";
+    auto glx=parse_glxinfo_output(p);
+    assert(glx.state==CapabilityState::Validated && glx.is_software);
+    p.output="deviceName = AMD Radeon RX 6800\n";
+    auto vk=parse_vulkaninfo_output(p);
+    assert(vk.state==CapabilityState::Validated && vk.items.size()==1);
+    p.output="VAProfileH264Main : VAEntrypointVLD\n";
+    auto va=parse_vainfo_output(p);
+    assert(va.state==CapabilityState::Validated && vaapi_supports_codec(va,"H264"));
+    auto picom=evaluate_picom_config("backend = \"glx\";\nvsync = true;\n","/tmp/picom.conf",true,false);
+    assert(picom.backend_state==CapabilityState::Failed && picom.vsync_enabled);
+
+    // PCI display ownership is reported separately from active renderer selection.
+    const fs::path root=temp_dir(), sys=root/"sys", dev=root/"dev-dri";
+    const fs::path p0=sys/"bus/pci/devices/0000:00:02.0";
+    const fs::path p1=sys/"bus/pci/devices/0000:01:00.0";
+    put(p0/"class","0x030000\n"); put(p0/"vendor","0x8086\n"); put(p0/"device","0x0116\n");
+    put(p1/"class","0x030000\n"); put(p1/"vendor","0x1002\n"); put(p1/"device","0x73bf\n");
+    fs::create_directories(sys/"bus/pci/drivers/i915");
+    fs::create_directories(sys/"bus/pci/drivers/amdgpu");
+    fs::create_symlink("../../../bus/pci/drivers/i915",p0/"driver");
+    fs::create_symlink("../../../bus/pci/drivers/amdgpu",p1/"driver");
+    fs::create_directories(sys/"class/drm/card0/card0-eDP-1");
+    fs::create_directories(sys/"class/drm/renderD128");
+    fs::create_directories(sys/"class/drm/renderD129");
+    fs::create_directories(dev);
+    fs::create_symlink("../../../bus/pci/devices/0000:00:02.0",sys/"class/drm/card0/device");
+    fs::create_symlink("../../../bus/pci/devices/0000:00:02.0",sys/"class/drm/renderD128/device");
+    fs::create_symlink("../../../bus/pci/devices/0000:01:00.0",sys/"class/drm/renderD129/device");
+    put(sys/"class/drm/card0/card0-eDP-1/status","connected\n");
+    InventoryOptions opts; opts.sysfs_root=sys; opts.dev_dri_root=dev;
+    opts.access_checker=[](const std::string&){return std::array<bool,3>{true,true,true};};
+    auto inventory=discover_gpus(opts);
+    assert(inventory.size()==2 && inventory[0].drives_display && !inventory[1].drives_display);
+    assert(inventory[0].has_render_node && inventory[1].has_render_node);
+    assert(inventory[0].supported_offload_methods[0]==OffloadMethod::MesaDriPrime);
+
+    const fs::path pref_path=root/"config/xlight/gpu-preferences.conf";
+    AppPreferenceStore store(pref_path);
+    AppGpuPreference saved; saved.app_id="org.example.App.desktop";
+    saved.method=OffloadMethod::MesaDriPrime; saved.target_pci_address="0000:01:00.0";
+    store.set(saved); assert(store.save());
+    struct stat st{}; assert(::stat(pref_path.c_str(),&st)==0 && (st.st_mode&0777)==0600);
+    AppPreferenceStore loaded(pref_path); assert(loaded.load() && loaded.size()==1);
+    assert(loaded.get(saved.app_id).target_pci_address==saved.target_pci_address);
+    loaded.reset(saved.app_id); assert(loaded.save());
+    AppPreferenceStore reset(pref_path); assert(reset.load() && reset.size()==0);
+
+    assert(run_probe_bounded({"/definitely/missing/xlight-probe"},500).status==ProbeStatus::ToolMissing);
+    const auto before=std::chrono::steady_clock::now();
+    auto timed=run_probe_bounded({"/bin/sh","-c","sleep 3"},150);
+    assert(timed.status==ProbeStatus::TimedOut);
+    assert(std::chrono::steady_clock::now()-before<std::chrono::seconds(2));
+    fs::remove_all(root);
+    std::cout<<"ALL GRAPHICS MANAGEMENT TESTS PASSED\n";
+}
