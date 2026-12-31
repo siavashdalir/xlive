@@ -32,7 +32,7 @@ HEADERS := anim.hpp ui.hpp widgets.hpp widgets_controls.hpp wm_types.hpp sys_uti
            popup_lang.hpp popup_network.hpp popup_bluetooth.hpp popup_task_item.hpp \
            popup_task_group.hpp popup_task_actions.hpp taskbar.hpp theme.hpp explorer_types.hpp explorer_ops.hpp popup_explorer_ctx.hpp \
            explorer_dnd.hpp file_explorer.hpp service_process.hpp display_manager.hpp \
-           network_manager.hpp privilege.hpp phase_b_runtime.hpp
+           network_manager.hpp privilege.hpp phase_b_runtime.hpp graphics_manager.hpp
 
 EXPLORER_HEADERS := anim.hpp ui.hpp widgets.hpp wm_types.hpp sys_utils.hpp \
                     language.hpp framework.hpp theme.hpp explorer_types.hpp explorer_ops.hpp \
@@ -698,3 +698,16 @@ clean:
 
 gtk3-picker-smoke: tests/gtk3-picker-smoke.c | ensure-gtk3-picker-build-deps
 	$(CC) $(CFLAGS) -o $@ $< $$(pkg-config --cflags --libs gtk+-3.0)
+
+
+# Optional, read-only graphics diagnostics. The core uses the host DRM/KMS,
+# Mesa/vendor drivers and PRIME stack; it adds no mandatory graphics package
+# and never installs drivers or mutates device permissions.
+.PHONY: graphics-status test-graphics
+graphics-status:
+	sh scripts/graphics_probe_check.sh
+
+test-graphics:
+	$(CXX) -std=c++17 -Wall -Wextra -Wpedantic -Werror -I. tests/test_graphics_manager.cpp -o /tmp/xlight-graphics-manager-test
+	/tmp/xlight-graphics-manager-test
+	rm -f /tmp/xlight-graphics-manager-test
