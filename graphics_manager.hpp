@@ -353,7 +353,7 @@ struct InventoryOptions {
 
 inline std::array<bool, 3> default_access_checker(const std::string& dev_path) {
     struct stat st{};
-    if (::stat(dev_path.c_str(), &st) != 0) return {false, false, false};
+    if (::stat(dev_path.c_str(), &st) != 0 || !S_ISCHR(st.st_mode)) return {false, false, false};
     return {true, ::access(dev_path.c_str(), R_OK) == 0, ::access(dev_path.c_str(), W_OK) == 0};
 }
 
