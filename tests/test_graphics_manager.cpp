@@ -112,6 +112,11 @@ int main() {
 
     auto missing_sw=parse_switcherooctl_probe_result(make_shell_probe_result("\n__XL_EXIT__:127\n"),mesa);
     assert(!missing_sw.binary_present && missing_sw.state==CapabilityState::NotApplicable);
+    auto no_timeout=make_shell_probe_result("\n__XL_EXIT__:125\n");
+    assert(no_timeout.status==ProbeStatus::Inconclusive);
+    assert(parse_glxinfo_output(no_timeout).state==CapabilityState::Unknown);
+    assert(parse_vulkaninfo_output(no_timeout).state==CapabilityState::Unknown);
+    assert(parse_vainfo_output(no_timeout).state==CapabilityState::Unknown);
     auto timeout_sw=parse_switcherooctl_probe_result(make_shell_probe_result("\n__XL_EXIT__:124\n"),mesa);
     assert(timeout_sw.query_failed && timeout_sw.state==CapabilityState::Failed);
     auto failed_sw=parse_switcherooctl_probe_result(make_shell_probe_result("dbus error\n__XL_EXIT__:1\n"),mesa);
