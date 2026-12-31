@@ -3,7 +3,7 @@ CC       ?= cc
 CXXFLAGS ?= -O2 -std=c++17 -Wall -Wextra
 CFLAGS   ?= -O2 -Wall -Wextra
 # Avoid nested sudo when the full install is already running as root.
-SUDO := $(shell if [ "$(id -u)" -eq 0 ]; then printf ''; else printf 'sudo'; fi)
+SUDO := $(shell if [ "$$(id -u)" -eq 0 ]; then printf ''; else printf 'sudo'; fi)
 
 # VPN and remote-desktop runtime dependencies. Keep Debian/Ubuntu names
 # centralized here so they can be reused in a future debian/control Depends field.
