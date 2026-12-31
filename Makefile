@@ -286,8 +286,9 @@ ensure-networking:
 	wifi_provider=none; wifi_active=0; \
 	if command -v nmcli >/dev/null 2>&1 && { pgrep -x NetworkManager >/dev/null 2>&1 || (command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet NetworkManager.service); }; then wifi_provider=NetworkManager; wifi_active=1; \
 	elif command -v connmanctl >/dev/null 2>&1 && { pgrep -x connmand >/dev/null 2>&1 || (command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet connman.service); }; then wifi_provider=ConnMan; wifi_active=1; \
-	elif command -v iwctl >/dev/null 2>&1; then wifi_provider=iwd; { pgrep -x iwd >/dev/null 2>&1 || (command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet iwd.service); } && wifi_active=1 || true; \
+	elif command -v iwctl >/dev/null 2>&1 && { pgrep -x iwd >/dev/null 2>&1 || (command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet iwd.service); }; then wifi_provider=iwd; wifi_active=1; \
 	elif pgrep -x wpa_supplicant >/dev/null 2>&1; then wifi_provider=wpa_supplicant; wifi_active=1; \
+	elif command -v iwctl >/dev/null 2>&1; then wifi_provider=iwd; wifi_active=0; \
 	fi; \
 	if [ "$$wifi_provider" = "none" ]; then \
 		case "$$manager" in \

@@ -45,6 +45,7 @@ class NetworkingBootstrapTests(unittest.TestCase):
         self.assertIn('NetworkManager) wifi_provider=NetworkManager; wifi_active=$$active ;;', target)
         self.assertIn('ConnMan) wifi_provider=ConnMan; wifi_active=$$active ;;', target)
         self.assertIn('elif pgrep -x wpa_supplicant >/dev/null 2>&1; then wifi_provider=wpa_supplicant; wifi_active=1;', target)
+        self.assertLess(target.index('elif pgrep -x wpa_supplicant'), target.index('elif command -v iwctl >/dev/null 2>&1; then wifi_provider=iwd; wifi_active=0;'))
 
     def test_installs_iwd_when_wifi_hardware_has_no_wifi_provider(self):
         target = networking_target()
