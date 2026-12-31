@@ -24,8 +24,8 @@ static fs::path temp_dir() {
     char* q = ::mkdtemp(b.data()); assert(q); return q;
 }
 static GpuDevice make_gpu(const std::string& pci, const std::string& vendor,
-                          DriverFamily family) {
-    GpuDevice g; g.pci_address=pci; g.vendor_id=vendor; g.driver_family=family;
+                          DriverFamily family, const std::string& device = "1234") {
+    GpuDevice g; g.pci_address=pci; g.vendor_id=vendor; g.device_id=device; g.driver_family=family;
     if (family == DriverFamily::IntelMesa) g.bound_driver = "i915";
     else if (family == DriverFamily::AmdMesa) g.bound_driver = "amdgpu";
     else if (family == DriverFamily::NouveauMesa) g.bound_driver = "nouveau";
@@ -67,7 +67,10 @@ int main() {
 
     pref.method=OffloadMethod::MesaDriPrime; pref.vulkan_restrict_device=true;
     plan=build_launch_plan(pref,mesa,sw);
-    assert(plan.allowed && plan.env_overrides.at("DRI_PRIME")=="pci-0000_01_00_0!");
+    assert(plan.allowed && plan.env_overrides.at("DRI_PRIME")=="pci-0000_01_00_0");
+    assert(plan.env_overrides.at("MESA_VK_DEVICE_SELECT")=="1002:1234!");
+    assert(std::find(plan.env_unset.begin(), plan.env_unset.end(), "DRI_PRIME") == plan.env_unset.end());
+    assert(std::find(plan.env_unset.begin(), plan.env_unset.end(), "__NV_PRIME_RENDER_OFFLOAD") != plan.env_unset.end());
     std::vector<GpuDevice> one_usable=mesa;
     one_usable[1].has_render_node=false; one_usable[1].render_node_accessible=false;
     plan=build_launch_plan(pref,one_usable,{});
@@ -240,12 +243,16 @@ int main() {
     apply_switcheroo_roles(nv_pair,nv_sw);
     assert(nv_pair[0].role==GpuRole::Integrated && nv_pair[1].role==GpuRole::Discrete);
 
-    // Precedence: pinned System default beats PrefersNonDefaultGPU and HighPerformance policy.
+    // Precedence: pinned System default beats PrefersNonDefaultGPU and HighPerformance policy,
+    // and clears inherited global session GPU env vars.
     AppGpuPreference pinned_def; pinned_def.app_id="chrome.desktop"; pinned_def.method=OffloadMethod::SystemDefault;
     LaunchPlan eff=build_effective_launch_plan(
         pinned_def, true, DefaultGpuPolicy::HighPerformance, {}, nv_pair, nv_sw, "/usr/bin/chrome", {});
     assert(eff.allowed && eff.effective_method==OffloadMethod::SystemDefault);
     assert(eff.decision_source=="per_app_pinned_default");
+    assert(std::find(eff.env_unset.begin(), eff.env_unset.end(), "DRI_PRIME") != eff.env_unset.end());
+    const std::string unset_cmd = launcher::build_shell_command(eff);
+    assert(unset_cmd.find("-u 'DRI_PRIME'") != std::string::npos);
 
     // Laptop: PrefersNonDefaultGPU picks unambiguous Discrete GPU.
     eff=build_effective_launch_plan(
@@ -303,6 +310,61 @@ int main() {
     const auto argv=launcher::expand_desktop_exec_argv("/usr/bin/google-chrome --new-window %U",
                                                        {"https://example.com"});
     assert(argv.size()==3 && argv[0]=="/usr/bin/google-chrome" && argv[2]=="https://example.com");
+
+    // Global session env plan + environment.d atomic sync (strips trailing '!' from DRI_PRIME).
+    const std::string bang_sw_list =
+        "Device: 0\n  Name: Intel Graphics\n  Default: yes\n  Discrete: no\n  Environment: DRI_PRIME=pci-0000_00_02_0\n\n"
+        "Device: 1\n  Name: AMD Radeon\n  Default: no\n  Discrete: yes\n  Environment: DRI_PRIME=pci-0000_01_00_0!\n";
+    SwitcherooStatus bang_sw=parse_switcherooctl_list_output(bang_sw_list,mesa);
+    std::vector<GpuDevice> role_mesa=mesa;
+    apply_switcheroo_roles(role_mesa,bang_sw);
+    SessionEnvPlan sess=build_session_env_plan(
+        DefaultGpuPolicy::HighPerformance,{},role_mesa,bang_sw);
+    assert(sess.active && sess.target_pci_address=="0000:01:00.0");
+    assert(sess.env_set.at("DRI_PRIME")=="pci-0000_01_00_0");
+    assert(std::find(sess.env_unset.begin(),sess.env_unset.end(),"__NV_PRIME_RENDER_OFFLOAD")!=sess.env_unset.end());
+    const fs::path env_d=root/"config/environment.d/90-xlight-gcm.conf";
+    assert(sync_environment_d_file(sess,env_d));
+    assert(fs::exists(env_d));
+    struct stat env_st{}; assert(::stat(env_d.c_str(),&env_st)==0 && (env_st.st_mode&0777)==0600);
+    std::ifstream env_in(env_d);
+    std::string env_txt((std::istreambuf_iterator<char>(env_in)),std::istreambuf_iterator<char>());
+    assert(env_txt.find("DRI_PRIME=pci-0000_01_00_0\n")!=std::string::npos);
+    const std::string dbus_cmd=build_dbus_systemd_sync_command(sess);
+    assert(dbus_cmd.find("dbus-update-activation-environment --systemd 'DRI_PRIME=pci-0000_01_00_0'")!=std::string::npos);
+    assert(dbus_cmd.find("systemctl --user unset-environment")!=std::string::npos);
+    SessionEnvPlan cleared=build_session_env_plan(
+        DefaultGpuPolicy::SystemDefault,{},role_mesa,bang_sw);
+    assert(!cleared.active && cleared.env_set.empty());
+    assert(sync_environment_d_file(cleared,env_d));
+    assert(!fs::exists(env_d));
+
+    // Symlink safety: sync_environment_d_file refuses to remove or overwrite symlinks.
+    const fs::path env_victim=root/"env-victim.conf";
+    const fs::path env_link=root/"config/environment.d/link.conf";
+    put(env_victim,"keep\n");
+    fs::create_symlink(env_victim,env_link);
+    assert(!sync_environment_d_file(cleared,env_link));
+    assert(fs::exists(env_victim));
+
+    // Generic shell wrapper script matching: /opt/mockapp/bin matches wrapper .desktop entry.
+    const fs::path mock_app_dir=root/"opt/mockapp";
+    const fs::path mock_bin=mock_app_dir/"appbin";
+    const fs::path mock_wrapper=mock_app_dir/"app-wrapper";
+    const fs::path mock_link=root/"bin/app-stable";
+    put(mock_bin,"#!/bin/sh\nexit 0\n");
+    put(mock_wrapper,"#!/bin/sh\nHERE=\"$(dirname \"$0\")\"\nexec -a \"$0\" \"$HERE/appbin\" \"$@\"\n");
+    ::chmod(mock_bin.c_str(),0755);
+    ::chmod(mock_wrapper.c_str(),0755);
+    fs::create_directories(root/"bin");
+    fs::create_symlink(mock_wrapper,mock_link);
+    launcher::DesktopGpuEntry mock_entry;
+    mock_entry.desktop_id="mockapp.desktop";
+    mock_entry.app_id="system:mockapp.desktop";
+    mock_entry.name="Mock App";
+    mock_entry.exec_raw=mock_link.string()+" %U";
+    auto matched=launcher::match_desktop_entry(mock_bin.string(),{},{mock_entry});
+    assert(matched.has_value() && matched->app_id=="system:mockapp.desktop");
 
     fs::remove_all(root);
     std::cout<<"ALL GRAPHICS MANAGEMENT TESTS PASSED\n";

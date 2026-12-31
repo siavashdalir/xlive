@@ -1745,17 +1745,28 @@ int main(int argc, char** argv) {
             [](const xlight::graphics::GpuDevice& g) {
                 return !g.bound_driver.empty() && g.has_render_node && g.render_node_accessible;
             }));
+        auto sync_gpu_session = [](const xlight::graphics::launcher::CachedGpuState& cache) {
+            const auto sess = xlight::graphics::build_session_env_plan(
+                cache.store.default_policy(), cache.store.default_policy_pci(),
+                cache.gpus, cache.switcheroo);
+            (void)xlight::graphics::sync_environment_d_file(sess);
+            const std::string cmd = xlight::graphics::build_dbus_systemd_sync_command(sess);
+            wm().async.run(cmd, nullptr);
+        };
         if (usable_gpus >= 2) {
             const auto gen = ++gpu_cache.generation;
             wm().async.run(
                 "if command -v switcherooctl >/dev/null 2>&1; then if command -v timeout >/dev/null 2>&1; then timeout 2s switcherooctl list 2>&1; else (exit 125); fi; else (exit 127); fi; printf '\\n__XL_EXIT__:%d\\n' $?",
-                [gen](const std::string& out) {
+                [gen, sync_gpu_session](const std::string& out) {
                     auto& cache = xlight::graphics::launcher::cached_gpu_state();
                     if (gen != cache.generation) return;
                     cache.switcheroo = xlight::graphics::parse_switcherooctl_probe_result(
                         xlight::graphics::make_shell_probe_result(out), cache.gpus);
                     xlight::graphics::apply_switcheroo_roles(cache.gpus, cache.switcheroo);
+                    sync_gpu_session(cache);
                 });
+        } else {
+            sync_gpu_session(gpu_cache);
         }
     }
     taskbar.init();

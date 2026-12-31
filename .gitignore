@@ -1,5 +1,6 @@
 # Build outputs
 /xlight
+/xlight-gpu-launch
 /xlight-files
 /xlight-gtk-picker.so
 /languages.sqlite3

@@ -143,17 +143,25 @@ inline const char* to_string(OffloadMethod m) {
     return "unsupported";
 }
 
+inline const std::vector<std::string>& managed_gpu_env_keys() {
+    static const std::vector<std::string> kKeys = {
+        "DRI_PRIME",
+        "VK_LOADER_DRIVERS_SELECT",
+        "VK_ICD_FILENAMES",
+        "VK_DRIVER_FILES",
+        "MESA_VK_DEVICE_SELECT",
+        "__NV_PRIME_RENDER_OFFLOAD",
+        "__NV_PRIME_RENDER_OFFLOAD_PROVIDER",
+        "__GLX_VENDOR_LIBRARY_NAME",
+        "__VK_LAYER_NV_optimus",
+        "__EGL_VENDOR_LIBRARY_FILENAMES"
+    };
+    return kKeys;
+}
+
 inline bool is_allowed_switcheroo_env_key(const std::string& key) {
-    return key == "DRI_PRIME" ||
-           key == "VK_LOADER_DRIVERS_SELECT" ||
-           key == "VK_ICD_FILENAMES" ||
-           key == "VK_DRIVER_FILES" ||
-           key == "MESA_VK_DEVICE_SELECT" ||
-           key == "__NV_PRIME_RENDER_OFFLOAD" ||
-           key == "__NV_PRIME_RENDER_OFFLOAD_PROVIDER" ||
-           key == "__GLX_VENDOR_LIBRARY_NAME" ||
-           key == "__VK_LAYER_NV_optimus" ||
-           key == "__EGL_VENDOR_LIBRARY_FILENAMES";
+    const auto& keys = managed_gpu_env_keys();
+    return std::find(keys.begin(), keys.end(), key) != keys.end();
 }
 
 inline std::map<std::string, std::string> parse_switcheroo_env_vars(const std::string& environment) {
@@ -366,8 +374,18 @@ struct LaunchPlan {
     std::string target_pci_address;
     std::string decision_source = "system_default";
     std::vector<std::string> args;
+    std::vector<std::string> env_unset;
     std::map<std::string, std::string> env_overrides;
     std::map<std::string, std::string> preview_env;
+};
+
+struct SessionEnvPlan {
+    bool active = false;
+    std::string decision_source = "system_default";
+    std::string target_pci_address;
+    std::string reason;
+    std::map<std::string, std::string> env_set;
+    std::vector<std::string> env_unset;
 };
 
 struct GraphicsReport {
@@ -1098,12 +1116,77 @@ inline CompositorStatus evaluate_picom_config(const std::string& config_text,
     return cs;
 }
 
+inline void append_unset_keys_except(std::vector<std::string>& out,
+                                     const std::map<std::string, std::string>& keep) {
+    for (const auto& k : managed_gpu_env_keys()) {
+        if (keep.count(k) == 0 && std::find(out.begin(), out.end(), k) == out.end()) {
+            out.push_back(k);
+        }
+    }
+}
+
+inline std::string strip_dri_prime_bang(std::string val) {
+    if (!val.empty() && val.back() == '!') val.pop_back();
+    return val;
+}
+
+inline std::map<std::string, std::string> build_direct_env_for_gpu(
+    const GpuDevice& target,
+    const std::vector<GpuDevice>& gpus,
+    bool vulkan_restrict_device = false,
+    std::string* out_error = nullptr) {
+    std::map<std::string, std::string> env;
+    const bool is_mesa = (target.driver_family == DriverFamily::IntelMesa ||
+                          target.driver_family == DriverFamily::AmdMesa ||
+                          target.driver_family == DriverFamily::NouveauMesa);
+    if (is_mesa) {
+        if (!detail::is_valid_pci_address(target.pci_address)) {
+            if (out_error) *out_error = "Invalid PCI address for Mesa DRI_PRIME selection.";
+            return {};
+        }
+        // Mesa 25.x silently falls back to the primary GPU on GLX/EGL X11 when
+        // DRI_PRIME carries a trailing '!' selector. Keep DRI_PRIME clean for
+        // GLX/EGL and express strict Vulkan device restriction via
+        // MESA_VK_DEVICE_SELECT instead.
+        env["DRI_PRIME"] = detail::pci_to_dri_prime_token(target.pci_address, false);
+        if (vulkan_restrict_device &&
+            target.vendor_id.size() == 4 && target.device_id.size() == 4) {
+            env["MESA_VK_DEVICE_SELECT"] =
+                detail::to_lower(target.vendor_id) + ":" + detail::to_lower(target.device_id) + "!";
+        }
+        return env;
+    }
+    if (target.driver_family == DriverFamily::NvidiaProprietary) {
+        const size_t nvidia_device_count = static_cast<size_t>(std::count_if(gpus.begin(), gpus.end(),
+            [](const GpuDevice& gpu) { return gpu.vendor_id == "10de"; }));
+        if (nvidia_device_count != 1) {
+            if (out_error) {
+                *out_error = "Multiple NVIDIA devices are present; use switcherooctl when it can map the selected PCI device.";
+            }
+            return {};
+        }
+        env["__NV_PRIME_RENDER_OFFLOAD"] = "1";
+        env["__GLX_VENDOR_LIBRARY_NAME"] = "nvidia";
+        env["__VK_LAYER_NV_optimus"] = "NVIDIA_only";
+        return env;
+    }
+    if (out_error) {
+        *out_error = target.legacy_no_modern_nvidia_offload
+            ? "Legacy NVIDIA driver or Nouveau detected; modern proprietary NVIDIA PRIME Render Offload is not supported."
+            : ("No direct offload env mapping for driver '" + target.bound_driver + "'.");
+    }
+    return {};
+}
+
 inline LaunchPlan build_launch_plan(const AppGpuPreference& pref,
                                     const std::vector<GpuDevice>& gpus,
                                     const SwitcherooStatus& switcheroo) {
     LaunchPlan plan; plan.exec_path = pref.exec_path; plan.args = pref.args;
     if (pref.method == OffloadMethod::SystemDefault) {
-        plan.allowed = true; plan.explanation = "Using system default GPU selection policy (no environment overrides injected)."; return plan;
+        plan.allowed = true;
+        plan.env_unset = managed_gpu_env_keys();
+        plan.explanation = "Using system default GPU selection policy (clearing any inherited GCM GPU overrides).";
+        return plan;
     }
     const size_t usable_gpu_count = static_cast<size_t>(std::count_if(gpus.begin(), gpus.end(),
         [](const GpuDevice& gpu) { return !gpu.bound_driver.empty() && gpu.has_render_node && gpu.render_node_accessible; }));
@@ -1129,9 +1212,15 @@ inline LaunchPlan build_launch_plan(const AppGpuPreference& pref,
             for (const auto& sw_dev : switcheroo.devices) {
                 if (sw_dev.index == it->second) {
                     plan.preview_env = sw_dev.env_vars;
+                    if (auto dp = plan.preview_env.find("DRI_PRIME"); dp != plan.preview_env.end()) {
+                        dp->second = strip_dri_prime_bang(dp->second);
+                    }
                     break;
                 }
             }
+            // Clear stale GCM session vars before delegating to switcherooctl so
+            // conflicting keys from a different global policy do not leak through.
+            plan.env_unset = managed_gpu_env_keys();
             plan.explanation = "Launching on GPU " + target->pci_address + " through switcherooctl."; return plan;
         }
         plan.allowed = false; plan.effective_method = OffloadMethod::Unsupported;
@@ -1148,27 +1237,28 @@ inline LaunchPlan build_launch_plan(const AppGpuPreference& pref,
         }
         plan.allowed = true; plan.effective_method = OffloadMethod::MesaDriPrime;
         plan.target_pci_address = target->pci_address;
-        plan.env_overrides["DRI_PRIME"] = detail::pci_to_dri_prime_token(target->pci_address, pref.vulkan_restrict_device);
+        plan.env_overrides = build_direct_env_for_gpu(*target, gpus, pref.vulkan_restrict_device);
+        append_unset_keys_except(plan.env_unset, plan.env_overrides);
         plan.preview_env = plan.env_overrides;
-        plan.explanation = "Per-process Mesa DRI_PRIME using stable PCI identity " + target->pci_address + "."; return plan;
+        plan.explanation = pref.vulkan_restrict_device
+            ? ("Per-process Mesa DRI_PRIME (GLX/EGL) + MESA_VK_DEVICE_SELECT (Vulkan) for PCI " + target->pci_address + ".")
+            : ("Per-process Mesa DRI_PRIME using stable PCI identity " + target->pci_address + ".");
+        return plan;
     }
     if (pref.method == OffloadMethod::NvidiaPrimeOffload) {
-        const size_t nvidia_device_count = static_cast<size_t>(std::count_if(gpus.begin(), gpus.end(),
-            [](const GpuDevice& gpu) { return gpu.vendor_id == "10de"; }));
-        if (target->driver_family != DriverFamily::NvidiaProprietary || nvidia_device_count != 1) {
+        std::string err;
+        auto env = build_direct_env_for_gpu(*target, gpus, false, &err);
+        if (env.empty()) {
             plan.allowed = false; plan.effective_method = OffloadMethod::Unsupported;
-            plan.explanation = target->legacy_no_modern_nvidia_offload
-                ? "Legacy NVIDIA driver or Nouveau detected; modern proprietary NVIDIA PRIME Render Offload is not supported."
-                : (nvidia_device_count > 1
-                    ? "Multiple NVIDIA devices are present; use switcherooctl when it can map the selected PCI device."
-                    : ("NVIDIA PRIME Render Offload requires a verified modern proprietary driver, got '" + target->bound_driver + "'."));
+            plan.explanation = err.empty()
+                ? ("NVIDIA PRIME Render Offload requires a verified modern proprietary driver, got '" + target->bound_driver + "'.")
+                : err;
             return plan;
         }
         plan.allowed = true; plan.effective_method = OffloadMethod::NvidiaPrimeOffload;
         plan.target_pci_address = target->pci_address;
-        plan.env_overrides["__NV_PRIME_RENDER_OFFLOAD"] = "1";
-        plan.env_overrides["__GLX_VENDOR_LIBRARY_NAME"] = "nvidia";
-        plan.env_overrides["__VK_LAYER_NV_optimus"] = "NVIDIA_only";
+        plan.env_overrides = std::move(env);
+        append_unset_keys_except(plan.env_unset, plan.env_overrides);
         plan.preview_env = plan.env_overrides;
         plan.explanation = "Per-process NVIDIA PRIME Render Offload enabled; the X server must expose a compatible PRIME offload provider."; return plan;
     }
@@ -1222,7 +1312,8 @@ inline LaunchPlan build_effective_launch_plan(
         if (p.method == OffloadMethod::SystemDefault) {
             base.allowed = true;
             base.decision_source = "per_app_pinned_default";
-            base.explanation = "Application is explicitly pinned to System default.";
+            base.env_unset = managed_gpu_env_keys();
+            base.explanation = "Application is explicitly pinned to System default (clearing any inherited GCM GPU overrides).";
             return base;
         }
         LaunchPlan out = build_launch_plan(p, gpus, switcheroo);
@@ -1306,6 +1397,216 @@ inline LaunchPlan build_effective_launch_plan(
     base.decision_source = "system_default";
     base.explanation = "Using system default GPU selection policy (no environment overrides injected).";
     return base;
+}
+
+inline std::filesystem::path default_environment_d_path() {
+    if (const char* xdg = std::getenv("XDG_CONFIG_HOME"); xdg && *xdg) {
+        return std::filesystem::path(xdg) / "environment.d" / "90-xlight-gcm.conf";
+    }
+    if (const char* home = std::getenv("HOME"); home && *home) {
+        return std::filesystem::path(home) / ".config" / "environment.d" / "90-xlight-gcm.conf";
+    }
+    return {};
+}
+
+// Compute a flat KEY=VALUE session environment plan suitable for environment.d,
+// dbus-update-activation-environment, and `systemctl --user set-environment`.
+// Xorg/Picom are kept isolated by applying this strictly to the activation/app
+// environment rather than mutating Xorg config or the compositor process.
+inline SessionEnvPlan build_session_env_plan(
+    DefaultGpuPolicy default_policy,
+    const std::string& default_policy_pci,
+    const std::vector<GpuDevice>& gpus,
+    const SwitcherooStatus& switcheroo) {
+    SessionEnvPlan plan;
+    plan.env_unset = managed_gpu_env_keys();
+
+    if (default_policy == DefaultGpuPolicy::SystemDefault) {
+        plan.reason = "Global session policy is system_default; clearing GCM-managed GPU env vars.";
+        return plan;
+    }
+
+    const size_t usable_gpu_count = static_cast<size_t>(std::count_if(gpus.begin(), gpus.end(),
+        [](const GpuDevice& g) { return !g.bound_driver.empty() && g.has_render_node && g.render_node_accessible; }));
+    if (usable_gpu_count < 2) {
+        plan.decision_source = "single_gpu";
+        plan.reason = "Fewer than two usable GPUs detected; clearing GCM-managed GPU env vars.";
+        return plan;
+    }
+
+    const GpuDevice* target = nullptr;
+    if (default_policy == DefaultGpuPolicy::PowerSaving) {
+        target = find_unambiguous_gpu_by_role(gpus, GpuRole::Integrated);
+        if (!target) {
+            plan.decision_source = "default_policy_ambiguous";
+            plan.reason = "Power-saving policy requested, but no single integrated GPU could be unambiguously identified.";
+            return plan;
+        }
+    } else if (default_policy == DefaultGpuPolicy::HighPerformance) {
+        target = find_unambiguous_gpu_by_role(gpus, GpuRole::Discrete);
+        if (!target) {
+            plan.decision_source = "default_policy_ambiguous";
+            plan.reason = "High-performance policy requested, but no single discrete GPU could be unambiguously identified.";
+            return plan;
+        }
+    } else if (default_policy == DefaultGpuPolicy::SpecificGpu && !default_policy_pci.empty()) {
+        for (const auto& g : gpus) {
+            if (detail::to_lower(g.pci_address) == detail::to_lower(default_policy_pci) &&
+                !g.bound_driver.empty() && g.has_render_node && g.render_node_accessible) {
+                target = &g;
+                break;
+            }
+        }
+        if (!target) {
+            plan.decision_source = "default_policy_unavailable";
+            plan.reason = "Configured default GPU (" + default_policy_pci + ") is missing or inaccessible.";
+            return plan;
+        }
+    }
+
+    if (!target) return plan;
+
+    const std::string default_pci = find_default_gpu_pci(gpus, switcheroo);
+    if (!default_pci.empty() && detail::to_lower(target->pci_address) == default_pci) {
+        plan.target_pci_address = target->pci_address;
+        plan.decision_source = "default_policy_already_default";
+        plan.reason = "Target GPU (" + target->pci_address + ") is already the system default; clearing GCM offload env vars.";
+        return plan;
+    }
+
+    std::map<std::string, std::string> env;
+    // Prefer switcheroo-control's allowlisted env vars when available and safe,
+    // normalizing out trailing '!' on DRI_PRIME (which breaks Mesa GLX/EGL).
+    if (switcheroo.service_available && !switcheroo.query_failed) {
+        if (auto it = switcheroo.gpu_indices.find(detail::to_lower(target->pci_address));
+            it != switcheroo.gpu_indices.end()) {
+            for (const auto& sw_dev : switcheroo.devices) {
+                if (sw_dev.index == it->second) {
+                    env = sw_dev.env_vars;
+                    if (auto dp = env.find("DRI_PRIME"); dp != env.end()) {
+                        dp->second = strip_dri_prime_bang(dp->second);
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    std::string direct_err;
+    if (env.empty()) {
+        env = build_direct_env_for_gpu(*target, gpus, false, &direct_err);
+    }
+    if (env.empty()) {
+        plan.decision_source = "default_policy_unsupported";
+        plan.reason = direct_err.empty()
+            ? ("No session-exportable GPU env mapping available for " + target->pci_address + ".")
+            : direct_err;
+        return plan;
+    }
+
+    plan.active = true;
+    plan.decision_source = "default_policy";
+    plan.target_pci_address = target->pci_address;
+    plan.env_set = std::move(env);
+    plan.env_unset.clear();
+    append_unset_keys_except(plan.env_unset, plan.env_set);
+    plan.reason = "Exporting session-wide GPU defaults for " + target->pci_address +
+                  " (Xorg/Picom remain isolated; VA-API LIBVA_DRIVER_NAME left untouched to preserve codec support).";
+    return plan;
+}
+
+inline std::string format_environment_d_contents(const SessionEnvPlan& plan) {
+    std::ostringstream out;
+    out << "# Managed by Xlight GCM (Settings -> Graphics & GPU). Do not edit by hand.\n"
+        << "# Target PCI: " << plan.target_pci_address << "\n";
+    for (const auto& kv : plan.env_set) {
+        out << kv.first << "=" << kv.second << "\n";
+    }
+    return out.str();
+}
+
+inline bool sync_environment_d_file(
+    const SessionEnvPlan& plan,
+    const std::filesystem::path& file_path = default_environment_d_path()) {
+    if (file_path.empty()) return false;
+    if (!plan.active) {
+        struct stat lst{};
+        if (::lstat(file_path.c_str(), &lst) != 0) return errno == ENOENT;
+        if (!S_ISREG(lst.st_mode) || lst.st_uid != ::geteuid()) return false;
+        return ::unlink(file_path.c_str()) == 0 || errno == ENOENT;
+    }
+
+    std::error_code ec;
+    if (file_path.has_parent_path()) std::filesystem::create_directories(file_path.parent_path(), ec);
+    if (ec) return false;
+
+    std::string temp_pattern = file_path.string() + ".tmp.XXXXXX";
+    std::vector<char> temp_name(temp_pattern.begin(), temp_pattern.end());
+    temp_name.push_back('\0');
+    const int fd = ::mkstemp(temp_name.data());
+    if (fd < 0) return false;
+    const std::string tmp(temp_name.data());
+    auto discard_temp = [&]() { ::close(fd); ::unlink(tmp.c_str()); };
+    if (::fchmod(fd, 0600) != 0) { discard_temp(); return false; }
+
+    const std::string contents = format_environment_d_contents(plan);
+    size_t offset = 0;
+    while (offset < contents.size()) {
+        const ssize_t n = ::write(fd, contents.data() + offset, contents.size() - offset);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            discard_temp(); return false;
+        }
+        if (n == 0) { discard_temp(); return false; }
+        offset += static_cast<size_t>(n);
+    }
+    if (::fsync(fd) != 0) { discard_temp(); return false; }
+    if (::close(fd) != 0) { ::unlink(tmp.c_str()); return false; }
+    if (::rename(tmp.c_str(), file_path.c_str()) != 0) { ::unlink(tmp.c_str()); return false; }
+    if (file_path.has_parent_path()) {
+        const int dirfd = ::open(file_path.parent_path().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (dirfd >= 0) { (void)::fsync(dirfd); ::close(dirfd); }
+    }
+    return true;
+}
+
+inline std::string quote_posix_token(const std::string& s) {
+    std::string r = "'";
+    for (char c : s) r += (c == '\'') ? "'\\''" : std::string(1, c);
+    r += "'";
+    return r;
+}
+
+inline std::string build_dbus_systemd_sync_command(const SessionEnvPlan& plan) {
+    std::ostringstream cmd;
+    cmd << "if [ -n \"${DBUS_SESSION_BUS_ADDRESS:-}\" ]; then ";
+    if (!plan.env_unset.empty()) {
+        std::string unset_args;
+        for (const auto& k : plan.env_unset) {
+            if (!is_allowed_switcheroo_env_key(k)) continue;
+            unset_args += " " + quote_posix_token(k);
+        }
+        if (!unset_args.empty()) {
+            cmd << "if command -v systemctl >/dev/null 2>&1; then systemctl --user unset-environment"
+                << unset_args << " >/dev/null 2>&1 || true; fi; ";
+        }
+    }
+    if (!plan.env_set.empty()) {
+        std::string set_args;
+        for (const auto& kv : plan.env_set) {
+            if (!is_allowed_switcheroo_env_key(kv.first)) continue;
+            set_args += " " + quote_posix_token(kv.first + "=" + kv.second);
+        }
+        if (!set_args.empty()) {
+            cmd << "if command -v systemctl >/dev/null 2>&1; then systemctl --user set-environment"
+                << set_args << " >/dev/null 2>&1 || true; fi; "
+                << "if command -v dbus-update-activation-environment >/dev/null 2>&1; then "
+                << "dbus-update-activation-environment --systemd" << set_args
+                << " >/dev/null 2>&1 || true; fi; ";
+        }
+    }
+    cmd << "fi";
+    return cmd.str();
 }
 
 class AppPreferenceStore {

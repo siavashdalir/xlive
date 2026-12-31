@@ -48,8 +48,11 @@ inline std::string quote_shell(const std::string& s) {
 
 inline std::string build_shell_command(const LaunchPlan& plan) {
     std::string cmd;
-    if (!plan.env_overrides.empty()) {
+    if (!plan.env_unset.empty() || !plan.env_overrides.empty()) {
         cmd = "env";
+        for (const auto& k : plan.env_unset) {
+            cmd += " -u " + quote_shell(k);
+        }
         for (const auto& kv : plan.env_overrides) {
             cmd += " " + kv.first + "=" + quote_shell(kv.second);
         }
@@ -229,15 +232,133 @@ inline std::optional<DesktopGpuEntry> find_desktop_by_id(const std::string& desk
     return std::nullopt;
 }
 
+inline std::optional<std::filesystem::path> resolve_executable_in_path(const std::string& bin) {
+    if (bin.empty()) return std::nullopt;
+    std::error_code ec;
+    if (bin.find('/') != std::string::npos) {
+        std::filesystem::path p(bin);
+        if (std::filesystem::exists(p, ec)) return p;
+        return std::nullopt;
+    }
+    const char* path_env = std::getenv("PATH");
+    if (!path_env || !*path_env) return std::nullopt;
+    std::istringstream iss(path_env);
+    std::string dir;
+    while (std::getline(iss, dir, ':')) {
+        if (dir.empty()) continue;
+        std::filesystem::path cand = std::filesystem::path(dir) / bin;
+        if (::access(cand.c_str(), X_OK) == 0) return cand;
+    }
+    return std::nullopt;
+}
+
+inline std::filesystem::path canonical_or_self(const std::filesystem::path& p) {
+    std::error_code ec;
+    auto c = std::filesystem::weakly_canonical(p, ec);
+    return ec ? p : c;
+}
+
+// Inspect a small shell wrapper script (without executing it) for `exec ...`
+// target binaries so launching the underlying binary (e.g. /opt/app/bin) still
+// matches the .desktop entry pointing to its /usr/bin/* wrapper script.
+inline std::vector<std::filesystem::path> extract_wrapper_exec_targets(
+    const std::filesystem::path& script_path) {
+    std::vector<std::filesystem::path> targets;
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(script_path, ec)) return targets;
+    const auto sz = std::filesystem::file_size(script_path, ec);
+    if (ec || sz == 0 || sz > 32768) return targets;
+    std::ifstream in(script_path);
+    if (!in) return targets;
+    std::string first_line;
+    if (!std::getline(in, first_line) || first_line.rfind("#!", 0) != 0) return targets;
+
+    const std::filesystem::path script_dir = script_path.parent_path();
+    std::string line;
+    while (std::getline(in, line)) {
+        std::string t = detail::trim(line);
+        if (t.empty() || t[0] == '#') continue;
+        if (t.rfind("exec ", 0) != 0) continue;
+        const auto toks = tokenize_exec_line(t.substr(5));
+        for (size_t i = 0; i < toks.size(); ++i) {
+            const std::string& tok = toks[i];
+            if (tok == "-a" && i + 1 < toks.size()) { ++i; continue; }
+            if (!tok.empty() && tok[0] == '-') continue;
+            if (tok.find('=') != std::string::npos && tok[0] != '/') continue;
+            if (tok.empty() || tok[0] == '<' || tok[0] == '>') break;
+            std::string expanded = tok;
+            for (const std::string var : {"$HERE/", "${HERE}/"}) {
+                if (expanded.rfind(var, 0) == 0) {
+                    expanded = (script_dir / expanded.substr(var.size())).string();
+                    break;
+                }
+            }
+            if (!expanded.empty() && expanded[0] == '/' && expanded.find('$') == std::string::npos) {
+                std::filesystem::path tp(expanded);
+                if (std::filesystem::exists(tp, ec)) {
+                    targets.push_back(canonical_or_self(tp));
+                }
+            }
+            break;
+        }
+    }
+    return targets;
+}
+
+inline std::vector<std::filesystem::path> collect_executable_identities(const std::string& bin) {
+    std::vector<std::filesystem::path> out;
+    auto push_unique = [&](const std::filesystem::path& p) {
+        if (p.empty()) return;
+        if (std::find(out.begin(), out.end(), p) == out.end()) out.push_back(p);
+    };
+    auto resolved = resolve_executable_in_path(bin);
+    if (!resolved) return out;
+    const auto canon = canonical_or_self(*resolved);
+    push_unique(canon);
+    for (const auto& t : extract_wrapper_exec_targets(canon)) {
+        push_unique(t);
+    }
+    if (*resolved != canon) {
+        for (const auto& t : extract_wrapper_exec_targets(*resolved)) {
+            push_unique(t);
+        }
+    }
+    return out;
+}
+
 inline std::optional<DesktopGpuEntry> match_desktop_entry(
     const std::string& command_line,
     const std::string& wm_class_hint = {},
     const std::vector<DesktopGpuEntry>& entries = load_desktop_gpu_entries()) {
-    const std::string bin_base = path_basename_lower(first_non_env_binary(command_line));
+    const std::string bin_raw = first_non_env_binary(command_line);
+    const std::string bin_base = path_basename_lower(bin_raw);
     const std::string cls_low = detail::to_lower(detail::trim(wm_class_hint));
     if (!bin_base.empty() && !is_generic_wrapper_binary(bin_base)) {
+        // 1. Direct basename match (fastest path).
         for (const auto& e : entries) {
             if (path_basename_lower(first_non_env_binary(e.exec_raw)) == bin_base) return e;
+        }
+        // 2. Canonical symlink / shell-wrapper target match (e.g. /opt/app/bin
+        //    vs /usr/bin/app-stable wrapper, or PATH aliases sharing realpath).
+        const auto target_ids = collect_executable_identities(bin_raw);
+        if (!target_ids.empty()) {
+            for (const auto& e : entries) {
+                const std::string e_bin = first_non_env_binary(e.exec_raw);
+                if (e_bin.empty() || is_generic_wrapper_binary(path_basename_lower(e_bin))) continue;
+                const auto entry_ids = collect_executable_identities(e_bin);
+                for (const auto& tid : target_ids) {
+                    if (std::find(entry_ids.begin(), entry_ids.end(), tid) != entry_ids.end()) {
+                        return e;
+                    }
+                }
+            }
+        }
+        // 3. Desktop-file stem fallback (e.g. `foo-bar` -> `foo-bar.desktop`).
+        for (const auto& e : entries) {
+            if (e.desktop_id.size() > 8) {
+                const std::string stem = detail::to_lower(e.desktop_id.substr(0, e.desktop_id.size() - 8));
+                if (stem == bin_base) return e;
+            }
         }
     }
     if (!cls_low.empty()) {

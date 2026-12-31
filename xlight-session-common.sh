@@ -308,6 +308,19 @@ xlight_session_run() {
     _xlight_start_audio_session
     _xlight_restore_audio_output
 
+    # Synchronize the user's global session GPU policy into environment.d,
+    # D-Bus activation, and systemd --user without altering Xorg/Picom.
+    _xlight_gpu_launcher=""
+    _xlight_bin_dir=$(dirname -- "$_xlight_binary")
+    if [ -x "$_xlight_bin_dir/xlight-gpu-launch" ]; then
+        _xlight_gpu_launcher="$_xlight_bin_dir/xlight-gpu-launch"
+    elif command -v xlight-gpu-launch >/dev/null 2>&1; then
+        _xlight_gpu_launcher=$(command -v xlight-gpu-launch)
+    fi
+    if [ -n "$_xlight_gpu_launcher" ]; then
+        "$_xlight_gpu_launcher" --sync-session >/dev/null 2>&1 || true
+    fi
+
     # Keep a durable log even when the display manager does not preserve stderr.
     # Also report the result to xinit's stderr: otherwise an early WM exit is
     # indistinguishable from xinit silently returning to the console.

@@ -1,7 +1,7 @@
 #pragma once
 // settings_graphics.hpp - Device-agnostic Graphics & GPU Preferences panel for Xlight Settings.
-// Manages the global app-launch default GPU policy (never global X/Picom env vars)
-// and per-application GPU overrides stored in gpu-preferences.conf.
+// Manages the global session GPU policy (environment.d + D-Bus/systemd + launched apps,
+// keeping Xorg/Picom isolated) and per-application GPU overrides stored in gpu-preferences.conf.
 
 #include <X11/Xlib.h>
 #include <algorithm>
@@ -179,7 +179,7 @@ public:
 
         // Default policy section
         int py = r_gpu_list_.y + r_gpu_list_.h + 18;
-        c.text(14, py, "Default GPU policy for launched apps (never sets global X/Picom vars)",
+        c.text(14, py, "Global session GPU policy (D-Bus/systemd + apps; X/Picom isolated)",
                10.2, t.text_secondary, true);
         py += 8;
         const size_t usable = usable_gpu_count();
@@ -325,13 +325,22 @@ private:
         return -1;
     }
 
-    void save_and_sync_store(const std::string& msg) {
+    void sync_session_environment() {
+        const auto sess = xlight::graphics::build_session_env_plan(
+            store_.default_policy(), store_.default_policy_pci(), gpus_, sw_);
+        (void)xlight::graphics::sync_environment_d_file(sess);
+        const std::string cmd = xlight::graphics::build_dbus_systemd_sync_command(sess);
+        wm().async.run(cmd, nullptr);
+    }
+
+    void save_and_sync_store(const std::string& msg, bool sync_session = false) {
         if (!store_.save()) {
             status_ = "Could not save GPU preferences.";
             redraw();
             return;
         }
         xlight::graphics::launcher::cached_gpu_state().store = store_;
+        if (sync_session) sync_session_environment();
         rebuild_override_rows();
         status_ = msg;
         redraw();
@@ -356,9 +365,11 @@ private:
             }
             store_.set_default_policy(xlight::graphics::DefaultGpuPolicy::SpecificGpu, usable_pcis[next]);
         }
-        save_and_sync_store("Saved default app GPU policy: " +
+        save_and_sync_store("Saved global session GPU policy: " +
                             std::string(xlight::graphics::to_string(store_.default_policy())) +
-                            (store_.default_policy_pci().empty() ? "" : " (" + store_.default_policy_pci() + ")"));
+                            (store_.default_policy_pci().empty() ? "" : " (" + store_.default_policy_pci() + ")") +
+                            ". Reopen running apps to apply.",
+                            true);
     }
 
     void cycle_override(size_t row_idx) {

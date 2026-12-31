@@ -1,7 +1,9 @@
-// xlight_gpu_launch.cpp - Standalone per-process GPU launch wrapper for Xlight.
-// Reads ~/.config/xlight/gpu-preferences.conf (never exports global session vars).
+// xlight_gpu_launch.cpp - Device-agnostic GPU launch wrapper & session env sync for Xlight.
+// Reads ~/.config/xlight/gpu-preferences.conf.
 //
 // Usage:
+//   xlight-gpu-launch --sync-session [--explain]
+//   xlight-gpu-launch --print-session-env
 //   xlight-gpu-launch [--explain] [--gpu default|power_saving|high_performance|PCI] [--] CMD [ARGS...]
 //   xlight-gpu-launch [--explain] [--gpu ...] --sh "shell command"
 
@@ -22,11 +24,19 @@ namespace gl = xlight::graphics::launcher;
 
 static void print_usage(const char* argv0) {
     std::cerr << "Usage:\n"
+              << "  " << argv0 << " --sync-session [--explain]\n"
+              << "  " << argv0 << " --print-session-env\n"
               << "  " << argv0 << " [--explain] [--gpu default|power_saving|high_performance|0000:XX:XX.X] [--] CMD [ARGS...]\n"
               << "  " << argv0 << " [--explain] [--gpu ...] --sh \"SHELL_CMD\"\n";
 }
 
 static int exec_plan(const g::LaunchPlan& plan) {
+    for (const auto& k : plan.env_unset) {
+        if (::unsetenv(k.c_str()) != 0) {
+            std::cerr << "xlight-gpu-launch: unsetenv(" << k << ") failed\n";
+            return 1;
+        }
+    }
     for (const auto& kv : plan.env_overrides) {
         if (::setenv(kv.first.c_str(), kv.second.c_str(), 1) != 0) {
             std::cerr << "xlight-gpu-launch: setenv(" << kv.first << ") failed\n";
@@ -47,6 +57,8 @@ static int exec_plan(const g::LaunchPlan& plan) {
 int main(int argc, char** argv) {
     bool explain = false;
     bool shell_mode = false;
+    bool sync_session = false;
+    bool print_session_env = false;
     std::string gpu_arg;
     int i = 1;
     for (; i < argc; ++i) {
@@ -54,12 +66,14 @@ int main(int argc, char** argv) {
         if (a == "--") { ++i; break; }
         if (a == "-h" || a == "--help") { print_usage(argv[0]); return 0; }
         if (a == "--explain") { explain = true; continue; }
+        if (a == "--sync-session") { sync_session = true; continue; }
+        if (a == "--print-session-env") { print_session_env = true; continue; }
         if (a == "--sh") { shell_mode = true; ++i; break; }
         if (a == "--gpu" && i + 1 < argc) { gpu_arg = argv[++i]; continue; }
         if (a.rfind("--gpu=", 0) == 0) { gpu_arg = a.substr(6); continue; }
         break;
     }
-    if (i >= argc) { print_usage(argv[0]); return 2; }
+    if (!sync_session && !print_session_env && i >= argc) { print_usage(argv[0]); return 2; }
 
     g::AppPreferenceStore store;
     store.load();
@@ -72,6 +86,34 @@ int main(int argc, char** argv) {
     if (usable >= 2) {
         sw = g::query_switcheroo_control(gpus);
         g::apply_switcheroo_roles(gpus, sw);
+    }
+
+    if (sync_session || print_session_env) {
+        const g::SessionEnvPlan sess = g::build_session_env_plan(
+            store.default_policy(), store.default_policy_pci(), gpus, sw);
+        if (print_session_env) {
+            for (const auto& kv : sess.env_set) {
+                std::cout << kv.first << "=" << kv.second << "\n";
+            }
+            return 0;
+        }
+        const auto env_d_path = g::default_environment_d_path();
+        const bool file_ok = g::sync_environment_d_file(sess, env_d_path);
+        const std::string sync_cmd = g::build_dbus_systemd_sync_command(sess);
+        (void)g::run_probe_bounded({"/bin/sh", "-c", sync_cmd}, 2500, 4096);
+        if (explain) {
+            std::cout << "Session GPU active: " << (sess.active ? "yes" : "no") << "\n"
+                      << "Policy: " << g::to_string(store.default_policy()) << "\n"
+                      << "Decision source: " << sess.decision_source << "\n"
+                      << "Target PCI: " << (sess.target_pci_address.empty() ? "(system default)" : sess.target_pci_address) << "\n"
+                      << "environment.d: " << (env_d_path.empty() ? "(unset)" : env_d_path.string())
+                      << " (" << (file_ok ? "ok" : "failed") << ")\n"
+                      << "Reason: " << sess.reason << "\n";
+            for (const auto& kv : sess.env_set) {
+                std::cout << "  set " << kv.first << "=" << kv.second << "\n";
+            }
+        }
+        return file_ok ? 0 : 1;
     }
 
     std::string exec_path;
@@ -191,6 +233,7 @@ int main(int argc, char** argv) {
         g::LaunchPlan fallback;
         fallback.exec_path = exec_path;
         fallback.args = exec_args;
+        fallback.env_unset = g::managed_gpu_env_keys();
         return exec_plan(fallback);
     }
     if (running && plan.effective_method != g::OffloadMethod::SystemDefault) {

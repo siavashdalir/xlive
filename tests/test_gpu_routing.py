@@ -16,6 +16,9 @@ MAKEFILE = (ROOT / "Makefile").read_text(encoding="utf-8")
 LAUNCHER_CLI = (ROOT / "xlight_gpu_launch.cpp").read_text(encoding="utf-8")
 
 
+SESSION_COMMON = (ROOT / "xlight-session-common.sh").read_text(encoding="utf-8")
+
+
 class UniversalGpuRoutingTests(unittest.TestCase):
     def test_desktop_entry_gpu_hints_are_parsed(self):
         self.assertIn("bool prefers_non_default_gpu = false;", SYS_UTILS)
@@ -32,8 +35,13 @@ class UniversalGpuRoutingTests(unittest.TestCase):
         self.assertIn("wrap_shell_command_with_gpu_launcher(inner)", EXPLORER_OPS)
         self.assertIn("wrap_argv_with_gpu_launcher({term})", EXPLORER_OPS)
 
-    def test_wm_warms_gpu_cache_asynchronously_without_global_env(self):
+    def test_global_session_gpu_sync_keeps_wm_process_isolated(self):
         self.assertIn("gpu_cache.refresh_local();", WM)
+        self.assertIn("sync_environment_d_file(", WM)
+        self.assertIn("build_dbus_systemd_sync_command(", WM)
+        self.assertIn("--sync-session", SESSION_COMMON)
+        self.assertIn("--sync-session", LAUNCHER_CLI)
+        self.assertIn("--print-session-env", LAUNCHER_CLI)
         self.assertNotIn("setenv(\"DRI_PRIME\"", WM)
         self.assertNotIn("setenv(\"__NV_PRIME_RENDER_OFFLOAD\"", WM)
 
@@ -41,7 +49,8 @@ class UniversalGpuRoutingTests(unittest.TestCase):
         self.assertIn("Page::Graphics", SETTINGS_UI)
         self.assertIn("graphics_panel.draw(", SETTINGS_UI)
         self.assertIn('{"Graphics & GPU"', SETTINGS_APP)
-        self.assertIn("Default GPU policy for launched apps", SETTINGS_GRAPHICS)
+        self.assertIn("Global session GPU policy", SETTINGS_GRAPHICS)
+        self.assertIn("sync_environment_d_file(", SETTINGS_GRAPHICS)
         self.assertIn("Per-application GPU overrides", SETTINGS_GRAPHICS)
         self.assertIn("Close & relaunch single-instance apps", SETTINGS_GRAPHICS)
 

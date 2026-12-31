@@ -410,8 +410,10 @@ private:
 
     std::string build_gpu_launch_command(const xlight::graphics::LaunchPlan& plan) const {
         std::string cmd;
-        if (!plan.env_overrides.empty()) {
+        if (!plan.env_unset.empty() || !plan.env_overrides.empty()) {
             cmd = "env";
+            for (const auto& k : plan.env_unset)
+                cmd += " -u " + sysutil::shell_quote(k);
             for (const auto& kv : plan.env_overrides)
                 cmd += " " + kv.first + "=" + sysutil::shell_quote(kv.second);
             cmd += " ";
@@ -595,9 +597,11 @@ private:
             if (cv) cv->invalidate_all();
             return;
         }
-        if (plan.effective_method != xlight::graphics::OffloadMethod::SystemDefault) {
+        if (!plan.env_overrides.empty() || !plan.env_unset.empty() ||
+            plan.effective_method != xlight::graphics::OffloadMethod::SystemDefault) {
             const std::string bin = xlight::graphics::launcher::first_non_env_binary(app.exec);
-            if (!bin.empty() && xlight::graphics::launcher::is_binary_running_for_user(bin)) {
+            if (plan.effective_method != xlight::graphics::OffloadMethod::SystemDefault &&
+                !bin.empty() && xlight::graphics::launcher::is_binary_running_for_user(bin)) {
                 std::fprintf(stderr,
                     "xlight: warning: '%s' is already running; close all windows and relaunch for GPU '%s' to apply.\n",
                     xlight::graphics::launcher::path_basename_lower(bin).c_str(),
