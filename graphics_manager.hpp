@@ -806,13 +806,13 @@ inline LaunchPlan build_launch_plan(const AppGpuPreference& pref,
         plan.explanation = "Per-process Mesa DRI_PRIME using stable PCI identity " + target->pci_address + "."; return plan;
     }
     if (pref.method == OffloadMethod::NvidiaPrimeOffload) {
-        const size_t modern_nvidia_count = static_cast<size_t>(std::count_if(gpus.begin(), gpus.end(),
-            [](const GpuDevice& gpu) { return gpu.driver_family == DriverFamily::NvidiaProprietary; }));
-        if (target->driver_family != DriverFamily::NvidiaProprietary || modern_nvidia_count != 1) {
+        const size_t nvidia_device_count = static_cast<size_t>(std::count_if(gpus.begin(), gpus.end(),
+            [](const GpuDevice& gpu) { return gpu.vendor_id == "10de"; }));
+        if (target->driver_family != DriverFamily::NvidiaProprietary || nvidia_device_count != 1) {
             plan.allowed = false; plan.effective_method = OffloadMethod::Unsupported;
             plan.explanation = target->legacy_no_modern_nvidia_offload
                 ? "Legacy NVIDIA driver or Nouveau detected; modern proprietary NVIDIA PRIME Render Offload is not supported."
-                : (modern_nvidia_count > 1
+                : (nvidia_device_count > 1
                     ? "Multiple proprietary NVIDIA GPUs are present; use switcherooctl when it can map the selected PCI device."
                     : ("NVIDIA PRIME Render Offload requires a verified modern proprietary driver, got '" + target->bound_driver + "'."));
             return plan;
