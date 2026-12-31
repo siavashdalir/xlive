@@ -1,3 +1,4 @@
+import re
 import subprocess
 import unittest
 from pathlib import Path
@@ -7,9 +8,12 @@ MAKEFILE = (ROOT / "Makefile").read_text(encoding="utf-8")
 
 
 def bluetooth_target():
-    start = MAKEFILE.index("\nensure-bluetooth:\n") + 1
-    end = MAKEFILE.index("\n\n# The network popup supports", start)
-    return MAKEFILE[start:end]
+    declaration = "\nensure-bluetooth:\n"
+    declaration_start = MAKEFILE.index(declaration)
+    body_start = declaration_start + len(declaration)
+    following = re.search(r"(?m)^[A-Za-z0-9_.-]+:", MAKEFILE[body_start:])
+    end = body_start + following.start() if following else len(MAKEFILE)
+    return MAKEFILE[body_start:end]
 
 
 class BluetoothBootstrapTests(unittest.TestCase):
