@@ -279,7 +279,7 @@ private:
     std::vector<xlight::graphics::GpuDevice> gpus_;
     std::vector<xlight::graphics::launcher::DesktopGpuEntry> desktop_entries_;
     xlight::graphics::SwitcherooStatus sw_;
-    xlight::graphics::CapabilityRecord glx_rec_{"OpenGL/GLX"}, vk_rec_{"Vulkan"}, va_rec_{"VA-API"};
+    xlight::graphics::CapabilityRecord glx_rec_{"OpenGL/GLX", xlight::graphics::CapabilityState::NotTested, false, {}, {}, {}},\n        vk_rec_{"Vulkan", xlight::graphics::CapabilityState::NotTested, false, {}, {}, {}},\n        va_rec_{"VA-API", xlight::graphics::CapabilityState::NotTested, false, {}, {}, {}};
     xlight::graphics::CompositorStatus comp_rec_;
     std::vector<OverrideRow> override_rows_;
     std::vector<ui::Rect> cycle_rects_, reset_rects_;
