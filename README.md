@@ -72,3 +72,8 @@ See [`handout.md`](handout.md) for the component map, architectural constraints,
 ## License
 
 No license file was present in the supplied project snapshot. Until the project owner chooses and adds a license, assume that the source is **not licensed for redistribution or reuse**. Do not add a license automatically.
+
+
+### VPN and remote-desktop dependencies
+
+The `ensure-connectivity` Make target installs NetworkManager (`network-manager`, which provides `nmcli`), all VPN plugins used by the current UI (L2TP, OpenVPN, WireGuard, IKEv2/strongSwan and OpenConnect), and Remmina RDP/VNC/SPICE plugins plus TigerVNC. These are required dependencies, not best-effort optional installs. Debian/Ubuntu package names are centralized in `CONNECTIVITY_DEB_DEPENDS` for reuse when Debian package metadata (`debian/control`) is introduced.

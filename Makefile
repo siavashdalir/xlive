@@ -3,7 +3,14 @@ CC       ?= cc
 CXXFLAGS ?= -O2 -std=c++17 -Wall -Wextra
 CFLAGS   ?= -O2 -Wall -Wextra
 # Avoid nested sudo when the full install is already running as root.
-SUDO := $(shell if [ "$$(id -u)" -eq 0 ]; then printf ''; else printf 'sudo'; fi)
+SUDO := $(shell if [ "$(id -u)" -eq 0 ]; then printf ''; else printf 'sudo'; fi)
+
+# VPN and remote-desktop runtime dependencies. Keep Debian/Ubuntu names
+# centralized here so they can be reused in a future debian/control Depends field.
+CONNECTIVITY_DEB_DEPENDS := network-manager \
+  network-manager-l2tp network-manager-openvpn network-manager-openconnect network-manager-strongswan \
+  openvpn wireguard-tools xl2tpd ppp openconnect strongswan \
+  remmina remmina-plugin-rdp remmina-plugin-vnc remmina-plugin-spice tigervnc-viewer
 
 PKG_LIBS := x11 cairo pangocairo
 SQLITE_LIBS := -lsqlite3
@@ -356,41 +363,38 @@ ensure-audio:
 	@XLIVE_TARGET_USER="$(TARGET_USER)" sh scripts/ensure-audio.sh
 
 
-# VPN profile management uses NetworkManager's nmcli API. Install NetworkManager
-# and its protocol plugins unconditionally; standalone VPN engines alone are not
-# sufficient for the in-app VPN profile UI. Do not explicitly switch providers.
+# VPN profile management uses NetworkManager's nmcli API. The complete runtime
+# dependency set is mandatory and centralized above for future Debian packaging.
+# Installing NetworkManager does not explicitly switch or disable another provider.
 ensure-connectivity:
 	@if [ "${XLIVE_SKIP_CONNECTIVITY_BOOTSTRAP:-0}" = "1" ]; then \
 		echo "VPN/remote-desktop dependency bootstrap skipped by XLIVE_SKIP_CONNECTIVITY_BOOTSTRAP=1."; \
 	else \
 		if command -v apt-get >/dev/null 2>&1; then \
-			$(SUDO) apt-get update || { echo "ERROR: apt metadata refresh failed; connectivity dependencies were not installed." >&2; exit 1; }; \
-			$(SUDO) apt-get install -y network-manager || { echo "ERROR: failed to install the required 'network-manager' package. Review the apt error above." >&2; exit 1; }; \
-			command -v nmcli >/dev/null 2>&1 || { echo "ERROR: package 'network-manager' installed but nmcli is not on PATH; inspect: dpkg -L network-manager | grep /nmcli" >&2; exit 1; }; \
-			if [ -r /etc/os-release ] && . /etc/os-release && [ "$$ID" = ubuntu ] && ! apt-cache show network-manager-l2tp >/dev/null 2>&1; then \
+			$(SUDO) apt-get update || echo "WARNING: some apt indexes could not be refreshed; continuing to install the declared Xlive connectivity dependencies." >&2; \
+			if [ -r /etc/os-release ] && . /etc/os-release && [ "$ID" = ubuntu ] && ! apt-cache show network-manager-l2tp >/dev/null 2>&1; then \
 				command -v add-apt-repository >/dev/null 2>&1 || $(SUDO) apt-get install -y software-properties-common; \
-				if command -v add-apt-repository >/dev/null 2>&1; then $(SUDO) add-apt-repository -y universe && $(SUDO) apt-get update || echo "WARNING: could not enable/update Ubuntu Universe; some VPN plugins may be unavailable." >&2; fi; \
+				if command -v add-apt-repository >/dev/null 2>&1; then $(SUDO) add-apt-repository -y universe && $(SUDO) apt-get update || echo "WARNING: Ubuntu Universe could not be refreshed; mandatory plugin installation will report any missing packages." >&2; fi; \
 			fi; \
-			$(SUDO) apt-get install -y openvpn wireguard-tools xl2tpd ppp openconnect remmina tigervnc-viewer || { echo "ERROR: required VPN/remote-desktop runtime packages could not all be installed. Review apt output above." >&2; exit 1; }; \
-			for pkg in network-manager-l2tp network-manager-openvpn network-manager-openconnect network-manager-strongswan remmina-plugin-rdp remmina-plugin-vnc remmina-plugin-spice; do \
-				$(SUDO) apt-get install -y "$$pkg" || echo "WARNING: optional connectivity plugin '$$pkg' could not be installed; check enabled apt components and package availability." >&2; \
-			done; \
+			$(SUDO) apt-get install -y $(CONNECTIVITY_DEB_DEPENDS) || { echo "ERROR: failed to install the required VPN/remote-desktop dependency set." >&2; exit 1; }; \
+			command -v nmcli >/dev/null 2>&1 || { echo "ERROR: network-manager was requested but nmcli is still unavailable; verify the installed package contents." >&2; exit 1; }; \
 		elif command -v pacman >/dev/null 2>&1; then \
-			$(SUDO) pacman -S --needed --noconfirm networkmanager openvpn wireguard-tools strongswan xl2tpd ppp openconnect networkmanager-l2tp networkmanager-openvpn networkmanager-openconnect networkmanager-strongswan remmina tigervnc; \
+			$(SUDO) pacman -S --needed --noconfirm networkmanager networkmanager-l2tp networkmanager-openvpn networkmanager-openconnect networkmanager-strongswan openvpn wireguard-tools xl2tpd ppp openconnect strongswan remmina tigervnc; \
 		elif command -v dnf >/dev/null 2>&1; then \
-			$(SUDO) dnf install -y NetworkManager openvpn wireguard-tools strongswan xl2tpd ppp openconnect NetworkManager-l2tp NetworkManager-openvpn NetworkManager-openconnect NetworkManager-strongswan remmina remmina-plugins-rdp remmina-plugins-vnc remmina-plugins-spice tigervnc; \
+			$(SUDO) dnf install -y NetworkManager NetworkManager-l2tp NetworkManager-openvpn NetworkManager-openconnect NetworkManager-strongswan openvpn wireguard-tools xl2tpd ppp openconnect strongswan remmina remmina-plugins-rdp remmina-plugins-vnc remmina-plugins-spice tigervnc; \
 		elif command -v zypper >/dev/null 2>&1; then \
-			$(SUDO) zypper install -y NetworkManager openvpn wireguard-tools strongswan xl2tpd ppp openconnect NetworkManager-l2tp NetworkManager-openvpn NetworkManager-openconnect NetworkManager-strongswan remmina remmina-plugin-rdp remmina-plugin-vnc remmina-plugin-spice tigervnc; \
+			$(SUDO) zypper install -y NetworkManager NetworkManager-l2tp NetworkManager-openvpn NetworkManager-openconnect NetworkManager-strongswan openvpn wireguard-tools xl2tpd ppp openconnect strongswan remmina remmina-plugin-rdp remmina-plugin-vnc remmina-plugin-spice tigervnc; \
 		elif command -v apk >/dev/null 2>&1; then \
-			$(SUDO) apk add networkmanager networkmanager-cli openvpn wireguard-tools strongswan xl2tpd ppp openconnect remmina tigervnc || { echo "WARNING: some VPN/remote-desktop packages or plugins are unavailable in this Alpine repository."; }; \
+			$(SUDO) apk add networkmanager networkmanager-cli openvpn wireguard-tools xl2tpd ppp openconnect remmina tigervnc || { echo "ERROR: required VPN/remote-desktop dependencies are unavailable in the configured Alpine repositories." >&2; exit 1; }; \
 		else \
-			echo "ERROR: unsupported package manager. Install NetworkManager (nmcli), its VPN plugins, VPN engines, Remmina protocol plugins and TigerVNC manually." >&2; exit 1; \
+			echo "ERROR: unsupported package manager. Install the declared VPN/remote-desktop dependencies manually." >&2; exit 1; \
 		fi; \
-		command -v nmcli >/dev/null 2>&1 || { echo "ERROR: NetworkManager installation did not provide 'nmcli'; VPN profile management cannot work." >&2; exit 1; }; \
-		for tool in openvpn wg-quick openconnect remmina; do \
-			command -v "$$tool" >/dev/null 2>&1 || echo "WARNING: optional connectivity tool '$$tool' is unavailable; its protocol/client may be disabled."; \
+		for tool in nmcli openvpn wg-quick openconnect remmina; do \
+			command -v "$$tool" >/dev/null 2>&1 || { echo "ERROR: required connectivity command '$$tool' is missing after dependency installation." >&2; exit 1; }; \
 		done; \
+		echo "VPN and remote-desktop dependencies are installed."; \
 	fi
+
 ensure-sqlite:
 	@if ! command -v sqlite3 >/dev/null 2>&1 || ! pkg-config --exists sqlite3 2>/dev/null; then \
 		echo "SQLite tools/development headers not found, installing..."; \

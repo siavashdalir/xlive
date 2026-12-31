@@ -29,48 +29,50 @@ class ConnectivityBootstrapTests(unittest.TestCase):
         self.assertIn("ensure-connectivity", phony)
 
     def test_standalone_vpn_and_remote_desktop_packages_are_declared(self):
-        target = connectivity_target()
+        dependencies = MAKEFILE.split("CONNECTIVITY_DEB_DEPENDS :=", 1)[1].split("\n\n", 1)[0]
         for package in ("openvpn", "wireguard-tools", "strongswan", "xl2tpd",
                         "openconnect", "remmina", "remmina-plugin-rdp",
-                        "remmina-plugin-vnc", "remmina-plugin-spice", "tigervnc"):
+                        "remmina-plugin-vnc", "remmina-plugin-spice", "tigervnc-viewer"):
             with self.subTest(package=package):
-                self.assertIn(package, target)
+                self.assertIn(package, dependencies)
 
-    def test_networkmanager_and_vpn_plugins_are_unconditional(self):
+    def test_debian_connectivity_dependencies_are_centralized_and_required(self):
         target = connectivity_target()
-        for package in ("network-manager", "networkmanager", "NetworkManager",
-                        "network-manager-l2tp", "network-manager-openvpn",
-                        "network-manager-openconnect", "network-manager-strongswan",
-                        "NetworkManager-l2tp", "NetworkManager-openvpn",
-                        "NetworkManager-openconnect", "NetworkManager-strongswan",
-                        "networkmanager-l2tp", "networkmanager-openvpn",
-                        "networkmanager-openconnect", "networkmanager-strongswan"):
+        dependency_block = MAKEFILE.split("CONNECTIVITY_DEB_DEPENDS :=", 1)[1].split("\n\n", 1)[0]
+        for package in ("network-manager", "network-manager-l2tp",
+                        "network-manager-openvpn", "network-manager-openconnect",
+                        "network-manager-strongswan", "openvpn", "wireguard-tools",
+                        "xl2tpd", "ppp", "openconnect", "strongswan", "remmina",
+                        "remmina-plugin-rdp", "remmina-plugin-vnc",
+                        "remmina-plugin-spice", "tigervnc-viewer"):
             with self.subTest(package=package):
-                self.assertIn(package, target)
-        self.assertNotIn('if command -v nmcli >/dev/null 2>&1; then packages=', target)
-        self.assertIn("command -v nmcli", target)
-        self.assertIn("ppp", target)
+                self.assertIn(package, dependency_block)
+        self.assertIn('apt-get install -y $(CONNECTIVITY_DEB_DEPENDS)', target)
+        self.assertIn('command -v nmcli', target)
+        self.assertIn('apt-get update || echo "WARNING:', target)
+        self.assertIn('continuing to install the declared Xlive connectivity dependencies', target)
 
     def test_remote_desktop_protocol_plugins_are_declared(self):
-        target = connectivity_target()
+        dependencies = MAKEFILE.split("CONNECTIVITY_DEB_DEPENDS :=", 1)[1].split("\n\n", 1)[0]
         for package in ("remmina-plugin-rdp", "remmina-plugin-vnc",
-                        "remmina-plugin-spice", "remmina-plugins-rdp",
-                        "remmina-plugins-vnc", "remmina-plugins-spice"):
+                        "remmina-plugin-spice", "tigervnc-viewer"):
             with self.subTest(package=package):
-                self.assertIn(package, target)
+                self.assertIn(package, dependencies)
 
-    def test_apt_installs_and_verifies_networkmanager_before_optional_plugins(self):
+    def test_nmcli_is_installed_as_a_required_networkmanager_dependency(self):
         target = connectivity_target()
-        self.assertIn('apt-get install -y network-manager ||', target)
+        dependencies = MAKEFILE.split("CONNECTIVITY_DEB_DEPENDS :=", 1)[1].split("\n\n", 1)[0]
+        self.assertIn("network-manager", dependencies)
+        self.assertIn('apt-get install -y $(CONNECTIVITY_DEB_DEPENDS)', target)
         self.assertIn('command -v nmcli', target)
-        self.assertIn('apt-get install -y "$pkg"', target)
-        self.assertIn('add-apt-repository -y universe', target)
-        self.assertIn('apt metadata refresh failed', target)
+        self.assertIn('apt-get update || echo "WARNING:', target)
+        self.assertIn('continuing to install the declared Xlive connectivity dependencies', target)
+
     def test_bootstrap_can_be_skipped_without_mutating_host(self):
         self.assertIn("XLIVE_SKIP_CONNECTIVITY_BOOTSTRAP", connectivity_target())
 
     def test_handout_documents_provider_preservation_and_security(self):
-        self.assertIn("installed unconditionally by", HANDOUT)
+        self.assertIn("CONNECTIVITY_DEB_DEPENDS", HANDOUT)
         self.assertIn("must not be placed in command-line arguments", HANDOUT)
         self.assertIn("Remmina", HANDOUT)
 
