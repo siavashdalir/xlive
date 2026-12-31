@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "settings_ui.hpp"
+#include "graphics_manager.hpp"
 #include "sys_utils.hpp"
 #include "wm_types.hpp"
 
@@ -44,6 +45,23 @@ class StartMenuPopup : public PopupBase {
     int hover_row = -1;
     bool hover_gear = false;
 
+    struct GpuMenuOption {
+        std::string label;
+        graphics::AppGpuPreference preference;
+        bool enabled = false;
+    };
+    graphics::AppPreferenceStore gpu_preferences;
+    std::vector<graphics::GpuDevice> gpu_devices;
+    graphics::SwitcherooStatus switcheroo_status;
+    std::vector<GpuMenuOption> gpu_options;
+    std::vector<ui::Rect> gpu_option_rects;
+    ui::Rect gpu_menu_rect{};
+    bool gpu_menu_open = false;
+    int gpu_context_app = -1;
+    int hover_gpu_option = -1;
+    std::string launch_notice;
+    std::shared_ptr<int> lifetime = std::make_shared<int>(0);
+
     fw::InputBox search;
     SettingsView settings;
     ui::Rect r_search{}, r_gear{};
@@ -67,6 +85,7 @@ public:
     std::function<void()> on_open_settings;
 
     ~StartMenuPopup() override {
+        lifetime.reset();
         close();
         free_app_icons();
     }
@@ -100,6 +119,19 @@ public:
             else close();
         }
         ensure_apps_loaded();
+        gpu_preferences.load();
+        gpu_devices = graphics::discover_gpus();
+        switcheroo_status = graphics::SwitcherooStatus{};
+        gpu_menu_open = false;
+        gpu_context_app = -1;
+        launch_notice.clear();
+        std::weak_ptr<int> alive = lifetime;
+        wm().async.run("timeout 2s switcherooctl list 2>&1", [this, alive](const std::string& output) {
+            if (alive.expired()) return;
+            switcheroo_status = graphics::parse_switcherooctl_list_output(output, gpu_devices);
+            if (gpu_menu_open) build_gpu_options();
+            if (cv) cv->invalidate_all();
+        });
         in_settings = false;
         settings.reset();
         settings.current_side = side;
