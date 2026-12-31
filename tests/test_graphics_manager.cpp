@@ -201,6 +201,8 @@ int main() {
     const auto before=std::chrono::steady_clock::now();
     auto timed=run_probe_bounded({"/bin/sh","-c","sleep 3"},150);
     assert(timed.status==ProbeStatus::TimedOut);
+    auto closed_output=run_probe_bounded({"/bin/sh","-c","exec 1>&- 2>&-; sleep 0.1"},1000);
+    assert(closed_output.status==ProbeStatus::Succeeded);
     assert(std::chrono::steady_clock::now()-before<std::chrono::seconds(2));
     fs::remove_all(root);
     std::cout<<"ALL GRAPHICS MANAGEMENT TESTS PASSED\n";
