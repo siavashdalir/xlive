@@ -64,6 +64,9 @@ jobs:
       - name: Test Picom Makefile generation syntax
         run: python3 -m unittest discover -s tests -p 'test_makefile_gcm.py' -v
 
+      - name: Test Start Menu GPU preference launch state
+        run: python3 -m unittest discover -s tests -p 'test_start_menu_gcm.py' -v
+
       - name: Test native Linux graphics management
         run: make test-graphics
 
