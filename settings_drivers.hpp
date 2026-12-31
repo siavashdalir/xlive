@@ -367,6 +367,10 @@ private:
     std::string status_msg = "Scanning devices & drivers...";
     xlight::graphics::GraphicsReport graphics_report;
     bool graphics_probes_started = false;
+    bool picom_probe_done = false;
+    bool picom_running = false;
+    std::string picom_process_args;
+    std::string picom_version;
 
     ui::Rect r_filters[5]{}, r_scan_btn{}, r_sync_btn{}, r_list{}, r_upd_all{}, r_install_all{};
 
@@ -378,78 +382,95 @@ private:
         graphics_report.gpus = xlight::graphics::discover_gpus();
         graphics_report.timestamp = xlight::graphics::detail::iso_timestamp_now();
         graphics_probes_started = false;
+        picom_probe_done = false;
+        picom_running = false;
+        picom_process_args.clear();
+        picom_version.clear();
     }
 
-    xlight::graphics::ProbeRunResult make_async_probe_result(const std::string& output,
-                                                       const std::string& success_marker) const {
-        xlight::graphics::ProbeRunResult result;
-        result.output = output;
-        const std::string low = sysutil::lower_str(output);
-        if (!success_marker.empty() && output.find(success_marker) != std::string::npos) {
-            result.status = xlight::graphics::ProbeStatus::Succeeded;
-            result.exit_code = 0;
-        } else if (low.find("not found") != std::string::npos ||
-                   low.find("no such file or directory") != std::string::npos ||
-                   low.find("failed to run command") != std::string::npos) {
-            result.status = xlight::graphics::ProbeStatus::ToolMissing;
-            result.exit_code = 127;
-            result.error_message = "Optional diagnostic utility is not installed.";
-        } else if (low.find("timed out") != std::string::npos) {
-            result.status = xlight::graphics::ProbeStatus::TimedOut;
-            result.error_message = "Optional diagnostic utility timed out.";
+    void recompute_compositor_status() {
+        if (!picom_probe_done) return;
+        const auto cli = xlight::graphics::detail::parse_picom_cli_args(picom_process_args);
+        std::string config_path = cli.config_path;
+        std::ostringstream config;
+        bool config_exists = false;
+        if (config_path == "/dev/null") {
+            config_exists = false;
+        } else if (!config_path.empty()) {
+            std::ifstream file(config_path);
+            if (file) { config << file.rdbuf(); config_exists = true; }
         } else {
-            result.status = xlight::graphics::ProbeStatus::Failed;
-            result.exit_code = 1;
-            result.error_message = "Optional graphics validation did not produce the expected capability output.";
+            const char* home = std::getenv("HOME");
+            const char* xdg = std::getenv("XDG_CONFIG_HOME");
+            const std::string user_path = xdg && *xdg ? std::string(xdg) + "/picom/picom.conf"
+                : (home && *home ? std::string(home) + "/.config/picom/picom.conf" : std::string());
+            std::ifstream user_file(user_path);
+            if (user_file) { config_path = user_path; config << user_file.rdbuf(); config_exists = true; }
+            else {
+                const std::string sys_path = "/etc/xdg/picom.conf";
+                std::ifstream sys_file(sys_path);
+                if (sys_file) { config_path = sys_path; config << sys_file.rdbuf(); config_exists = true; }
+                else config_path = user_path;
+            }
         }
-        return result;
+        const bool glx_probe_known = graphics_report.active_glx.state != xlight::graphics::CapabilityState::NotTested;
+        const bool glx_ok = graphics_report.active_glx.state == xlight::graphics::CapabilityState::Validated && !graphics_report.active_glx.is_software;
+        graphics_report.compositor = xlight::graphics::evaluate_picom_config(config.str(), config_path, picom_running, glx_ok, picom_version, picom_process_args, glx_probe_known);
+        graphics_report.compositor.config_exists = config_exists;
     }
 
     void start_graphics_probes() {
         if (graphics_probes_started) return;
         graphics_probes_started = true;
-        // External utilities run asynchronously; timeout bounds each individual probe.
-        wm().async.run("timeout 3s glxinfo -B 2>&1", [this](const std::string& out) {
-            graphics_report.active_glx = xlight::graphics::parse_glxinfo_output(
-                make_async_probe_result(out, "OpenGL renderer string:"));
-            update_selected_graphics_status();
-            redraw();
+        wm().async.run("if command -v glxinfo >/dev/null 2>&1; then timeout 3s glxinfo -B 2>&1; else exit 127; fi; printf '\\n__XL_EXIT__:%d\\n' $?", [this](const std::string& out) {
+            graphics_report.active_glx = xlight::graphics::parse_glxinfo_output(xlight::graphics::make_shell_probe_result(out));
+            recompute_compositor_status(); update_selected_graphics_status(); redraw();
         });
-        wm().async.run("timeout 3s vulkaninfo --summary 2>&1", [this](const std::string& out) {
-            graphics_report.vulkan = xlight::graphics::parse_vulkaninfo_output(
-                make_async_probe_result(out, "deviceName"));
-            update_selected_graphics_status();
-            redraw();
+        wm().async.run("if command -v vulkaninfo >/dev/null 2>&1; then timeout 3s vulkaninfo --summary 2>&1; else exit 127; fi; printf '\\n__XL_EXIT__:%d\\n' $?", [this](const std::string& out) {
+            graphics_report.vulkan = xlight::graphics::parse_vulkaninfo_output(xlight::graphics::make_shell_probe_result(out));
+            update_selected_graphics_status(); redraw();
         });
-        wm().async.run("timeout 3s vainfo 2>&1", [this](const std::string& out) {
-            graphics_report.media_vaapi = xlight::graphics::parse_vainfo_output(
-                make_async_probe_result(out, "VAProfile"));
-            update_selected_graphics_status();
-            redraw();
+        wm().async.run("if command -v vainfo >/dev/null 2>&1; then timeout 3s vainfo 2>&1; else exit 127; fi; printf '\\n__XL_EXIT__:%d\\n' $?", [this](const std::string& out) {
+            graphics_report.media_vaapi = xlight::graphics::parse_vainfo_output(xlight::graphics::make_shell_probe_result(out));
+            update_selected_graphics_status(); redraw();
         });
-        wm().async.run("timeout 3s switcherooctl list 2>&1", [this](const std::string& out) {
-            graphics_report.switcheroo = xlight::graphics::parse_switcherooctl_list_output(out, graphics_report.gpus);
-            update_selected_graphics_status();
-            redraw();
+        wm().async.run("if command -v switcherooctl >/dev/null 2>&1; then timeout 3s switcherooctl list 2>&1; else exit 127; fi; printf '\\n__XL_EXIT__:%d\\n' $?", [this](const std::string& out) {
+            graphics_report.switcheroo = xlight::graphics::parse_switcherooctl_probe_result(xlight::graphics::make_shell_probe_result(out), graphics_report.gpus);
+            update_selected_graphics_status(); redraw();
         });
-        wm().async.run("pgrep -x picom >/dev/null 2>&1 && echo RUNNING || echo STOPPED",
-            [this](const std::string& out) {
-                const char* home = std::getenv("HOME");
-                const char* xdg = std::getenv("XDG_CONFIG_HOME");
-                std::string config_path = xdg && *xdg ? std::string(xdg) + "/picom/picom.conf"
-                    : (home && *home ? std::string(home) + "/.config/picom/picom.conf" : std::string());
-                std::ifstream file(config_path);
-                std::ostringstream config;
-                if (file) config << file.rdbuf();
-                const bool glx_ok = graphics_report.active_glx.state == xlight::graphics::CapabilityState::Validated &&
-                                    !graphics_report.active_glx.is_software;
-                graphics_report.compositor = xlight::graphics::evaluate_picom_config(
-                    config.str(), config_path, out.find("RUNNING") != std::string::npos, glx_ok);
-                update_selected_graphics_status();
-                redraw();
-            });
+        static const char* kPicomProbe = R"SH(
+uid=$(id -u)
+pid=""
+fallback_pid=""
+if command -v pgrep >/dev/null 2>&1; then
+    for p in $(pgrep -u "$uid" -x picom 2>/dev/null); do
+        if [ -n "${DISPLAY:-}" ] && [ -r "/proc/$p/environ" ]; then
+            if tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | grep -Fxq "DISPLAY=$DISPLAY"; then pid="$p"; break; fi
+        elif [ -z "$fallback_pid" ]; then fallback_pid="$p"; fi
+    done
+fi
+if [ -z "$pid" ] && [ -z "${DISPLAY:-}" ]; then pid="$fallback_pid"; fi
+if [ -n "$pid" ]; then
+    printf 'STATE=RUNNING\nPID=%s\n' "$pid"
+    if [ -r "/proc/$pid/cmdline" ]; then printf 'ARGS='; tr '\0' '\037' < "/proc/$pid/cmdline" 2>/dev/null; printf '\n'; fi
+else printf 'STATE=STOPPED\n'; fi
+if command -v picom >/dev/null 2>&1; then
+    if command -v timeout >/dev/null 2>&1; then ver=$(timeout 2s picom --version 2>/dev/null | head -n 1 || true); else ver=""; fi
+    printf 'VERSION=%s\n' "$ver"
+fi
+)SH";
+        wm().async.run(kPicomProbe, [this](const std::string& out) {
+            picom_probe_done = true; picom_running = false; picom_process_args.clear(); picom_version.clear();
+            std::istringstream iss(out); std::string line;
+            while (std::getline(iss, line)) {
+                if (!line.empty() && line.back() == '\r') line.pop_back();
+                if (line == "STATE=RUNNING") picom_running = true;
+                else if (line.rfind("ARGS=", 0) == 0) picom_process_args = line.substr(5);
+                else if (line.rfind("VERSION=", 0) == 0) picom_version = sysutil::trim(line.substr(8));
+            }
+            recompute_compositor_status(); update_selected_graphics_status(); redraw();
+        });
     }
-
     void append_graphics_device_status(const DeviceItem& item) {
         std::string pci = item.bus_id.substr(0, item.bus_id.find(' '));
         if (pci.size() == 7) pci = "0000:" + pci;
@@ -468,6 +489,9 @@ private:
         status_msg += "  •  session GLX: " + std::string(xlight::graphics::to_string(graphics_report.active_glx.state));
         status_msg += "  •  Vulkan: " + std::string(xlight::graphics::to_string(graphics_report.vulkan.state));
         status_msg += "  •  VA-API: " + std::string(xlight::graphics::to_string(graphics_report.media_vaapi.state));
+        status_msg += "  •  switcheroo: " + std::string(xlight::graphics::to_string(graphics_report.switcheroo.state));
+        const std::string comp_backend = !graphics_report.compositor.effective_backend.empty() ? graphics_report.compositor.effective_backend : (graphics_report.compositor.configured_backend.empty() ? std::string("unknown") : graphics_report.compositor.configured_backend);
+        status_msg += "  •  picom: " + std::string(graphics_report.compositor.running ? "running" : "stopped") + " (" + comp_backend + ", " + xlight::graphics::to_string(graphics_report.compositor.backend_state) + ")";
     }
 
     void update_selected_graphics_status() {
@@ -592,8 +616,8 @@ private:
                 const auto& d = devices[(size_t)selected_idx];
                 if (!busy) {
                     status_msg = d.name + " [" + d.bus_id + "]";
-                    if (d.category == "GPU") append_graphics_device_status(d);
                     if (!d.pkg.empty()) status_msg += "  \xE2\x80\xA2  " + d.pkg;
+                    if (d.category == "GPU") append_graphics_device_status(d);
                 }
                 redraw();
             }
