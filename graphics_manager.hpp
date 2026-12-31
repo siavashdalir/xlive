@@ -867,7 +867,10 @@ inline PicomCliInfo parse_picom_cli_args(const std::string& raw_args) {
             const size_t sep=raw_args.find('\x1f',start);
             std::string tok=trim(raw_args.substr(start,sep==std::string::npos?sep:sep-start));
             if(!tok.empty()) tokens.push_back(std::move(tok));
-            if(sep==std::string::npos) break; start=sep+1;
+            if (sep == std::string::npos) {
+                break;
+            }
+            start = sep + 1;
         }
     } else { std::istringstream iss(raw_args); std::string tok; while(iss>>tok) tokens.push_back(std::move(tok)); }
     for(size_t i=0;i<tokens.size();++i) {
