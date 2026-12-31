@@ -307,11 +307,10 @@ struct GraphicsReport {
         "DOM mutation, style calculation, or layout work to the GPU.";
 };
 
-inline DriverFamily classify_driver_family(const std::string& vendor_hex,
+inline DriverFamily classify_driver_family(const std::string& /*vendor_hex*/,
                                            const std::string& /*device_hex*/,
                                            const std::string& bound_driver,
                                            const std::string& driver_version = {}) {
-    const std::string v = detail::strip_hex_prefix(vendor_hex);
     const std::string d = detail::to_lower(detail::trim(bound_driver));
     if (d.empty()) return DriverFamily::Unknown;
     if (d == "nvidia" || d == "nvidia-drm") {
@@ -327,8 +326,6 @@ inline DriverFamily classify_driver_family(const std::string& vendor_hex,
         return DriverFamily::VmVirt;
     if (d == "simpledrm" || d == "efifb" || d == "vesafb" || d == "llvmpipe")
         return DriverFamily::Software;
-    if (v == "8086") return DriverFamily::IntelMesa;
-    if (v == "1002") return DriverFamily::AmdMesa;
     return DriverFamily::Other;
 }
 
