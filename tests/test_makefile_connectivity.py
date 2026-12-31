@@ -9,10 +9,12 @@ HANDOUT = (ROOT / "handout.md").read_text(encoding="utf-8")
 
 
 def make_target(name):
-    start = MAKEFILE.index(f"\n{name}:\n") + 1
-    following = re.search(r"(?m)^[A-Za-z0-9_.-]+:", MAKEFILE[start + 1:])
-    end = start + 1 + following.start() if following else len(MAKEFILE)
-    return MAKEFILE[start:end]
+    declaration = f"\n{name}:\n"
+    declaration_start = MAKEFILE.index(declaration)
+    body_start = declaration_start + len(declaration)
+    following = re.search(r"(?m)^[A-Za-z0-9_.-]+:", MAKEFILE[body_start:])
+    end = body_start + following.start() if following else len(MAKEFILE)
+    return MAKEFILE[body_start:end]
 
 
 def connectivity_target():
