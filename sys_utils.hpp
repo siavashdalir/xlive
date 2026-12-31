@@ -280,6 +280,7 @@ struct AppEntry {
     std::string icon_name;
     bool is_user = false;
     cairo_surface_t* icon = nullptr;
+    std::string desktop_id;
 };
 
 inline std::string clean_exec(std::string ex) {
@@ -357,7 +358,7 @@ inline void scan_desktop_dir(const std::string& dir, bool is_user, std::vector<A
             else if ((k == "NoDisplay" || k == "Hidden") && v == "true") hidden = true;
         }
         if (!hidden && type == "Application" && !name.empty() && !exec.empty()) {
-            out.push_back({name, exec, wm_class, icon, is_user, nullptr});
+            out.push_back({name, exec, wm_class, icon, is_user, nullptr, fn});
         }
     }
     closedir(d);
