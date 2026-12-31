@@ -339,7 +339,7 @@ ensure-networking:
 			$(SUDO) service iwd start >/dev/null 2>&1 || echo "WARNING: could not start iwd."; \
 		fi; \
 	fi; \
-	if [ "$$active" -eq 0 ] && [ -n "$service_unit" ]; then \
+	if [ "$active" -eq 0 ] && [ -n "$service_unit" ]; then \
 		if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then \
 			$(SUDO) systemctl enable "$$service_unit" >/dev/null 2>&1 || echo "WARNING: could not enable $$service_unit for startup."; \
 			$(SUDO) systemctl start "$$service_unit" >/dev/null 2>&1 || echo "WARNING: could not start $$service_unit in this session."; \
