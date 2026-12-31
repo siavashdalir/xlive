@@ -38,6 +38,8 @@ int main() {
     assert(classify_driver_family("10de","ffff","nvidia","550.90")==DriverFamily::NvidiaProprietary);
     assert(classify_driver_family("10de","0df4","nvidia","")==DriverFamily::NvidiaProprietaryUnknown);
     assert(classify_driver_family("10de","0df4","nouveau","")==DriverFamily::NouveauMesa);
+    assert(classify_driver_family("8086","1234","vfio-pci","")==DriverFamily::Other);
+    assert(classify_driver_family("1002","1234","unknown-driver","")==DriverFamily::Other);
 
     std::vector<GpuDevice> mesa = {
         make_gpu("0000:00:02.0","8086",DriverFamily::IntelMesa),
@@ -159,8 +161,23 @@ int main() {
     struct stat st{}; assert(::stat(pref_path.c_str(),&st)==0 && (st.st_mode&0777)==0600);
     AppPreferenceStore loaded(pref_path); assert(loaded.load() && loaded.size()==1);
     assert(loaded.get(saved.app_id).target_pci_address==saved.target_pci_address);
+    assert(::chmod(pref_path.c_str(),0644)==0);
+    AppPreferenceStore permission_repair(pref_path); assert(permission_repair.load());
+    assert(::stat(pref_path.c_str(),&st)==0 && (st.st_mode&0777)==0600);
     loaded.reset(saved.app_id); assert(loaded.save());
     AppPreferenceStore reset(pref_path); assert(reset.load() && reset.size()==0);
+
+    const fs::path victim=root/"preference-victim.txt";
+    const fs::path link_path=root/"config/xlight/linked-preferences.conf";
+    put(victim,"must remain untouched\n");
+    fs::create_symlink(victim,link_path);
+    AppPreferenceStore linked_store(link_path);
+    assert(!linked_store.load());
+    linked_store.set(saved); assert(linked_store.save());
+    assert(!fs::is_symlink(link_path));
+    std::ifstream victim_in(victim);
+    std::string victim_line; std::getline(victim_in,victim_line);
+    assert(victim_line=="must remain untouched");
 
     assert(run_probe_bounded({"/definitely/missing/xlight-probe"},500).status==ProbeStatus::ToolMissing);
     const auto before=std::chrono::steady_clock::now();
