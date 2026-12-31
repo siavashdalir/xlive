@@ -19,6 +19,14 @@ class GraphicsMakefileTests(unittest.TestCase):
         self.assertNotIn("proprietary nvidia driver bound", recipe)
         self.assertNotIn("HAS_NV_PROP", recipe)
 
+    def test_procps_is_declared_for_pgrep_runtime_detection(self):
+        self.assertIn("command -v pgrep >/dev/null 2>&1 || missing=1", MAKEFILE)
+        self.assertIn("command -v pgrep >/dev/null 2>&1 && pkg-config --exists", MAKEFILE)
+        for package in ("procps libcairo2-dev", "procps-ng cairo", "procps-ng cairo-devel",
+                        "procps cairo-devel", "procps cairo-dev"):
+            with self.subTest(package=package):
+                self.assertIn(package, MAKEFILE)
+
     def test_picom_generation_recipe_has_valid_shell_syntax(self):
         result = subprocess.run(
             ["make", "-nB", "picom.conf.gen"],
