@@ -422,19 +422,19 @@ private:
     void start_graphics_probes() {
         if (graphics_probes_started) return;
         graphics_probes_started = true;
-        wm().async.run("if command -v glxinfo >/dev/null 2>&1; then timeout 3s glxinfo -B 2>&1; else (exit 127); fi; printf '\\n__XL_EXIT__:%d\\n' $?", [this](const std::string& out) {
+        wm().async.run("if command -v glxinfo >/dev/null 2>&1; then if command -v timeout >/dev/null 2>&1; then timeout 3s glxinfo -B 2>&1; else (exit 125); fi; else (exit 127); fi; printf '\\n__XL_EXIT__:%d\\n' $?", [this](const std::string& out) {
             graphics_report.active_glx = xlight::graphics::parse_glxinfo_output(xlight::graphics::make_shell_probe_result(out));
             recompute_compositor_status(); update_selected_graphics_status(); redraw();
         });
-        wm().async.run("if command -v vulkaninfo >/dev/null 2>&1; then timeout 3s vulkaninfo --summary 2>&1; else (exit 127); fi; printf '\\n__XL_EXIT__:%d\\n' $?", [this](const std::string& out) {
+        wm().async.run("if command -v vulkaninfo >/dev/null 2>&1; then if command -v timeout >/dev/null 2>&1; then timeout 3s vulkaninfo --summary 2>&1; else (exit 125); fi; else (exit 127); fi; printf '\\n__XL_EXIT__:%d\\n' $?", [this](const std::string& out) {
             graphics_report.vulkan = xlight::graphics::parse_vulkaninfo_output(xlight::graphics::make_shell_probe_result(out));
             update_selected_graphics_status(); redraw();
         });
-        wm().async.run("if command -v vainfo >/dev/null 2>&1; then timeout 3s vainfo 2>&1; else (exit 127); fi; printf '\\n__XL_EXIT__:%d\\n' $?", [this](const std::string& out) {
+        wm().async.run("if command -v vainfo >/dev/null 2>&1; then if command -v timeout >/dev/null 2>&1; then timeout 3s vainfo 2>&1; else (exit 125); fi; else (exit 127); fi; printf '\\n__XL_EXIT__:%d\\n' $?", [this](const std::string& out) {
             graphics_report.media_vaapi = xlight::graphics::parse_vainfo_output(xlight::graphics::make_shell_probe_result(out));
             update_selected_graphics_status(); redraw();
         });
-        wm().async.run("if command -v switcherooctl >/dev/null 2>&1; then timeout 3s switcherooctl list 2>&1; else (exit 127); fi; printf '\\n__XL_EXIT__:%d\\n' $?", [this](const std::string& out) {
+        wm().async.run("if command -v switcherooctl >/dev/null 2>&1; then if command -v timeout >/dev/null 2>&1; then timeout 3s switcherooctl list 2>&1; else (exit 125); fi; else (exit 127); fi; printf '\\n__XL_EXIT__:%d\\n' $?", [this](const std::string& out) {
             graphics_report.switcheroo = xlight::graphics::parse_switcherooctl_probe_result(xlight::graphics::make_shell_probe_result(out), graphics_report.gpus);
             update_selected_graphics_status(); redraw();
         });
