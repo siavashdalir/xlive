@@ -66,6 +66,7 @@ private:
 
     bool prompt_pw = false;
     std::string target_ssid;
+    std::string secret_prompt_title = "Wi-Fi password";
     xlight::network::SecretCompletion pending_secret_completion_;
     fw::InputBox pw_box;
 
@@ -675,7 +676,11 @@ private:
             return;
         }
         if (pending_secret_completion_) cancel_secret_prompt(false);
-        target_ssid = request.ssid.empty() ? target_ssid : request.ssid;
+        const bool vpn_secret = request.setting_name == "vpn";
+        secret_prompt_title = vpn_secret
+            ? (request.secret_name.empty() ? "VPN credential" : "VPN " + request.secret_name)
+            : (request.setting_name == "802-1x" ? "Enterprise Wi-Fi password" : "Wi-Fi password");
+        target_ssid = request.ssid.empty() ? "VPN connection" : request.ssid;
         pending_secret_completion_ = std::move(completion);
         pw_box.clear(false);
         pw_box.set_password_mode(true);
@@ -683,7 +688,7 @@ private:
         pw_box.set_focused(true);
         prompt_pw = true;
         scanning = false;
-        status_message_ = "Enter the password to continue.";
+        status_message_ = "Enter the requested credential. It is sent to NetworkManager for this session only.";
         if (wm().dpy && w_) {
             XSetInputFocus(wm().dpy, w_, RevertToPointerRoot, CurrentTime);
             XFlush(wm().dpy);
@@ -837,7 +842,8 @@ private:
                scanning ? "Scan..." : "Scan", 11.0, theme::text_active, true);
 
         if (prompt_pw) {
-            c.text(16, HDR_H + 34, "Password for " + target_ssid, 12.5, theme::text_active, true);
+            c.text(16, HDR_H + 34, secret_prompt_title + " for " + target_ssid,
+                   12.5, theme::text_active, true);
             pw_box.set_rect({16, HDR_H + 50, pw - 32, 34});
             pw_box.draw(cr);
             if (!status_message_.empty())
@@ -959,3 +965,4 @@ private:
         cairo_restore(cr);
     }
 };
+
