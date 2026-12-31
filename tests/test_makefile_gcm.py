@@ -4,6 +4,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MAKEFILE = (ROOT / "Makefile").read_text(encoding="utf-8")
+PICOM_TEMPLATE = (ROOT / "picom.conf").read_text(encoding="utf-8")
 
 
 class GraphicsMakefileTests(unittest.TestCase):
@@ -18,6 +19,10 @@ class GraphicsMakefileTests(unittest.TestCase):
         self.assertIn("active DISPLAY, glxinfo, or timeout unavailable; GLX runtime unvalidated", recipe)
         self.assertNotIn("proprietary nvidia driver bound", recipe)
         self.assertNotIn("HAS_NV_PROP", recipe)
+
+    def test_standalone_picom_template_uses_safe_xrender_default(self):
+        self.assertIn('backend = "xrender";', PICOM_TEMPLATE)
+        self.assertNotIn('backend = "glx";', PICOM_TEMPLATE)
 
     def test_procps_is_declared_for_pgrep_runtime_detection(self):
         self.assertIn("command -v pgrep >/dev/null 2>&1 || missing=1", MAKEFILE)
