@@ -85,6 +85,10 @@ public:
         pw_box.enable_reveal_toggle(true);
         pw_box.on_redraw = [this]() { if (cv) cv->invalidate_all(); };
         pw_box.on_submit = [this](const std::string&) { submit_wifi_password(); };
+        // Keep NetworkManager's SecretAgent available while the popup is hidden so
+        // VPN activation from Settings can still request credentials securely.
+        detect_nm();
+        if (nm == NMType::NetworkManager) initialize_network_manager();
     }
     ~NetworkPopup() override { close(); }
 
@@ -126,9 +130,6 @@ public:
     void close() override {
         if (!open_) return;
         cancel_secret_prompt(false);
-        network_manager_.stop();
-        network_manager_initialized_ = false;
-        secret_agent_ready_snapshot_ = false;
         open_ = false;
         prompt_pw = false;
         pw_box.clear(false);
@@ -671,7 +672,13 @@ private:
 
     void show_secret_prompt(const xlight::network::SecretRequest& request,
                             xlight::network::SecretCompletion completion) {
-        if (!open_ || !completion) {
+        if (!completion) {
+            return;
+        }
+        if (!open_) {
+            toggle(wm().scr_w / 2, wm().scr_h / 2, TaskbarSide::Bottom);
+        }
+        if (!open_) {
             if (completion) completion(false, {});
             return;
         }
