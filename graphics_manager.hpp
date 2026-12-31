@@ -269,7 +269,10 @@ struct SwitcherooStatus {
 
 struct CompositorStatus {
     bool running = false, vsync_enabled = false;
+    bool config_exists = false;
+    bool config_overridden_by_cli = false;
     std::string name = "picom", version, config_path, configured_backend;
+    std::string effective_backend, backend_source, process_args;
     CapabilityState backend_state = CapabilityState::NotTested;
     std::string note, fallback_guidance;
     ProbeEvidence evidence;
@@ -710,57 +713,140 @@ inline SwitcherooStatus parse_switcherooctl_list_output(const std::string& outpu
     return st;
 }
 
-inline SwitcherooStatus query_switcheroo_control(const std::vector<GpuDevice>& gpus = {}) {
-    const auto run = run_probe_bounded({"switcherooctl", "list"}, 2000, 32768);
+inline ProbeRunResult make_shell_probe_result(const std::string& raw) {
+    ProbeRunResult res;
+    const std::string marker = "\n__XL_EXIT__:";
+    const size_t pos = raw.rfind(marker);
+    if (pos == std::string::npos) {
+        res.status = ProbeStatus::Inconclusive; res.output = raw;
+        res.error_message = "Probe did not emit an exit status marker."; return res;
+    }
+    res.output = raw.substr(0, pos);
+    const std::string code_str = detail::trim(raw.substr(pos + marker.size()));
+    char* endp = nullptr;
+    const long code = std::strtol(code_str.c_str(), &endp, 10);
+    if (code_str.empty() || endp == code_str.c_str() || *endp != '\0') {
+        res.status = ProbeStatus::Inconclusive;
+        res.error_message = "Probe emitted an invalid exit status marker."; return res;
+    }
+    res.exit_code = static_cast<int>(code);
+    if (res.exit_code == 0) res.status = ProbeStatus::Succeeded;
+    else if (res.exit_code == 127) { res.status = ProbeStatus::ToolMissing; res.error_message = "Optional diagnostic tool is not installed."; }
+    else if (res.exit_code == 124 || res.exit_code == 137) { res.status = ProbeStatus::TimedOut; res.error_message = "Probe timed out and was terminated."; }
+    else { res.status = ProbeStatus::Failed; res.error_message = "Probe exited with code " + std::to_string(res.exit_code); }
+    return res;
+}
+
+inline SwitcherooStatus parse_switcherooctl_probe_result(const ProbeRunResult& run,
+                                                         const std::vector<GpuDevice>& gpus = {}) {
     if (run.status == ProbeStatus::ToolMissing) {
         SwitcherooStatus st; st.state = CapabilityState::NotApplicable;
-        st.error_message = "switcherooctl is not installed (optional native integration).";
-        return st;
+        st.error_message = "switcherooctl is not installed (optional native integration)."; return st;
     }
     if (run.status != ProbeStatus::Succeeded) {
-        SwitcherooStatus st; st.binary_present = true; st.service_queried = true;
-        st.query_failed = true; st.state = CapabilityState::Failed;
+        SwitcherooStatus st;
+        st.binary_present = run.status != ProbeStatus::Inconclusive;
+        st.service_queried = run.status != ProbeStatus::Inconclusive;
+        st.query_failed = true;
+        st.state = run.status == ProbeStatus::Inconclusive ? CapabilityState::Unknown : CapabilityState::Failed;
         st.error_message = run.error_message.empty() ? "switcherooctl list failed." : run.error_message;
         return st;
     }
     return parse_switcherooctl_list_output(run.output, gpus);
 }
 
+inline SwitcherooStatus query_switcheroo_control(const std::vector<GpuDevice>& gpus = {}) {
+    return parse_switcherooctl_probe_result(run_probe_bounded({"switcherooctl", "list"}, 2000, 32768), gpus);
+}
+
+namespace detail {
+inline std::string strip_picom_inline_comment(const std::string& line) {
+    bool in_double=false, in_single=false, escaped=false;
+    for (size_t i=0;i<line.size();++i) {
+        const char ch=line[i];
+        if (escaped) { escaped=false; continue; }
+        if (in_double) { if (ch=='\\') escaped=true; else if (ch=='"') in_double=false; continue; }
+        if (in_single) { if (ch=='\\') escaped=true; else if (ch=='\'') in_single=false; continue; }
+        if (ch=='"') in_double=true;
+        else if (ch=='\'') in_single=true;
+        else if (ch=='#' || (ch=='/' && i+1<line.size() && line[i+1]=='/')) return line.substr(0,i);
+    }
+    return line;
+}
+inline std::string unquote_picom_value(std::string val) {
+    val=trim(val); if (!val.empty() && val.back()==';') val.pop_back(); val=trim(val);
+    if (val.size()>=2 && ((val.front()=='"' && val.back()=='"') || (val.front()=='\'' && val.back()=='\''))) val=val.substr(1,val.size()-2);
+    return trim(val);
+}
+struct PicomCliInfo { std::string backend, config_path, printable_args; };
+inline PicomCliInfo parse_picom_cli_args(const std::string& raw_args) {
+    PicomCliInfo info; std::vector<std::string> tokens;
+    if (raw_args.find('\x1f')!=std::string::npos) {
+        size_t start=0;
+        while(start<=raw_args.size()) {
+            const size_t sep=raw_args.find('\x1f',start);
+            std::string tok=trim(raw_args.substr(start,sep==std::string::npos?sep:sep-start));
+            if(!tok.empty()) tokens.push_back(std::move(tok));
+            if(sep==std::string::npos) break; start=sep+1;
+        }
+    } else { std::istringstream iss(raw_args); std::string tok; while(iss>>tok) tokens.push_back(std::move(tok)); }
+    for(size_t i=0;i<tokens.size();++i) {
+        if(!info.printable_args.empty()) info.printable_args.push_back(' ');
+        info.printable_args+=tokens[i]; const std::string& t=tokens[i];
+        if(t=="--backend" && i+1<tokens.size()) { info.backend=to_lower(trim(tokens[++i])); info.printable_args.push_back(' '); info.printable_args+=tokens[i]; }
+        else if(t.rfind("--backend=",0)==0) info.backend=to_lower(trim(t.substr(10)));
+        else if(t=="--config" && i+1<tokens.size()) { info.config_path=trim(tokens[++i]); info.printable_args.push_back(' '); info.printable_args+=tokens[i]; }
+        else if(t.rfind("--config=",0)==0) info.config_path=trim(t.substr(9));
+    }
+    return info;
+}
+} // namespace detail
+
 inline CompositorStatus evaluate_picom_config(const std::string& config_text,
                                               const std::string& config_path,
                                               bool is_running,
                                               bool glx_hardware_ok,
-                                              const std::string& version = {}) {
-    CompositorStatus cs; cs.running = is_running; cs.config_path = config_path; cs.version = version;
+                                              const std::string& version = {},
+                                              const std::string& process_args = {},
+                                              bool glx_probe_known = true) {
+    CompositorStatus cs; cs.running=is_running; cs.config_path=config_path;
+    cs.config_exists=!detail::trim(config_text).empty(); cs.version=version;
     std::istringstream iss(config_text); std::string line;
-    while (std::getline(iss, line)) {
-        std::string t = detail::trim(line);
-        if (t.empty() || t[0] == '#' || t[0] == ';') continue;
-        if (t.rfind("backend", 0) == 0) {
-            auto eq = t.find('=');
-            if (eq != std::string::npos) {
-                std::string val = detail::trim(t.substr(eq + 1));
-                if (!val.empty() && val.back() == ';') val.pop_back();
-                val = detail::trim(val);
-                if (val.size() >= 2 && val.front() == '"' && val.back() == '"') val = val.substr(1, val.size() - 2);
-                cs.configured_backend = detail::to_lower(val);
-            }
-        } else if (t.rfind("vsync", 0) == 0) {
-            cs.vsync_enabled = (detail::to_lower(t).find("true") != std::string::npos);
+    while(std::getline(iss,line)) {
+        std::string t=detail::trim(line);
+        if(t.empty() || t[0]=='#' || t[0]==';') continue;
+        t=detail::trim(detail::strip_picom_inline_comment(t));
+        const size_t eq=t.find('='); if(eq==std::string::npos) continue;
+        const std::string key=detail::to_lower(detail::trim(t.substr(0,eq)));
+        const std::string val=detail::unquote_picom_value(t.substr(eq+1));
+        if(key=="backend") cs.configured_backend=detail::to_lower(val);
+        else if(key=="vsync") { const std::string v=detail::to_lower(val); if(v=="true"||v=="1") cs.vsync_enabled=true; else if(v=="false"||v=="0") cs.vsync_enabled=false; }
+    }
+    const detail::PicomCliInfo cli=detail::parse_picom_cli_args(process_args);
+    cs.process_args=cli.printable_args;
+    if(!cli.backend.empty()) { cs.effective_backend=cli.backend; cs.backend_source="cli_flag"; cs.config_overridden_by_cli=!cs.configured_backend.empty() && cli.backend!=cs.configured_backend; }
+    else if(!cs.configured_backend.empty()) { cs.effective_backend=cs.configured_backend; cs.backend_source="config_file"; }
+    else cs.backend_source="unknown";
+    const bool cli_config_mismatch=!cli.config_path.empty() && !config_path.empty() && cli.config_path!=config_path;
+    cs.evidence.probe_command=is_running?"proc_cmdline+picom_config":"picom_config";
+    cs.evidence.timestamp=detail::iso_timestamp_now();
+    if(!is_running) {
+        cs.backend_state=CapabilityState::NotTested; cs.evidence.status=ProbeStatus::NotRun;
+        if(cs.configured_backend.empty()) cs.note="Picom is not running and no backend was found in "+config_path+".";
+        else {
+            cs.note="Picom is not running; configured backend '"+cs.configured_backend+"' is not active or runtime-validated.";
+            if(cs.configured_backend=="glx" && glx_probe_known && !glx_hardware_ok) { cs.note+=" Active X display GLX validation also did not pass."; cs.fallback_guidance="Keep a safe fallback (e.g., xrender) tested explicitly; do not assume EGL is universally preferable."; }
         }
+        return cs;
     }
-    if (cs.configured_backend.empty()) { cs.backend_state = CapabilityState::Unknown; cs.note = "Could not determine configured Picom backend from " + config_path + "."; }
-    else if (cs.configured_backend == "glx" && !glx_hardware_ok) {
-        cs.backend_state = CapabilityState::Failed;
-        cs.note = "Picom requests GLX, but hardware GLX validation did not pass on the active display.";
-        cs.fallback_guidance = "Keep a safe fallback (e.g., xrender) tested explicitly; do not assume EGL is universally preferable.";
-    } else if (cs.configured_backend == "glx") {
-        cs.backend_state = CapabilityState::Validated;
-        cs.note = "Picom GLX backend matches validated active display GLX context (compositor rendering is separate from app GPU choice).";
-    } else {
-        cs.backend_state = is_running ? CapabilityState::Available : CapabilityState::NotTested;
-        cs.note = "Picom backend '" + cs.configured_backend + "' configured (compositor rendering is separate from app GPU choice).";
-    }
+    if(cs.effective_backend.empty()) { cs.backend_state=CapabilityState::Unknown; cs.evidence.status=ProbeStatus::Inconclusive; cs.note="Picom is running, but neither its CLI flags nor "+config_path+" identified a backend."; return cs; }
+    if(cs.effective_backend=="glx") {
+        if(!glx_probe_known) { cs.backend_state=CapabilityState::Unknown; cs.evidence.status=ProbeStatus::Inconclusive; cs.note="Picom is running with GLX selected ("+cs.backend_source+"), but active X display GLX validation has not run or completed."; }
+        else if(!glx_hardware_ok) { cs.backend_state=CapabilityState::Failed; cs.evidence.status=ProbeStatus::Failed; cs.note="Picom requests GLX ("+cs.backend_source+"), but hardware GLX validation did not pass on the active display."; cs.fallback_guidance="Keep a safe fallback (e.g., xrender) tested explicitly; do not assume EGL is universally preferable."; }
+        else { cs.backend_state=CapabilityState::Available; cs.evidence.status=ProbeStatus::Inconclusive; cs.note="Picom is running with GLX selected ("+cs.backend_source+") and active X display GLX passed hardware validation; compositor rendering path is not directly confirmed."; }
+    } else { cs.backend_state=CapabilityState::Available; cs.evidence.status=ProbeStatus::Inconclusive; cs.note="Picom is running with backend '"+cs.effective_backend+"' ("+cs.backend_source+"); compositor initialization and active rendering path are not directly confirmed."; }
+    if(cs.config_overridden_by_cli) cs.note+=" CLI --backend overrides config backend '"+cs.configured_backend+"'.";
+    if(cli_config_mismatch) cs.note+=" Process --config '"+cli.config_path+"' differs from parsed config '"+config_path+"'.";
     return cs;
 }
 
@@ -919,8 +1005,10 @@ inline std::string build_ui_summary(const GraphicsReport& report) {
         << (report.media_vaapi.detail.empty() ? "" : (" — " + report.media_vaapi.detail)) << "\n"
         << "switcheroo-control: " << to_string(report.switcheroo.state)
         << (report.switcheroo.query_failed ? " (query failed)" : "") << "\n"
-        << "Compositor (" << report.compositor.name << "): backend="
-        << (report.compositor.configured_backend.empty() ? "unknown" : report.compositor.configured_backend)
+        << "Compositor (" << report.compositor.name << "): running="
+        << (report.compositor.running ? "yes" : "no")
+        << " backend=" << (report.compositor.effective_backend.empty() ? "unknown" : report.compositor.effective_backend)
+        << " source=" << (report.compositor.backend_source.empty() ? "unknown" : report.compositor.backend_source)
         << " state=" << to_string(report.compositor.backend_state) << "\n"
         << "Note: " << report.cpu_boundary_note << "\n";
     return out.str();
