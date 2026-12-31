@@ -113,7 +113,8 @@ ensure-build-deps:
 
 
 # 7-Zip powers Explorer archive listing, testing, compression and extraction.
-ensure-7zip:
+# Keep 7-Zip's package bootstrap after the connectivity bootstrap when make runs in parallel.
+ensure-7zip: ensure-connectivity
 	@if ! command -v 7z >/dev/null 2>&1; then \
 		echo "7-Zip command (7z) not found, installing..."; \
 		if command -v apt-get >/dev/null 2>&1; then \
