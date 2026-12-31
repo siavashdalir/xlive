@@ -31,7 +31,7 @@ class TaskbarGroupingTests(unittest.TestCase):
         added = body(TASKBAR, "void on_frame_added(Frame* f)")
         removed = body(TASKBAR, "void on_frame_removed(Frame* f)")
         self.assertIn("find_group_by_key(candidate.group_key)", added)
-        self.assertIn("candidate.transient_for", added)
+        self.assertIn("f->transient_for", added)
         self.assertIn("attach_transient_children", added)
         self.assertIn("candidate_class == group_class", body(TASKBAR, "void attach_transient_children(TaskItem& group)"))
         self.assertIn("item.members.push_back(f)", added)
