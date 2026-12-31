@@ -502,21 +502,14 @@ $(PICOM_GENERATED): $(PICOM_TEMPLATE) ensure-picom
 		esac; \
 	fi; \
 	if [ -z "$$REQ_BACKEND" ]; then \
-		HAS_RENDER=0; ls /dev/dri/renderD* >/dev/null 2>&1 && HAS_RENDER=1; CONN_DRV=""; ANY_DRV=""; \
-		for card in /sys/class/drm/card[0-9]*; do \
-			[ -d "$$card" ] || continue; case "$$card" in *-*) continue ;; esac; drv=""; \
-			if [ -L "$$card/device/driver" ]; then drv="$$(basename "$$(readlink "$$card/device/driver" 2>/dev/null)")"; fi; \
-			[ -n "$$drv" ] && ANY_DRV="$$ANY_DRV $$drv"; \
-			for conn in "$$card"/"$$(basename "$$card")"-*; do [ -r "$$conn/status" ] || continue; if [ "$$(cat "$$conn/status" 2>/dev/null)" = "connected" ]; then [ -n "$$drv" ] && CONN_DRV="$$CONN_DRV $$drv"; fi; done; \
-		done; TARGET_DRV="$${CONN_DRV:-$$ANY_DRV}"; HAS_NV_PROP=0; case " $$TARGET_DRV " in *" nvidia "*|*" nvidia-drm "*) HAS_NV_PROP=1 ;; esac; \
+		HAS_RENDER=0; ls /dev/dri/renderD* >/dev/null 2>&1 && HAS_RENDER=1; \
 		if [ "$$HAS_RENDER" -eq 0 ]; then BACKEND="xrender"; REASON="no /dev/dri/renderD* node"; \
-		elif [ -n "$${DISPLAY:-} ] && command -v glxinfo >/dev/null 2>&1; then \
+		elif [ -n "$${DISPLAY:-}" ] && command -v glxinfo >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then \
 			GLX_OUT="$$(timeout 3s glxinfo -B 2>/dev/null || true)"; \
 			if echo "$$GLX_OUT" | grep -qiE "llvmpipe|softpipe|swrast|lavapipe|swiftshader"; then BACKEND="xrender"; REASON="glxinfo reported software renderer"; \
 			elif echo "$$GLX_OUT" | grep -qi "direct rendering:[[:space:]]*yes" && echo "$$GLX_OUT" | grep -qi "OpenGL renderer string:[[:space:]]*[^[:space:]]"; then BACKEND="glx"; REASON="validated hardware direct GLX on active DISPLAY"; \
 			else BACKEND="xrender"; REASON="glxinfo did not confirm direct hardware GLX"; fi; \
-		elif [ "$$HAS_NV_PROP" -eq 1 ]; then BACKEND="glx"; REASON="proprietary nvidia driver bound (DISPLAY/glxinfo unavailable; runtime unvalidated)"; \
-		else BACKEND="xrender"; REASON="DISPLAY or glxinfo unavailable (safe fallback; re-run in X11 or set XLIGHT_PICOM_BACKEND)"; fi; \
+		else BACKEND="xrender"; REASON="active DISPLAY, glxinfo, or timeout unavailable; GLX runtime unvalidated"; fi; \
 	fi; \
 	PICOM_MAJOR=$$(picom --version 2>/dev/null | sed -nE 's/.*v?([0-9]+)\..*/\1/p' | head -n1); PICOM_MAJOR=$${PICOM_MAJOR:-0}; \
 	echo "Selected picom backend: $$BACKEND ($$REASON; picom major version: $$PICOM_MAJOR)"; \
