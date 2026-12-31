@@ -288,6 +288,14 @@ ensure-networking:
 	elif command -v connmanctl >/dev/null 2>&1 && { pgrep -x connmand >/dev/null 2>&1 || (command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet connman.service); }; then wifi_provider=ConnMan; wifi_active=1; \
 	elif command -v iwctl >/dev/null 2>&1; then wifi_provider=iwd; { pgrep -x iwd >/dev/null 2>&1 || (command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet iwd.service); } && wifi_active=1 || true; \
 	fi; \
+	# An installed but inactive manager is still the selected Wi-Fi provider; do not add iwd beside it. \
+	if [ "$$wifi_provider" = "none" ]; then \
+		case "$$manager" in \
+			NetworkManager) wifi_provider=NetworkManager; wifi_active=$$active ;; \
+			ConnMan) wifi_provider=ConnMan; wifi_active=$$active ;; \
+			iwd) wifi_provider=iwd; wifi_active=$$active ;; \
+		esac; \
+	fi; \
 	need_iwd=0; [ "$$wifi_hw" -eq 1 ] && [ "$$wifi_provider" = "none" ] && [ "$$manager" != "none" ] && need_iwd=1; \
 	need_install=0; \
 	[ "$$manager" != "none" ] || need_install=1; \

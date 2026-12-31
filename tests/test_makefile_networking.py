@@ -39,6 +39,12 @@ class NetworkingBootstrapTests(unittest.TestCase):
         self.assertIn("NetworkManager iproute2 wpa_supplicant", target)
         self.assertIn("networkmanager networkmanager-cli networkmanager-wifi networkmanager-openrc", target)
 
+    def test_installed_inactive_wifi_manager_is_not_mistaken_for_no_provider(self):
+        target = networking_target()
+        self.assertIn('if [ "$$wifi_provider" = "none" ]; then', target)
+        self.assertIn('NetworkManager) wifi_provider=NetworkManager; wifi_active=$$active ;;', target)
+        self.assertIn('ConnMan) wifi_provider=ConnMan; wifi_active=$$active ;;', target)
+
     def test_installs_iwd_when_wifi_hardware_has_no_wifi_provider(self):
         target = networking_target()
         for marker in (
