@@ -366,6 +366,48 @@ int main() {
     auto matched=launcher::match_desktop_entry(mock_bin.string(),{},{mock_entry});
     assert(matched.has_value() && matched->app_id=="system:mockapp.desktop");
 
+    // Auto-generated default policy:
+    // 1. Dual-GPU with unambiguous offload-capable discrete GPU -> HighPerformance & persisted.
+    const fs::path auto_path=root/"config/xlight/auto-gpu.conf";
+    AppPreferenceStore auto_store(auto_path);
+    assert(!auto_store.load() && !auto_store.has_explicit_default_policy());
+    assert(ensure_auto_gpu_preferences(auto_store,role_mesa,bang_sw,true));
+    assert(auto_store.default_policy()==DefaultGpuPolicy::HighPerformance);
+    assert(auto_store.has_explicit_default_policy());
+    assert(fs::exists(auto_path));
+    struct stat auto_st{}; assert(::stat(auto_path.c_str(),&auto_st)==0 && (auto_st.st_mode&0777)==0600);
+    AppPreferenceStore auto_reloaded(auto_path);
+    assert(auto_reloaded.load() && auto_reloaded.has_explicit_default_policy());
+    assert(auto_reloaded.default_policy()==DefaultGpuPolicy::HighPerformance);
+
+    // 2. Explicit SystemDefault persists to disk and is NEVER overwritten by auto-detection.
+    auto_reloaded.set_default_policy(DefaultGpuPolicy::SystemDefault);
+    assert(auto_reloaded.save());
+    AppPreferenceStore explicit_sys(auto_path);
+    assert(explicit_sys.load() && explicit_sys.has_explicit_default_policy());
+    assert(explicit_sys.default_policy()==DefaultGpuPolicy::SystemDefault);
+    assert(!ensure_auto_gpu_preferences(explicit_sys,role_mesa,bang_sw,true));
+    assert(explicit_sys.default_policy()==DefaultGpuPolicy::SystemDefault);
+
+    // 3. Single-GPU and legacy unsupported NVIDIA stay un-persisted SystemDefault.
+    const fs::path single_path=root/"config/xlight/single-gpu.conf";
+    AppPreferenceStore single_store(single_path);
+    assert(!ensure_auto_gpu_preferences(single_store,one_usable,{},true));
+    assert(single_store.default_policy()==DefaultGpuPolicy::SystemDefault);
+    assert(!fs::exists(single_path));
+    std::vector<GpuDevice> legacy_pair={
+        make_gpu("0000:00:02.0","8086",DriverFamily::IntelMesa),
+        make_gpu("0000:01:00.0","10de",DriverFamily::NvidiaLegacyProprietary)
+    };
+    assert(recommend_default_gpu_policy(legacy_pair,{})==DefaultGpuPolicy::SystemDefault);
+
+    // 4. Non-persisted preview updates effective policy without marking it explicit.
+    AppPreferenceStore preview_store(root/"config/xlight/preview-gpu.conf");
+    assert(ensure_auto_gpu_preferences(preview_store,role_mesa,bang_sw,false));
+    assert(preview_store.default_policy()==DefaultGpuPolicy::HighPerformance);
+    assert(!preview_store.has_explicit_default_policy());
+    assert(!fs::exists(root/"config/xlight/preview-gpu.conf"));
+
     fs::remove_all(root);
     std::cout<<"ALL GRAPHICS MANAGEMENT TESTS PASSED\n";
 }

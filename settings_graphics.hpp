@@ -39,6 +39,7 @@ public:
         auto& cache = xlight::graphics::launcher::cached_gpu_state();
         sw_ = cache.switcheroo;
         xlight::graphics::apply_switcheroo_roles(gpus_, sw_);
+        (void)xlight::graphics::ensure_auto_gpu_preferences(store_, gpus_, sw_, false);
         cache.gpus = gpus_;
         cache.store = store_;
         rebuild_override_rows();
@@ -494,9 +495,11 @@ private:
                 if (alive.expired() || gen != generation_) return;
                 sw_ = xlight::graphics::parse_switcherooctl_probe_result(xlight::graphics::make_shell_probe_result(out), gpus_);
                 xlight::graphics::apply_switcheroo_roles(gpus_, sw_);
+                (void)xlight::graphics::ensure_auto_gpu_preferences(store_, gpus_, sw_, false);
                 auto& cache = xlight::graphics::launcher::cached_gpu_state();
                 cache.switcheroo = sw_;
                 cache.gpus = gpus_;
+                cache.store = store_;
                 redraw();
             });
         static const char* kPicomProbe = R"SH(

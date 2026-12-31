@@ -1745,7 +1745,9 @@ int main(int argc, char** argv) {
             [](const xlight::graphics::GpuDevice& g) {
                 return !g.bound_driver.empty() && g.has_render_node && g.render_node_accessible;
             }));
-        auto sync_gpu_session = [](const xlight::graphics::launcher::CachedGpuState& cache) {
+        auto sync_gpu_session = [](xlight::graphics::launcher::CachedGpuState& cache) {
+            (void)xlight::graphics::ensure_auto_gpu_preferences(
+                cache.store, cache.gpus, cache.switcheroo, true);
             const auto sess = xlight::graphics::build_session_env_plan(
                 cache.store.default_policy(), cache.store.default_policy_pci(),
                 cache.gpus, cache.switcheroo);

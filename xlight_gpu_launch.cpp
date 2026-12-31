@@ -88,6 +88,9 @@ int main(int argc, char** argv) {
         g::apply_switcheroo_roles(gpus, sw);
     }
 
+    const bool was_explicit = store.has_explicit_default_policy();
+    const bool auto_updated = g::ensure_auto_gpu_preferences(store, gpus, sw, sync_session);
+
     if (sync_session || print_session_env) {
         const g::SessionEnvPlan sess = g::build_session_env_plan(
             store.default_policy(), store.default_policy_pci(), gpus, sw);
@@ -103,9 +106,11 @@ int main(int argc, char** argv) {
         (void)g::run_probe_bounded({"/bin/sh", "-c", sync_cmd}, 2500, 4096);
         if (explain) {
             std::cout << "Session GPU active: " << (sess.active ? "yes" : "no") << "\n"
-                      << "Policy: " << g::to_string(store.default_policy()) << "\n"
+                      << "Policy: " << g::to_string(store.default_policy())
+                      << " (" << (was_explicit ? "explicit" : (auto_updated ? "auto-generated" : "auto-default")) << ")\n"
                       << "Decision source: " << sess.decision_source << "\n"
                       << "Target PCI: " << (sess.target_pci_address.empty() ? "(system default)" : sess.target_pci_address) << "\n"
+                      << "preferences: " << g::AppPreferenceStore::default_store_path().string() << "\n"
                       << "environment.d: " << (env_d_path.empty() ? "(unset)" : env_d_path.string())
                       << " (" << (file_ok ? "ok" : "failed") << ")\n"
                       << "Reason: " << sess.reason << "\n";

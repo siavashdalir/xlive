@@ -1621,6 +1621,7 @@ public:
         entries_.clear();
         default_policy_ = DefaultGpuPolicy::SystemDefault;
         default_policy_pci_.clear();
+        default_policy_explicit_ = false;
         if (path_.empty()) return false;
         const int fd = ::open(path_.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
         if (fd < 0) return false;
@@ -1656,6 +1657,7 @@ public:
             if (t.empty() || t[0] == '#') continue;
             if (t.rfind("default_policy=", 0) == 0) {
                 default_policy_ = parse_default_gpu_policy(detail::to_lower(detail::trim(t.substr(15))));
+                default_policy_explicit_ = true;
                 continue;
             }
             if (t.rfind("default_policy_pci=", 0) == 0) {
@@ -1701,8 +1703,8 @@ public:
         if (::fchmod(fd, 0600) != 0) { discard_temp(); return false; }
 
         std::ostringstream serialized;
-        serialized << "# Xlight per-application GPU preferences (no global env overrides)\n";
-        if (default_policy_ != DefaultGpuPolicy::SystemDefault) {
+        serialized << "# Xlight GPU preferences (global session policy + per-app overrides)\n";
+        if (default_policy_explicit_ || default_policy_ != DefaultGpuPolicy::SystemDefault) {
             serialized << "default_policy=" << to_string(default_policy_) << "\n";
             if (default_policy_ == DefaultGpuPolicy::SpecificGpu &&
                 detail::is_valid_pci_address(default_policy_pci_)) {
@@ -1761,7 +1763,8 @@ public:
     const std::map<std::string, AppGpuPreference>& entries() const { return entries_; }
     DefaultGpuPolicy default_policy() const { return default_policy_; }
     const std::string& default_policy_pci() const { return default_policy_pci_; }
-    void set_default_policy(DefaultGpuPolicy policy, const std::string& pci_addr = {}) {
+    bool has_explicit_default_policy() const { return default_policy_explicit_; }
+    void set_effective_default_policy(DefaultGpuPolicy policy, const std::string& pci_addr = {}) {
         if (policy == DefaultGpuPolicy::SpecificGpu) {
             const std::string clean = detail::to_lower(detail::trim(pci_addr));
             if (!detail::is_valid_pci_address(clean)) {
@@ -1776,6 +1779,23 @@ public:
         default_policy_ = policy;
         default_policy_pci_.clear();
     }
+    void set_default_policy(DefaultGpuPolicy policy, const std::string& pci_addr = {}) {
+        if (policy == DefaultGpuPolicy::SpecificGpu) {
+            const std::string clean = detail::to_lower(detail::trim(pci_addr));
+            if (!detail::is_valid_pci_address(clean)) {
+                default_policy_ = DefaultGpuPolicy::SystemDefault;
+                default_policy_pci_.clear();
+                return;
+            }
+            default_policy_ = policy;
+            default_policy_pci_ = clean;
+            default_policy_explicit_ = true;
+            return;
+        }
+        default_policy_ = policy;
+        default_policy_pci_.clear();
+        default_policy_explicit_ = true;
+    }
     size_t size() const { return entries_.size(); }
 private:
     static OffloadMethod parse_method(const std::string& s) {
@@ -1789,7 +1809,52 @@ private:
     std::map<std::string, AppGpuPreference> entries_;
     DefaultGpuPolicy default_policy_ = DefaultGpuPolicy::SystemDefault;
     std::string default_policy_pci_;
+    bool default_policy_explicit_ = false;
 };
+
+// Device-agnostic default policy selection for first-run/unconfigured sessions.
+// Picks HighPerformance only when there are >=2 usable GPUs with a single
+// unambiguous, offload-capable Discrete GPU (on desktop towers where the dGPU is
+// already the display default, session/launch planning injects no redundant env).
+inline DefaultGpuPolicy recommend_default_gpu_policy(
+    const std::vector<GpuDevice>& gpus,
+    const SwitcherooStatus& switcheroo) {
+    const size_t usable_gpu_count = static_cast<size_t>(std::count_if(gpus.begin(), gpus.end(),
+        [](const GpuDevice& g) { return !g.bound_driver.empty() && g.has_render_node && g.render_node_accessible; }));
+    if (usable_gpu_count < 2) return DefaultGpuPolicy::SystemDefault;
+    const GpuDevice* dgpu = find_unambiguous_gpu_by_role(gpus, GpuRole::Discrete);
+    if (!dgpu) return DefaultGpuPolicy::SystemDefault;
+    if (preferred_offload_method_for_gpu(*dgpu, switcheroo) == OffloadMethod::Unsupported) {
+        return DefaultGpuPolicy::SystemDefault;
+    }
+    return DefaultGpuPolicy::HighPerformance;
+}
+
+// Auto-seed an unconfigured AppPreferenceStore from detected hardware without
+// ever overriding an explicit user choice (including explicit system_default).
+// When persist=true and a non-default policy is recommended, it is written to
+// gpu-preferences.conf atomically (0600, symlink-safe) so every app inherits it.
+// Single-GPU/ambiguous systems stay un-persisted so adding a GPU later re-detects.
+inline bool ensure_auto_gpu_preferences(
+    AppPreferenceStore& store,
+    const std::vector<GpuDevice>& gpus,
+    const SwitcherooStatus& switcheroo,
+    bool persist = true) {
+    if (store.has_explicit_default_policy()) return false;
+    const DefaultGpuPolicy rec = recommend_default_gpu_policy(gpus, switcheroo);
+    if (persist && rec != DefaultGpuPolicy::SystemDefault) {
+        store.set_default_policy(rec);
+        if (!store.save()) {
+            // Fall back to in-memory effective default if config path is read-only.
+            store.load();
+            store.set_effective_default_policy(rec);
+            return false;
+        }
+        return true;
+    }
+    store.set_effective_default_policy(rec);
+    return rec != DefaultGpuPolicy::SystemDefault;
+}
 
 inline std::string build_ui_summary(const GraphicsReport& report) {
     std::ostringstream out;

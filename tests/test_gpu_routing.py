@@ -37,11 +37,13 @@ class UniversalGpuRoutingTests(unittest.TestCase):
 
     def test_global_session_gpu_sync_keeps_wm_process_isolated(self):
         self.assertIn("gpu_cache.refresh_local();", WM)
+        self.assertIn("ensure_auto_gpu_preferences(", WM)
         self.assertIn("sync_environment_d_file(", WM)
         self.assertIn("build_dbus_systemd_sync_command(", WM)
         self.assertIn("--sync-session", SESSION_COMMON)
         self.assertIn("--sync-session", LAUNCHER_CLI)
         self.assertIn("--print-session-env", LAUNCHER_CLI)
+        self.assertIn("ensure_auto_gpu_preferences(", LAUNCHER_CLI)
         self.assertNotIn("setenv(\"DRI_PRIME\"", WM)
         self.assertNotIn("setenv(\"__NV_PRIME_RENDER_OFFLOAD\"", WM)
 

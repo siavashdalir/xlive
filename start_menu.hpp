@@ -125,6 +125,7 @@ public:
         auto& gpu_cache = xlight::graphics::launcher::cached_gpu_state();
         switcheroo_status = gpu_cache.switcheroo;
         xlight::graphics::apply_switcheroo_roles(gpu_devices, switcheroo_status);
+        (void)xlight::graphics::ensure_auto_gpu_preferences(gpu_preferences, gpu_devices, switcheroo_status, false);
         gpu_cache.gpus = gpu_devices;
         gpu_cache.store = gpu_preferences;
         gpu_menu_open = false;
@@ -139,9 +140,11 @@ public:
                 switcheroo_status = xlight::graphics::parse_switcherooctl_probe_result(
                     xlight::graphics::make_shell_probe_result(output), gpu_devices);
                 xlight::graphics::apply_switcheroo_roles(gpu_devices, switcheroo_status);
+                (void)xlight::graphics::ensure_auto_gpu_preferences(gpu_preferences, gpu_devices, switcheroo_status, false);
                 auto& cache = xlight::graphics::launcher::cached_gpu_state();
                 cache.switcheroo = switcheroo_status;
                 cache.gpus = gpu_devices;
+                cache.store = gpu_preferences;
                 if (gpu_menu_open) open_gpu_menu(gpu_context_app, gpu_menu_rect.x, gpu_menu_rect.y);
                 if (cv) cv->invalidate_all();
             });
