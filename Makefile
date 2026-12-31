@@ -90,19 +90,20 @@ ensure-build-deps:
 	command -v $(CC) >/dev/null 2>&1 || missing=1; \
 	command -v make >/dev/null 2>&1 || missing=1; \
 	command -v pkg-config >/dev/null 2>&1 || missing=1; \
+	command -v pgrep >/dev/null 2>&1 || missing=1; \
 	pkg-config --exists x11 cairo pangocairo 2>/dev/null || missing=1; \
 	if [ "$$missing" -eq 1 ]; then \
 	  echo "Missing core Xlive build dependencies; installing..."; \
 	  if command -v apt-get >/dev/null 2>&1; then \
-	    $(SUDO) apt-get update && $(SUDO) apt-get install -y build-essential pkg-config libcairo2-dev libpango1.0-dev libx11-dev libxext-dev libxrandr-dev libxinerama-dev libxi-dev; \
+	    $(SUDO) apt-get update && $(SUDO) apt-get install -y build-essential pkg-config procps libcairo2-dev libpango1.0-dev libx11-dev libxext-dev libxrandr-dev libxinerama-dev libxi-dev; \
 	  elif command -v pacman >/dev/null 2>&1; then \
-	    $(SUDO) pacman -S --needed --noconfirm base-devel pkgconf cairo pango libx11 libxext libxrandr libxinerama libxi; \
+	    $(SUDO) pacman -S --needed --noconfirm base-devel pkgconf procps-ng cairo pango libx11 libxext libxrandr libxinerama libxi; \
 	  elif command -v dnf >/dev/null 2>&1; then \
-	    $(SUDO) dnf install -y gcc-c++ make pkgconf-pkg-config cairo-devel pango-devel libX11-devel libXext-devel libXrandr-devel libXinerama-devel libXi-devel; \
+	    $(SUDO) dnf install -y gcc-c++ make pkgconf-pkg-config procps-ng cairo-devel pango-devel libX11-devel libXext-devel libXrandr-devel libXinerama-devel libXi-devel; \
 	  elif command -v zypper >/dev/null 2>&1; then \
-	    $(SUDO) zypper install -y gcc-c++ make pkg-config cairo-devel pango-devel libX11-devel libXext-devel libXrandr-devel libXinerama-devel libXi-devel; \
+	    $(SUDO) zypper install -y gcc-c++ make pkg-config procps cairo-devel pango-devel libX11-devel libXext-devel libXrandr-devel libXinerama-devel libXi-devel; \
 	  elif command -v apk >/dev/null 2>&1; then \
-	    $(SUDO) apk add build-base pkgconf cairo-dev pango-dev libx11-dev libxext-dev libxrandr-dev libxinerama-dev libxi-dev; \
+	    $(SUDO) apk add build-base pkgconf procps cairo-dev pango-dev libx11-dev libxext-dev libxrandr-dev libxinerama-dev libxi-dev; \
 	  else \
 	    echo "ERROR: unsupported package manager. Install a C/C++ toolchain, pkg-config, Cairo, PangoCairo and X11 development packages manually." >&2; exit 1; \
 	  fi; \
