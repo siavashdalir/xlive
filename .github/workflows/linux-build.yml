@@ -61,6 +61,9 @@ jobs:
           /tmp/xlight-unicode-smoke
           python3 -m unittest discover -s tests -p 'test_taskbar_grouping.py' -v
 
+      - name: Test native Linux graphics management
+        run: make test-graphics
+
       - name: Build Xlight targets
         run: env XLIVE_SKIP_NETWORK_BOOTSTRAP=1 XLIVE_SKIP_AUDIO_BOOTSTRAP=1 XLIVE_SKIP_CONNECTIVITY_BOOTSTRAP=1 make -j2 xlight xlight-files xlight-gtk-picker.so
 

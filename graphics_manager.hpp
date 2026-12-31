@@ -1,0 +1,929 @@
+#pragma once
+// Xlive Graphics Management — small policy, inventory, integration & validation layer
+// above native Linux DRM/KMS, Mesa/vendor drivers, PRIME, and switcheroo-control.
+//
+// Design boundaries:
+// - Does NOT replace DRM/KMS, PRIME, Mesa DRI_PRIME, vendor offload, or switcheroo-control.
+// - Does NOT export global GPU environment variables or mutate drivers/modules/ACLs.
+// - Does NOT claim arbitrary CPU workloads (e.g., JS/DOM/layout) can be offloaded to GPU.
+// - Keeps inventory (Layer A) cheap/sysfs-based and validation probes (Layer B/C)
+//   bounded, optional, and decoupled from the single-threaded X11 event loop.
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cerrno>
+#include <chrono>
+#include <csignal>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <dirent.h>
+#include <fcntl.h>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <map>
+#include <optional>
+#include <poll.h>
+#include <sstream>
+#include <string>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <utility>
+#include <vector>
+
+
+namespace xlight::graphics {
+
+enum class CapabilityState {
+    Supported, Available, Validated, Failed, Unknown, NotApplicable, NotTested
+};
+
+inline const char* to_string(CapabilityState s) {
+    switch (s) {
+        case CapabilityState::Supported:     return "supported";
+        case CapabilityState::Available:     return "available";
+        case CapabilityState::Validated:     return "validated";
+        case CapabilityState::Failed:        return "failed";
+        case CapabilityState::Unknown:       return "unknown";
+        case CapabilityState::NotApplicable: return "not_applicable";
+        case CapabilityState::NotTested:     return "not_tested";
+    }
+    return "unknown";
+}
+
+enum class ProbeStatus {
+    NotRun, Succeeded, Failed, TimedOut, ToolMissing, Inconclusive
+};
+
+inline const char* to_string(ProbeStatus s) {
+    switch (s) {
+        case ProbeStatus::NotRun:       return "not_run";
+        case ProbeStatus::Succeeded:    return "succeeded";
+        case ProbeStatus::Failed:       return "failed";
+        case ProbeStatus::TimedOut:     return "timed_out";
+        case ProbeStatus::ToolMissing:  return "tool_missing";
+        case ProbeStatus::Inconclusive: return "inconclusive";
+    }
+    return "not_run";
+}
+
+enum class DriverFamily {
+    Unknown, IntelMesa, AmdMesa, NouveauMesa, NvidiaProprietary,
+    NvidiaLegacyProprietary, NvidiaProprietaryUnknown, VmVirt, Software, Other
+};
+
+inline const char* to_string(DriverFamily f) {
+    switch (f) {
+        case DriverFamily::Unknown:                 return "unknown";
+        case DriverFamily::IntelMesa:               return "intel_mesa";
+        case DriverFamily::AmdMesa:                 return "amd_mesa";
+        case DriverFamily::NouveauMesa:             return "nouveau_mesa";
+        case DriverFamily::NvidiaProprietary:       return "nvidia_proprietary";
+        case DriverFamily::NvidiaLegacyProprietary: return "nvidia_legacy_proprietary";
+        case DriverFamily::NvidiaProprietaryUnknown: return "nvidia_proprietary_unknown";
+        case DriverFamily::VmVirt:                  return "vm_virtual";
+        case DriverFamily::Software:                return "software";
+        case DriverFamily::Other:                   return "other";
+    }
+    return "unknown";
+}
+
+enum class OffloadMethod {
+    SystemDefault, SwitcherooControl, MesaDriPrime, NvidiaPrimeOffload, Unsupported
+};
+
+inline const char* to_string(OffloadMethod m) {
+    switch (m) {
+        case OffloadMethod::SystemDefault:      return "system_default";
+        case OffloadMethod::SwitcherooControl:  return "switcheroo_control";
+        case OffloadMethod::MesaDriPrime:       return "mesa_dri_prime";
+        case OffloadMethod::NvidiaPrimeOffload: return "nvidia_prime_offload";
+        case OffloadMethod::Unsupported:        return "unsupported";
+    }
+    return "unsupported";
+}
+
+namespace detail {
+
+inline std::string trim(const std::string& s) {
+    size_t start = 0;
+    while (start < s.size() && std::isspace(static_cast<unsigned char>(s[start]))) ++start;
+    size_t end = s.size();
+    while (end > start && std::isspace(static_cast<unsigned char>(s[end - 1]))) --end;
+    return s.substr(start, end - start);
+}
+
+inline std::string to_lower(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+inline std::string read_small_file(const std::filesystem::path& p, size_t max_bytes = 4096) {
+    std::ifstream ifs(p);
+    if (!ifs) return {};
+    std::string out;
+    out.resize(max_bytes);
+    ifs.read(&out[0], static_cast<std::streamsize>(max_bytes));
+    out.resize(static_cast<size_t>(ifs.gcount()));
+    return trim(out);
+}
+
+inline std::string read_symlink_basename(const std::filesystem::path& link_path) {
+    std::error_code ec;
+    if (!std::filesystem::is_symlink(link_path, ec)) return {};
+    auto target = std::filesystem::read_symlink(link_path, ec);
+    if (ec) return {};
+    return target.filename().string();
+}
+
+inline std::string strip_hex_prefix(std::string s) {
+    s = to_lower(trim(s));
+    if (s.rfind("0x", 0) == 0) s = s.substr(2);
+    return s;
+}
+
+inline std::string iso_timestamp_now() {
+    std::time_t now = std::time(nullptr);
+    std::tm utc{};
+    gmtime_r(&now, &utc);
+    char buf[32]{};
+    std::strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%SZ", &utc);
+    return std::string(buf);
+}
+
+inline std::string cap_excerpt(const std::string& s, size_t max_bytes = 2048) {
+    if (s.size() <= max_bytes) return s;
+    return s.substr(0, max_bytes) + "\n...[truncated]";
+}
+
+inline bool is_software_renderer_string(const std::string& lower_text) {
+    return lower_text.find("llvmpipe") != std::string::npos ||
+           lower_text.find("softpipe") != std::string::npos ||
+           lower_text.find("swrast") != std::string::npos ||
+           lower_text.find("lavapipe") != std::string::npos ||
+           lower_text.find("swiftshader") != std::string::npos;
+}
+
+inline std::string pci_to_dri_prime_token(const std::string& pci_addr, bool vulkan_single_device = false) {
+    std::string out = "pci-";
+    out.reserve(pci_addr.size() + 6);
+    for (char c : pci_addr) {
+        if (c == ':' || c == '.') out.push_back('_');
+        else out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+    }
+    if (vulkan_single_device) out.push_back('!');
+    return out;
+}
+
+inline bool is_valid_pci_address(const std::string& addr) {
+    if (addr.size() != 12) return false;
+    auto is_hex = [](char c) { return std::isxdigit(static_cast<unsigned char>(c)) != 0; };
+    for (size_t i = 0; i < addr.size(); ++i) {
+        if (i == 4 || i == 7) { if (addr[i] != ':') return false; }
+        else if (i == 10)     { if (addr[i] != '.') return false; }
+        else if (!is_hex(addr[i])) return false;
+    }
+    return true;
+}
+
+inline std::optional<int> parse_major_version(const std::string& ver) {
+    std::string t = trim(ver);
+    size_t i = 0;
+    while (i < t.size() && std::isdigit(static_cast<unsigned char>(t[i]))) ++i;
+    if (i == 0) return std::nullopt;
+    try { return std::stoi(t.substr(0, i)); }
+    catch (...) { return std::nullopt; }
+}
+
+} // namespace detail
+
+struct ProbeEvidence {
+    std::string probe_command;
+    std::string timestamp;
+    std::string target_pci_address;
+    ProbeStatus status = ProbeStatus::NotRun;
+    int exit_code = -1;
+    std::string excerpt;
+    std::string message;
+};
+
+struct CapabilityRecord {
+    std::string name;
+    CapabilityState state = CapabilityState::NotTested;
+    bool is_software = false;
+    std::string detail;
+    std::vector<std::string> items;
+    ProbeEvidence evidence;
+};
+
+struct DrmNodeInfo {
+    std::string node_name;
+    std::string dev_path;
+    std::string sysfs_path;
+    bool is_render_node = false;
+    bool node_exists = false;
+    bool readable = false;
+    bool writable = false;
+    std::vector<std::string> connected_connectors;
+};
+
+struct GpuDevice {
+    std::string pci_address, vendor_id, device_id, subsystem_vendor_id, subsystem_device_id;
+    std::string pci_class, model_name, name_source, bound_driver, driver_version;
+    std::vector<std::string> available_modules;
+    DriverFamily driver_family = DriverFamily::Unknown;
+    std::vector<DrmNodeInfo> drm_nodes;
+    bool drives_display = false;
+    bool render_node_accessible = false;
+    bool has_render_node = false;
+    bool legacy_no_modern_nvidia_offload = false;
+    std::vector<OffloadMethod> supported_offload_methods;
+    std::string offload_reason;
+
+};
+
+struct SwitcherooGpu {
+    unsigned index = 0;
+    std::string name;
+    bool is_default = false;
+    bool is_discrete = false;
+    std::string environment;
+    std::string pci_address;
+};
+
+struct SwitcherooStatus {
+    bool binary_present = false, service_queried = false, service_available = false;
+    bool query_failed = false, has_dual_gpu = false;
+    CapabilityState state = CapabilityState::Unknown;
+    std::string error_message;
+    std::vector<std::string> gpu_names;
+    std::vector<SwitcherooGpu> devices;
+    std::map<std::string, unsigned> gpu_indices;
+};
+
+struct CompositorStatus {
+    bool running = false, vsync_enabled = false;
+    std::string name = "picom", version, config_path, configured_backend;
+    CapabilityState backend_state = CapabilityState::NotTested;
+    std::string note, fallback_guidance;
+    ProbeEvidence evidence;
+};
+
+struct AppGpuPreference {
+    std::string app_id, exec_path, target_pci_address;
+    std::vector<std::string> args;
+    OffloadMethod method = OffloadMethod::SystemDefault;
+    bool vulkan_restrict_device = false;
+};
+
+struct LaunchPlan {
+    bool allowed = true;
+    OffloadMethod effective_method = OffloadMethod::SystemDefault;
+    std::string exec_path, explanation;
+    std::vector<std::string> args;
+    std::map<std::string, std::string> env_overrides;
+};
+
+struct GraphicsReport {
+    std::vector<GpuDevice> gpus;
+    CapabilityRecord active_glx;
+    CapabilityRecord vulkan;
+    CapabilityRecord media_vaapi;
+    SwitcherooStatus switcheroo;
+    CompositorStatus compositor;
+    std::string timestamp;
+    std::string cpu_boundary_note =
+        "GPU acceleration accelerates rendering, rasterization, compositing, supported media "
+        "decode/encode, and compute APIs. It cannot transparently offload arbitrary JavaScript, "
+        "DOM mutation, style calculation, or layout work to the GPU.";
+};
+
+inline DriverFamily classify_driver_family(const std::string& vendor_hex,
+                                           const std::string& /*device_hex*/,
+                                           const std::string& bound_driver,
+                                           const std::string& driver_version = {}) {
+    const std::string v = detail::strip_hex_prefix(vendor_hex);
+    const std::string d = detail::to_lower(detail::trim(bound_driver));
+    if (d.empty()) return DriverFamily::Unknown;
+    if (d == "nvidia" || d == "nvidia-drm") {
+        auto maj = detail::parse_major_version(driver_version);
+        if (!maj) return DriverFamily::NvidiaProprietaryUnknown;
+        return *maj < 435 ? DriverFamily::NvidiaLegacyProprietary
+                          : DriverFamily::NvidiaProprietary;
+    }
+    if (d == "nouveau") return DriverFamily::NouveauMesa;
+    if (d == "i915" || d == "xe") return DriverFamily::IntelMesa;
+    if (d == "amdgpu" || d == "radeon") return DriverFamily::AmdMesa;
+    if (d == "virtio-pci" || d == "virtio_gpu" || d == "vmwgfx" || d == "qxl" || d == "vboxvideo")
+        return DriverFamily::VmVirt;
+    if (d == "simpledrm" || d == "efifb" || d == "vesafb" || d == "llvmpipe")
+        return DriverFamily::Software;
+    if (v == "8086") return DriverFamily::IntelMesa;
+    if (v == "1002") return DriverFamily::AmdMesa;
+    return DriverFamily::Other;
+}
+
+inline std::string vendor_label(const std::string& vendor_hex) {
+    const std::string v = detail::strip_hex_prefix(vendor_hex);
+    if (v == "8086") return "Intel";
+    if (v == "1002") return "AMD";
+    if (v == "10de") return "NVIDIA";
+    if (v == "1af4") return "Red Hat/VirtIO";
+    if (v == "15ad") return "VMware";
+    if (v == "1234") return "QEMU";
+    return "Vendor " + (v.empty() ? std::string("unknown") : v);
+}
+
+inline bool is_graphics_pci_class(const std::string& raw_class) {
+    std::string c = detail::strip_hex_prefix(raw_class);
+    return c.size() >= 2 && c.rfind("03", 0) == 0;
+}
+
+struct InventoryOptions {
+    std::filesystem::path sysfs_root = "/sys";
+    std::filesystem::path dev_dri_root = "/dev/dri";
+    std::function<std::array<bool, 3>(const std::string&)> access_checker;
+};
+
+inline std::array<bool, 3> default_access_checker(const std::string& dev_path) {
+    struct stat st{};
+    if (::stat(dev_path.c_str(), &st) != 0) return {false, false, false};
+    return {true, ::access(dev_path.c_str(), R_OK) == 0, ::access(dev_path.c_str(), W_OK) == 0};
+}
+
+inline std::vector<GpuDevice> discover_gpus(const InventoryOptions& opts = {}) {
+    std::vector<GpuDevice> gpus;
+    const auto access_fn = opts.access_checker ? opts.access_checker : default_access_checker;
+    const auto pci_dir = opts.sysfs_root / "bus" / "pci" / "devices";
+    std::error_code ec;
+    if (!std::filesystem::exists(pci_dir, ec) || !std::filesystem::is_directory(pci_dir, ec)) return gpus;
+
+    std::map<std::string, size_t> pci_index;
+    std::vector<std::string> entries;
+    for (const auto& entry : std::filesystem::directory_iterator(pci_dir, ec)) {
+        if (ec) break;
+        entries.push_back(entry.path().filename().string());
+    }
+    std::sort(entries.begin(), entries.end());
+
+    for (const auto& pci_addr : entries) {
+        const auto dev_dir = pci_dir / pci_addr;
+        const std::string cls = detail::read_small_file(dev_dir / "class");
+        if (!is_graphics_pci_class(cls)) continue;
+
+        GpuDevice gpu;
+        gpu.pci_address = detail::to_lower(pci_addr);
+        gpu.pci_class = detail::strip_hex_prefix(cls);
+        gpu.vendor_id = detail::strip_hex_prefix(detail::read_small_file(dev_dir / "vendor"));
+        gpu.device_id = detail::strip_hex_prefix(detail::read_small_file(dev_dir / "device"));
+        gpu.subsystem_vendor_id = detail::strip_hex_prefix(detail::read_small_file(dev_dir / "subsystem_vendor"));
+        gpu.subsystem_device_id = detail::strip_hex_prefix(detail::read_small_file(dev_dir / "subsystem_device"));
+        gpu.bound_driver = detail::read_symlink_basename(dev_dir / "driver");
+        if (!gpu.bound_driver.empty()) {
+            gpu.driver_version = detail::read_small_file(opts.sysfs_root / "module" / gpu.bound_driver / "version");
+            gpu.available_modules.push_back(gpu.bound_driver);
+        }
+        gpu.driver_family = classify_driver_family(gpu.vendor_id, gpu.device_id, gpu.bound_driver, gpu.driver_version);
+        gpu.model_name = vendor_label(gpu.vendor_id) + " Graphics [" + gpu.vendor_id + ":" + gpu.device_id + "]";
+        gpu.name_source = "sysfs_ids";
+        if (gpu.vendor_id == "10de") {
+            gpu.legacy_no_modern_nvidia_offload =
+                gpu.driver_family == DriverFamily::NouveauMesa ||
+                gpu.driver_family == DriverFamily::NvidiaLegacyProprietary ||
+                gpu.driver_family == DriverFamily::NvidiaProprietaryUnknown;
+        }
+        pci_index[gpu.pci_address] = gpus.size();
+        gpus.push_back(std::move(gpu));
+    }
+
+    const auto drm_dir = opts.sysfs_root / "class" / "drm";
+    if (std::filesystem::exists(drm_dir, ec) && std::filesystem::is_directory(drm_dir, ec)) {
+        std::vector<std::string> drm_entries;
+        for (const auto& entry : std::filesystem::directory_iterator(drm_dir, ec)) {
+            if (ec) break;
+            drm_entries.push_back(entry.path().filename().string());
+        }
+        std::sort(drm_entries.begin(), drm_entries.end());
+        for (const auto& name : drm_entries) {
+            const bool is_render = (name.rfind("renderD", 0) == 0);
+            const bool is_card = (name.rfind("card", 0) == 0 && name.find('-') == std::string::npos);
+            if (!is_render && !is_card) continue;
+            const auto node_sysfs = drm_dir / name;
+            auto it = pci_index.find(detail::to_lower(detail::read_symlink_basename(node_sysfs / "device")));
+            if (it == pci_index.end()) continue;
+
+            GpuDevice& gpu = gpus[it->second];
+            DrmNodeInfo node;
+            node.node_name = name;
+            node.dev_path = (opts.dev_dri_root / name).string();
+            node.sysfs_path = node_sysfs.string();
+            node.is_render_node = is_render;
+            auto acc = access_fn(node.dev_path);
+            node.node_exists = acc[0]; node.readable = acc[1]; node.writable = acc[2];
+            if (is_render) {
+                gpu.has_render_node = true;
+                if (node.node_exists && node.readable && node.writable) gpu.render_node_accessible = true;
+            }
+            if (is_card) {
+                for (const auto& sub : std::filesystem::directory_iterator(node_sysfs, ec)) {
+                    if (ec) break;
+                    std::string sub_name = sub.path().filename().string();
+                    if (sub_name.rfind(name + "-", 0) != 0) continue;
+                    if (detail::to_lower(detail::read_small_file(sub.path() / "status")) == "connected") {
+                        node.connected_connectors.push_back(sub_name);
+                        gpu.drives_display = true;
+                    }
+                }
+            }
+            gpu.drm_nodes.push_back(std::move(node));
+        }
+    }
+
+    const bool multi_gpu = gpus.size() >= 2;
+    for (auto& g : gpus) {
+        g.supported_offload_methods.clear();
+        if (g.bound_driver.empty()) {
+            g.supported_offload_methods.push_back(OffloadMethod::Unsupported);
+            g.offload_reason = "No kernel graphics driver is currently bound to this device.";
+        } else if (!g.has_render_node || !g.render_node_accessible) {
+            g.supported_offload_methods.push_back(OffloadMethod::Unsupported);
+            g.offload_reason = !g.has_render_node
+                ? "No DRM render node is associated with this GPU; offload is not advertised."
+                : "DRM render node exists but current session lacks read/write access; no automatic group/ACL change performed.";
+        } else if (!multi_gpu) {
+            g.supported_offload_methods.push_back(OffloadMethod::SystemDefault);
+            g.offload_reason = "Single GPU detected; system default applies (offload selection not applicable).";
+        } else if (g.driver_family == DriverFamily::IntelMesa ||
+                   g.driver_family == DriverFamily::AmdMesa ||
+                   g.driver_family == DriverFamily::NouveauMesa) {
+            g.supported_offload_methods.push_back(OffloadMethod::MesaDriPrime);
+            g.offload_reason = (g.driver_family == DriverFamily::NouveauMesa)
+                ? "Mesa DRI_PRIME may be available depending on Nouveau/Mesa support; modern proprietary NVIDIA PRIME Render Offload does not apply."
+                : "Mesa DRI_PRIME (PCI-address syntax) supported for compatible Mesa OpenGL/Vulkan paths.";
+        } else if (g.driver_family == DriverFamily::NvidiaProprietary) {
+            g.supported_offload_methods.push_back(OffloadMethod::NvidiaPrimeOffload);
+            g.offload_reason = "NVIDIA PRIME Render Offload supported on compatible proprietary driver/device generations.";
+        } else if (g.driver_family == DriverFamily::NvidiaLegacyProprietary ||
+                   g.driver_family == DriverFamily::NvidiaProprietaryUnknown) {
+            g.supported_offload_methods.push_back(OffloadMethod::Unsupported);
+            g.offload_reason = g.driver_family == DriverFamily::NvidiaLegacyProprietary
+                ? "Loaded NVIDIA driver is older than 435; modern proprietary PRIME Render Offload is not supported."
+                : "NVIDIA driver version could not be verified; modern PRIME Render Offload is not advertised.";
+        } else {
+            g.supported_offload_methods.push_back(OffloadMethod::Unsupported);
+            g.offload_reason = "No validated offload mechanism available for this driver family.";
+        }
+    }
+    return gpus;
+}
+
+struct ProbeRunResult {
+    ProbeStatus status = ProbeStatus::NotRun;
+    int exit_code = -1;
+    std::string output, error_message;
+};
+
+inline ProbeRunResult run_probe_bounded(const std::vector<std::string>& argv,
+                                        int timeout_ms = 2000,
+                                        size_t max_output_bytes = 65536,
+                                        const std::map<std::string, std::string>& env_overrides = {}) {
+    ProbeRunResult res;
+    if (argv.empty() || argv[0].empty()) {
+        res.status = ProbeStatus::Failed; res.error_message = "Empty probe command"; return res;
+    }
+    int pipefd[2]{-1, -1};
+    if (::pipe(pipefd) != 0) {
+        res.status = ProbeStatus::Failed; res.error_message = "pipe() failed"; return res;
+    }
+    pid_t pid = ::fork();
+    if (pid < 0) {
+        ::close(pipefd[0]); ::close(pipefd[1]);
+        res.status = ProbeStatus::Failed; res.error_message = "fork() failed"; return res;
+    }
+    if (pid == 0) {
+        ::setpgid(0, 0);
+        ::close(pipefd[0]);
+        ::dup2(pipefd[1], STDOUT_FILENO);
+        ::dup2(pipefd[1], STDERR_FILENO);
+        ::close(pipefd[1]);
+        for (const auto& kv : env_overrides) ::setenv(kv.first.c_str(), kv.second.c_str(), 1);
+        std::vector<char*> cargv;
+        cargv.reserve(argv.size() + 1);
+        for (const auto& a : argv) cargv.push_back(const_cast<char*>(a.c_str()));
+        cargv.push_back(nullptr);
+        ::execvp(cargv[0], cargv.data());
+        _exit(errno == ENOENT ? 127 : 126);
+    }
+    ::setpgid(pid, pid);
+    ::close(pipefd[1]);
+    int flags = ::fcntl(pipefd[0], F_GETFL, 0);
+    if (flags >= 0) ::fcntl(pipefd[0], F_SETFL, flags | O_NONBLOCK);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    bool pipe_open = true, timed_out = false, child_exited = false;
+    int wait_status = 0;
+    std::array<char, 4096> buf{};
+    while (pipe_open || !child_exited) {
+        int remaining_ms = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(
+            deadline - std::chrono::steady_clock::now()).count());
+        if (remaining_ms <= 0) { timed_out = true; ::kill(-pid, SIGKILL); break; }
+        if (pipe_open) {
+            struct pollfd pfd{pipefd[0], POLLIN | POLLHUP | POLLERR, 0};
+            if (::poll(&pfd, 1, std::min(remaining_ms, 100)) > 0) {
+                while (true) {
+                    ssize_t n = ::read(pipefd[0], buf.data(), buf.size());
+                    if (n > 0) {
+                        size_t avail = res.output.size() < max_output_bytes ? max_output_bytes - res.output.size() : 0;
+                        if (avail > 0) res.output.append(buf.data(), std::min(avail, static_cast<size_t>(n)));
+                    } else if (n == 0) { pipe_open = false; break; }
+                    else { if (errno == EAGAIN || errno == EWOULDBLOCK) break; pipe_open = false; break; }
+                }
+            }
+        }
+        if (!child_exited && ::waitpid(pid, &wait_status, WNOHANG) == pid) child_exited = true;
+    }
+    ::close(pipefd[0]);
+    if (!child_exited) ::waitpid(pid, &wait_status, 0);
+    if (timed_out) {
+        res.status = ProbeStatus::TimedOut;
+        res.error_message = "Probe exceeded timeout (" + std::to_string(timeout_ms) + " ms) and was terminated.";
+        return res;
+    }
+    if (WIFEXITED(wait_status)) {
+        res.exit_code = WEXITSTATUS(wait_status);
+        if (res.exit_code == 127) {
+            res.status = ProbeStatus::ToolMissing;
+            res.error_message = "Optional diagnostic tool '" + argv[0] + "' is not installed.";
+        } else if (res.exit_code == 0) res.status = ProbeStatus::Succeeded;
+        else { res.status = ProbeStatus::Failed; res.error_message = "Probe exited with code " + std::to_string(res.exit_code); }
+    } else if (WIFSIGNALED(wait_status)) {
+        res.status = ProbeStatus::Failed; res.exit_code = 128 + WTERMSIG(wait_status);
+        res.error_message = "Probe terminated by signal " + std::to_string(WTERMSIG(wait_status));
+    } else res.status = ProbeStatus::Inconclusive;
+    return res;
+}
+
+inline CapabilityRecord parse_glxinfo_output(const ProbeRunResult& run, const std::string& target_pci = {}) {
+    CapabilityRecord rec;
+    rec.name = "OpenGL/GLX";
+    rec.evidence = {"glxinfo -B", detail::iso_timestamp_now(), target_pci, run.status, run.exit_code, detail::cap_excerpt(run.output), run.error_message};
+    if (run.status == ProbeStatus::ToolMissing) { rec.state = CapabilityState::NotTested; rec.detail = "glxinfo not installed (optional diagnostic tool); validation not run."; return rec; }
+    if (run.status == ProbeStatus::TimedOut)    { rec.state = CapabilityState::Failed; rec.detail = "glxinfo timed out."; return rec; }
+    if (run.status != ProbeStatus::Succeeded)   { rec.state = CapabilityState::Failed; rec.detail = "glxinfo failed for active X display."; return rec; }
+    std::string renderer, direct_rendering, line;
+    std::istringstream iss(run.output);
+    while (std::getline(iss, line)) {
+        std::string t = detail::trim(line);
+        if (t.rfind("OpenGL renderer string:", 0) == 0) renderer = detail::trim(t.substr(23));
+        else if (t.rfind("direct rendering:", 0) == 0) direct_rendering = detail::to_lower(detail::trim(t.substr(17)));
+    }
+    if (renderer.empty()) { rec.state = CapabilityState::Unknown; rec.evidence.status = ProbeStatus::Inconclusive; rec.detail = "glxinfo succeeded but did not report an OpenGL renderer string."; return rec; }
+    rec.is_software = detail::is_software_renderer_string(detail::to_lower(renderer));
+    if (rec.is_software) { rec.state = CapabilityState::Validated; rec.detail = "Software rendering active on X display (" + renderer + ")."; }
+    else if (direct_rendering == "no") { rec.state = CapabilityState::Failed; rec.detail = "Indirect rendering only (" + renderer + ")."; }
+    else { rec.state = CapabilityState::Validated; rec.detail = "Hardware GLX context on active X display: " + renderer + " (validates active display context, not every installed GPU)."; }
+    return rec;
+}
+
+inline CapabilityRecord parse_vulkaninfo_output(const ProbeRunResult& run, const std::string& target_pci = {}) {
+    CapabilityRecord rec;
+    rec.name = "Vulkan";
+    rec.evidence = {"vulkaninfo --summary", detail::iso_timestamp_now(), target_pci, run.status, run.exit_code, detail::cap_excerpt(run.output), run.error_message};
+    if (run.status == ProbeStatus::ToolMissing) { rec.state = CapabilityState::NotTested; rec.detail = "vulkaninfo not installed (optional diagnostic tool); validation not run."; return rec; }
+    if (run.status == ProbeStatus::TimedOut)    { rec.state = CapabilityState::Failed; rec.detail = "vulkaninfo timed out."; return rec; }
+    if (run.status != ProbeStatus::Succeeded)   { rec.state = CapabilityState::Failed; rec.detail = "Vulkan loader/ICD initialization failed (loader present does not mean Vulkan works)."; return rec; }
+    std::string low = detail::to_lower(run.output);
+    if (low.find("vk_error_incompatible_driver") != std::string::npos || low.find("failed to find any gpus") != std::string::npos ||
+        low.find("no physical devices") != std::string::npos || low.find("cannot create instance") != std::string::npos) {
+        rec.state = CapabilityState::Failed; rec.detail = "Vulkan loader installed, but no usable ICD or physical device was found."; return rec;
+    }
+    std::istringstream iss(run.output);
+    std::string line; bool all_sw = true; int gpu_count = 0;
+    while (std::getline(iss, line)) {
+        std::string t = detail::trim(line);
+        if (t.rfind("deviceName", 0) == 0) {
+            auto eq = t.find('=');
+            if (eq != std::string::npos) {
+                std::string name = detail::trim(t.substr(eq + 1));
+                rec.items.push_back(name); ++gpu_count;
+                if (!detail::is_software_renderer_string(detail::to_lower(name))) all_sw = false;
+            }
+        }
+    }
+    if (gpu_count == 0) { rec.state = CapabilityState::Failed; rec.detail = "Vulkan reported zero physical devices (loader installed without usable ICD/device)."; return rec; }
+    rec.is_software = all_sw; rec.state = CapabilityState::Validated;
+    rec.detail = all_sw ? ("Only software Vulkan device(s) enumerated (" + std::to_string(gpu_count) + ").")
+                        : ("Vulkan enumerated " + std::to_string(gpu_count) + " device(s).");
+    return rec;
+}
+
+inline CapabilityRecord parse_vainfo_output(const ProbeRunResult& run, const std::string& target_pci = {}) {
+    CapabilityRecord rec;
+    rec.name = "VA-API";
+    rec.evidence = {"vainfo", detail::iso_timestamp_now(), target_pci, run.status, run.exit_code, detail::cap_excerpt(run.output), run.error_message};
+    if (run.status == ProbeStatus::ToolMissing) { rec.state = CapabilityState::NotTested; rec.detail = "vainfo not installed (optional diagnostic tool); media validation not run."; return rec; }
+    if (run.status == ProbeStatus::TimedOut)    { rec.state = CapabilityState::Failed; rec.detail = "vainfo timed out."; return rec; }
+    if (run.status != ProbeStatus::Succeeded)   { rec.state = CapabilityState::Failed; rec.detail = "VA-API initialization failed (graphics support does not imply media decode/encode)."; return rec; }
+    std::istringstream iss(run.output); std::string line;
+    while (std::getline(iss, line)) {
+        std::string t = detail::trim(line);
+        if (t.rfind("VAProfile", 0) == 0 && t.find("VAEntrypoint") != std::string::npos) rec.items.push_back(t);
+    }
+    if (rec.items.empty()) { rec.state = CapabilityState::Unknown; rec.evidence.status = ProbeStatus::Inconclusive; rec.detail = "vainfo exited cleanly but listed no codec profiles."; }
+    else { rec.state = CapabilityState::Validated; rec.detail = "VA-API reported " + std::to_string(rec.items.size()) + " codec/entrypoint capability record(s)."; }
+    return rec;
+}
+
+inline bool vaapi_supports_codec(const CapabilityRecord& vaapi, const std::string& profile_substr) {
+    if (vaapi.state != CapabilityState::Validated) return false;
+    std::string needle = detail::to_lower(profile_substr);
+    for (const auto& item : vaapi.items) if (detail::to_lower(item).find(needle) != std::string::npos) return true;
+    return false;
+}
+
+inline std::string pci_from_dri_prime_environment(const std::string& environment) {
+    const std::string marker = "DRI_PRIME=pci-";
+    const size_t pos = environment.find(marker);
+    if (pos == std::string::npos) return {};
+    const size_t begin = pos + marker.size();
+    const size_t end = environment.find_first_of(" \t", begin);
+    std::string token = environment.substr(begin, end == std::string::npos ? end : end - begin);
+    if (!token.empty() && token.back() == '!') token.pop_back();
+    for (char& c : token) if (c == '_') c = ':';
+    const size_t last_colon = token.rfind(':');
+    if (last_colon != std::string::npos) token[last_colon] = '.';
+    return detail::is_valid_pci_address(token) ? detail::to_lower(token) : std::string();
+}
+
+inline SwitcherooStatus parse_switcherooctl_list_output(const std::string& output,
+                                                         const std::vector<GpuDevice>& gpus) {
+    SwitcherooStatus st;
+    st.binary_present = true;
+    st.service_queried = true;
+    SwitcherooGpu current;
+    bool have_current = false;
+    auto commit = [&]() {
+        if (!have_current) return;
+        if (!current.pci_address.empty()) st.gpu_indices[current.pci_address] = current.index;
+        st.gpu_names.push_back(current.name);
+        st.devices.push_back(current);
+        current = SwitcherooGpu{};
+        have_current = false;
+    };
+    std::istringstream iss(output);
+    std::string line;
+    while (std::getline(iss, line)) {
+        const std::string t = detail::trim(line);
+        if (t.rfind("Device:", 0) == 0) {
+            commit();
+            try { current.index = static_cast<unsigned>(std::stoul(detail::trim(t.substr(7)))); have_current = true; }
+            catch (...) { have_current = false; }
+        } else if (!have_current) continue;
+        else if (t.rfind("Name:", 0) == 0) current.name = detail::trim(t.substr(5));
+        else if (t.rfind("Default:", 0) == 0) current.is_default = detail::to_lower(detail::trim(t.substr(8))) == "yes";
+        else if (t.rfind("Discrete:", 0) == 0) current.is_discrete = detail::to_lower(detail::trim(t.substr(9))) == "yes";
+        else if (t.rfind("Environment:", 0) == 0) {
+            current.environment = detail::trim(t.substr(12));
+            current.pci_address = pci_from_dri_prime_environment(current.environment);
+        }
+    }
+    commit();
+    std::vector<unsigned> unmapped_nvidia;
+    for (const auto& device : st.devices)
+        if (device.pci_address.empty() && device.environment.find("__NV_PRIME_RENDER_OFFLOAD=1") != std::string::npos)
+            unmapped_nvidia.push_back(device.index);
+    std::vector<std::string> nvidia_pci;
+    for (const auto& gpu : gpus)
+        if (gpu.vendor_id == "10de" && gpu.driver_family == DriverFamily::NvidiaProprietary)
+            nvidia_pci.push_back(gpu.pci_address);
+    if (unmapped_nvidia.size() == 1 && nvidia_pci.size() == 1)
+        st.gpu_indices[nvidia_pci.front()] = unmapped_nvidia.front();
+    st.service_available = !st.devices.empty();
+    st.has_dual_gpu = st.devices.size() >= 2;
+    st.state = st.devices.empty() ? CapabilityState::Unknown : CapabilityState::Available;
+    if (st.devices.empty()) st.error_message = "switcherooctl returned no GPU entries.";
+    return st;
+}
+
+inline SwitcherooStatus query_switcheroo_control(const std::vector<GpuDevice>& gpus = {}) {
+    const auto run = run_probe_bounded({"switcherooctl", "list"}, 2000, 32768);
+    if (run.status == ProbeStatus::ToolMissing) {
+        SwitcherooStatus st; st.state = CapabilityState::NotApplicable;
+        st.error_message = "switcherooctl is not installed (optional native integration).";
+        return st;
+    }
+    if (run.status != ProbeStatus::Succeeded) {
+        SwitcherooStatus st; st.binary_present = true; st.service_queried = true;
+        st.query_failed = true; st.state = CapabilityState::Failed;
+        st.error_message = run.error_message.empty() ? "switcherooctl list failed." : run.error_message;
+        return st;
+    }
+    return parse_switcherooctl_list_output(run.output, gpus);
+}
+
+inline CompositorStatus evaluate_picom_config(const std::string& config_text,
+                                              const std::string& config_path,
+                                              bool is_running,
+                                              bool glx_hardware_ok,
+                                              const std::string& version = {}) {
+    CompositorStatus cs; cs.running = is_running; cs.config_path = config_path; cs.version = version;
+    std::istringstream iss(config_text); std::string line;
+    while (std::getline(iss, line)) {
+        std::string t = detail::trim(line);
+        if (t.empty() || t[0] == '#' || t[0] == ';') continue;
+        if (t.rfind("backend", 0) == 0) {
+            auto eq = t.find('=');
+            if (eq != std::string::npos) {
+                std::string val = detail::trim(t.substr(eq + 1));
+                if (!val.empty() && val.back() == ';') val.pop_back();
+                val = detail::trim(val);
+                if (val.size() >= 2 && val.front() == '"' && val.back() == '"') val = val.substr(1, val.size() - 2);
+                cs.configured_backend = detail::to_lower(val);
+            }
+        } else if (t.rfind("vsync", 0) == 0) {
+            cs.vsync_enabled = (detail::to_lower(t).find("true") != std::string::npos);
+        }
+    }
+    if (cs.configured_backend.empty()) { cs.backend_state = CapabilityState::Unknown; cs.note = "Could not determine configured Picom backend from " + config_path + "."; }
+    else if (cs.configured_backend == "glx" && !glx_hardware_ok) {
+        cs.backend_state = CapabilityState::Failed;
+        cs.note = "Picom requests GLX, but hardware GLX validation did not pass on the active display.";
+        cs.fallback_guidance = "Keep a safe fallback (e.g., xrender) tested explicitly; do not assume EGL is universally preferable.";
+    } else if (cs.configured_backend == "glx") {
+        cs.backend_state = CapabilityState::Validated;
+        cs.note = "Picom GLX backend matches validated active display GLX context (compositor rendering is separate from app GPU choice).";
+    } else {
+        cs.backend_state = is_running ? CapabilityState::Available : CapabilityState::NotTested;
+        cs.note = "Picom backend '" + cs.configured_backend + "' configured (compositor rendering is separate from app GPU choice).";
+    }
+    return cs;
+}
+
+inline LaunchPlan build_launch_plan(const AppGpuPreference& pref,
+                                    const std::vector<GpuDevice>& gpus,
+                                    const SwitcherooStatus& switcheroo) {
+    LaunchPlan plan; plan.exec_path = pref.exec_path; plan.args = pref.args;
+    if (pref.method == OffloadMethod::SystemDefault) {
+        plan.allowed = true; plan.explanation = "Using system default GPU selection policy (no environment overrides injected)."; return plan;
+    }
+    if (gpus.size() < 2) {
+        plan.allowed = false; plan.explanation = "Single GPU system detected; offload preference is not applicable. Launch uses system default."; return plan;
+    }
+    const GpuDevice* target = nullptr;
+    for (const auto& g : gpus) {
+        if (!pref.target_pci_address.empty() && detail::to_lower(g.pci_address) == detail::to_lower(pref.target_pci_address)) { target = &g; break; }
+    }
+    if (!target) { plan.allowed = false; plan.effective_method = OffloadMethod::Unsupported; plan.explanation = "Requested target GPU (" + pref.target_pci_address + ") was not found in current inventory."; return plan; }
+    if (!target->has_render_node || !target->render_node_accessible) { plan.allowed = false; plan.effective_method = OffloadMethod::Unsupported; plan.explanation = !target->has_render_node ? "Target GPU has no DRM render node." : "Target GPU render node is not accessible by the current session."; return plan; }
+    if (pref.method == OffloadMethod::SwitcherooControl) {
+        auto it = switcheroo.gpu_indices.find(detail::to_lower(target->pci_address));
+        if (switcheroo.service_available && !switcheroo.query_failed && it != switcheroo.gpu_indices.end()) {
+            plan.allowed = true; plan.effective_method = OffloadMethod::SwitcherooControl;
+            plan.exec_path = "switcherooctl";
+            plan.args = {"launch", "--gpu", std::to_string(it->second), pref.exec_path};
+            for (const auto& a : pref.args) plan.args.push_back(a);
+            plan.explanation = "Launching on the selected GPU through switcherooctl."; return plan;
+        }
+        plan.allowed = false; plan.effective_method = OffloadMethod::Unsupported;
+        plan.explanation = switcheroo.query_failed ? ("switcheroo-control query failed: " + switcheroo.error_message)
+            : "switcheroo-control could not map the requested PCI GPU to a launch index.";
+        return plan;
+    }
+    if (pref.method == OffloadMethod::MesaDriPrime) {
+        bool is_mesa = (target->driver_family == DriverFamily::IntelMesa || target->driver_family == DriverFamily::AmdMesa || target->driver_family == DriverFamily::NouveauMesa);
+        if (!is_mesa || !detail::is_valid_pci_address(target->pci_address)) {
+            plan.allowed = false; plan.effective_method = OffloadMethod::Unsupported;
+            plan.explanation = !is_mesa ? ("Mesa DRI_PRIME is not applicable to non-Mesa driver '" + target->bound_driver + "'.") : "Invalid PCI address for Mesa DRI_PRIME selection.";
+            return plan;
+        }
+        plan.allowed = true; plan.effective_method = OffloadMethod::MesaDriPrime;
+        plan.env_overrides["DRI_PRIME"] = detail::pci_to_dri_prime_token(target->pci_address, pref.vulkan_restrict_device);
+        plan.explanation = "Per-process Mesa DRI_PRIME using stable PCI identity " + target->pci_address + "."; return plan;
+    }
+    if (pref.method == OffloadMethod::NvidiaPrimeOffload) {
+        const size_t nvidia_device_count = static_cast<size_t>(std::count_if(gpus.begin(), gpus.end(),
+            [](const GpuDevice& gpu) { return gpu.vendor_id == "10de"; }));
+        if (target->driver_family != DriverFamily::NvidiaProprietary || nvidia_device_count != 1) {
+            plan.allowed = false; plan.effective_method = OffloadMethod::Unsupported;
+            plan.explanation = target->legacy_no_modern_nvidia_offload
+                ? "Legacy NVIDIA driver or Nouveau detected; modern proprietary NVIDIA PRIME Render Offload is not supported."
+                : (nvidia_device_count > 1
+                    ? "Multiple NVIDIA devices are present; use switcherooctl when it can map the selected PCI device."
+                    : ("NVIDIA PRIME Render Offload requires a verified modern proprietary driver, got '" + target->bound_driver + "'."));
+            return plan;
+        }
+        plan.allowed = true; plan.effective_method = OffloadMethod::NvidiaPrimeOffload;
+        plan.env_overrides["__NV_PRIME_RENDER_OFFLOAD"] = "1";
+        plan.env_overrides["__GLX_VENDOR_LIBRARY_NAME"] = "nvidia";
+        plan.env_overrides["__VK_LAYER_NV_optimus"] = "NVIDIA_only";
+        plan.explanation = "Per-process NVIDIA PRIME Render Offload enabled; the X server must expose a compatible PRIME offload provider."; return plan;
+    }
+    plan.allowed = false; plan.effective_method = OffloadMethod::Unsupported; plan.explanation = "Requested offload method is unsupported."; return plan;
+}
+
+class AppPreferenceStore {
+public:
+    explicit AppPreferenceStore(std::filesystem::path file_path = default_store_path()) : path_(std::move(file_path)) {}
+    static std::filesystem::path default_store_path() {
+        if (const char* xdg = std::getenv("XDG_CONFIG_HOME"); xdg && *xdg) return std::filesystem::path(xdg) / "xlight" / "gpu-preferences.conf";
+        if (const char* home = std::getenv("HOME"); home && *home) return std::filesystem::path(home) / ".config" / "xlight" / "gpu-preferences.conf";
+        return {};
+    }
+    bool load() {
+        entries_.clear(); std::ifstream ifs(path_); if (!ifs) return false;
+        std::string line;
+        while (std::getline(ifs, line)) {
+            std::string t = detail::trim(line);
+            if (t.empty() || t[0] == '#') continue;
+            std::vector<std::string> parts; std::istringstream ss(t); std::string tok;
+            while (std::getline(ss, tok, '|')) parts.push_back(tok);
+            if (parts.size() != 4 || parts[0].empty() || parts[0].find_first_of("\r\n|") != std::string::npos) continue;
+            AppGpuPreference p; p.app_id = parts[0]; p.method = parse_method(parts[1]);
+            p.target_pci_address = detail::to_lower(parts[2]);
+            p.vulkan_restrict_device = (parts[3] == "1");
+            if (p.method == OffloadMethod::SystemDefault || p.method == OffloadMethod::Unsupported) continue;
+            if (!detail::is_valid_pci_address(p.target_pci_address)) continue;
+            entries_[p.app_id] = std::move(p);
+        }
+        return true;
+    }
+    bool save() const {
+        if (path_.empty()) return false;
+        std::error_code ec;
+        if (path_.has_parent_path()) std::filesystem::create_directories(path_.parent_path(), ec);
+        if (ec) return false;
+        const auto tmp = path_.string() + ".tmp." + std::to_string(static_cast<long long>(::getpid()));
+        {
+            std::ofstream ofs(tmp, std::ios::trunc); if (!ofs) return false;
+            ofs << "# Xlight per-application GPU preferences (no global env overrides)\n";
+            for (const auto& kv : entries_) {
+                if (kv.second.method == OffloadMethod::SystemDefault) continue;
+                ofs << kv.second.app_id << "|" << to_string(kv.second.method) << "|"
+                    << kv.second.target_pci_address << "|" << (kv.second.vulkan_restrict_device ? "1" : "0") << "\n";
+            }
+            if (!ofs.good()) { ofs.close(); std::filesystem::remove(tmp, ec); return false; }
+        }
+        ::chmod(tmp.c_str(), 0600);
+        std::filesystem::rename(tmp, path_, ec);
+        const bool renamed = !ec;
+        if (!renamed) { std::error_code cleanup_ec; std::filesystem::remove(tmp, cleanup_ec); }
+        return renamed;
+    }
+    void set(const AppGpuPreference& pref) {
+        if (pref.app_id.empty() || pref.app_id.find_first_of("\r\n|") != std::string::npos) return;
+        if (pref.method == OffloadMethod::SystemDefault) { entries_.erase(pref.app_id); return; }
+        if (pref.method == OffloadMethod::Unsupported) return;
+        if (!detail::is_valid_pci_address(pref.target_pci_address)) return;
+        entries_[pref.app_id] = pref;
+    }
+    void reset(const std::string& app_id) { entries_.erase(app_id); }
+    AppGpuPreference get(const std::string& app_id) const {
+        if (auto it = entries_.find(app_id); it != entries_.end()) return it->second;
+        AppGpuPreference def; def.app_id = app_id; return def;
+    }
+    size_t size() const { return entries_.size(); }
+private:
+    static OffloadMethod parse_method(const std::string& s) {
+        if (s == "switcheroo_control")   return OffloadMethod::SwitcherooControl;
+        if (s == "mesa_dri_prime")       return OffloadMethod::MesaDriPrime;
+        if (s == "nvidia_prime_offload") return OffloadMethod::NvidiaPrimeOffload;
+        if (s == "unsupported")          return OffloadMethod::Unsupported;
+        return OffloadMethod::SystemDefault;
+    }
+    std::filesystem::path path_;
+    std::map<std::string, AppGpuPreference> entries_;
+};
+
+inline std::string build_ui_summary(const GraphicsReport& report) {
+    std::ostringstream out;
+    out << "Graphics Management Summary\nDetected GPUs: " << report.gpus.size() << "\n";
+    for (const auto& g : report.gpus) {
+        out << "- " << g.pci_address << " | " << g.model_name
+            << " | driver: " << (g.bound_driver.empty() ? "unbound" : g.bound_driver)
+            << " (" << to_string(g.driver_family) << ")"
+            << " | connected display: " << (g.drives_display ? "yes" : "no")
+            << " | render-node: " << (!g.has_render_node ? "none" : (g.render_node_accessible ? "accessible" : "permission_denied")) << "\n"
+            << "  Offload: " << g.offload_reason << "\n";
+    }
+    out << "Active X11 GLX: " << to_string(report.active_glx.state)
+        << (report.active_glx.is_software ? " [software]" : "")
+        << (report.active_glx.detail.empty() ? "" : (" — " + report.active_glx.detail)) << "\n"
+        << "Vulkan (session): " << to_string(report.vulkan.state)
+        << (report.vulkan.detail.empty() ? "" : (" — " + report.vulkan.detail)) << "\n"
+        << "VA-API (session): " << to_string(report.media_vaapi.state)
+        << (report.media_vaapi.detail.empty() ? "" : (" — " + report.media_vaapi.detail)) << "\n"
+        << "switcheroo-control: " << to_string(report.switcheroo.state)
+        << (report.switcheroo.query_failed ? " (query failed)" : "") << "\n"
+        << "Compositor (" << report.compositor.name << "): backend="
+        << (report.compositor.configured_backend.empty() ? "unknown" : report.compositor.configured_backend)
+        << " state=" << to_string(report.compositor.backend_state) << "\n"
+        << "Note: " << report.cpu_boundary_note << "\n";
+    return out.str();
+}
+
+} // namespace xlight::graphics

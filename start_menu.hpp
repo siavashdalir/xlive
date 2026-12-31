@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "settings_ui.hpp"
+#include "graphics_manager.hpp"
 #include "sys_utils.hpp"
 #include "wm_types.hpp"
 
@@ -44,13 +45,30 @@ class StartMenuPopup : public PopupBase {
     int hover_row = -1;
     bool hover_gear = false;
 
+    struct GpuMenuOption {
+        std::string label;
+        graphics::AppGpuPreference preference;
+        bool enabled = false;
+    };
+    graphics::AppPreferenceStore gpu_preferences;
+    std::vector<graphics::GpuDevice> gpu_devices;
+    graphics::SwitcherooStatus switcheroo_status;
+    std::vector<GpuMenuOption> gpu_options;
+    std::vector<ui::Rect> gpu_option_rects;
+    ui::Rect gpu_menu_rect{};
+    bool gpu_menu_open = false;
+    int gpu_context_app = -1;
+    int hover_gpu_option = -1;
+    std::string launch_notice;
+    std::shared_ptr<int> lifetime = std::make_shared<int>(0);
+
     fw::InputBox search;
     SettingsView settings;
     ui::Rect r_search{}, r_gear{};
 
 public:
     StartMenuPopup() {
-        search.set_placeholder("Search installed apps...");
+        search.set_placeholder("Search apps (right-click for GPU)...");
         search.on_change = [this](const std::string&) {
             scroll_y = 0;
             rebuild_rows();
@@ -67,6 +85,7 @@ public:
     std::function<void()> on_open_settings;
 
     ~StartMenuPopup() override {
+        lifetime.reset();
         close();
         free_app_icons();
     }
@@ -100,6 +119,19 @@ public:
             else close();
         }
         ensure_apps_loaded();
+        gpu_preferences.load();
+        gpu_devices = graphics::discover_gpus();
+        switcheroo_status = graphics::SwitcherooStatus{};
+        gpu_menu_open = false;
+        gpu_context_app = -1;
+        launch_notice.clear();
+        std::weak_ptr<int> alive = lifetime;
+        wm().async.run("timeout 2s switcherooctl list 2>&1", [this, alive](const std::string& output) {
+            if (alive.expired()) return;
+            switcheroo_status = graphics::parse_switcherooctl_list_output(output, gpu_devices);
+            if (gpu_menu_open) open_gpu_menu(gpu_context_app, gpu_menu_rect.x, gpu_menu_rect.y);
+            if (cv) cv->invalidate_all();
+        });
         in_settings = false;
         settings.reset();
         settings.current_side = side;
@@ -213,9 +245,15 @@ public:
             }
             bool hg = r_gear.contains(x, y);
             int nr = hit_row(x, y);
-            if (hg != hover_gear || nr != hover_row) {
+            int ng = -1;
+            if (gpu_menu_open) {
+                for (size_t i = 0; i < gpu_option_rects.size(); ++i)
+                    if (gpu_option_rects[i].contains(x, y)) { ng = static_cast<int>(i); break; }
+            }
+            if (hg != hover_gear || nr != hover_row || ng != hover_gpu_option) {
                 hover_gear = hg;
                 hover_row = nr;
+                hover_gpu_option = ng;
                 if (cv) cv->invalidate_all();
             }
             return true;
@@ -225,8 +263,8 @@ public:
                 settings.on_motion(-1, -1);
                 return true;
             }
-            if (hover_row != -1 || hover_gear) {
-                hover_row = -1; hover_gear = false;
+            if (hover_row != -1 || hover_gear || hover_gpu_option != -1) {
+                hover_row = -1; hover_gear = false; hover_gpu_option = -1;
                 if (cv) cv->invalidate_all();
             }
             return true;
@@ -247,6 +285,30 @@ public:
             }
             if (in_settings) {
                 settings.handle_xevent(w_, ev);
+                return true;
+            }
+            if (gpu_menu_open) {
+                if (gpu_menu_rect.contains(x, y)) {
+                    if (ev.xbutton.button == Button1) {
+                        for (size_t i = 0; i < gpu_option_rects.size(); ++i) {
+                            if (gpu_option_rects[i].contains(x, y)) {
+                                if (gpu_options[i].enabled) select_gpu_option(static_cast<int>(i));
+                                return true;
+                            }
+                        }
+                    }
+                    return true;
+                }
+                gpu_menu_open = false;
+                gpu_context_app = -1;
+                hover_gpu_option = -1;
+                if (cv) cv->invalidate_all();
+                if (ev.xbutton.button != Button3) return true;
+            }
+            if (ev.xbutton.button == Button3) {
+                int idx = hit_row(x, y);
+                if (idx >= 0 && !rows[(size_t)idx].is_header)
+                    open_gpu_menu(rows[(size_t)idx].app_idx, x, y);
                 return true;
             }
             if (ev.xbutton.button == Button4 || ev.xbutton.button == Button5) {
@@ -328,9 +390,174 @@ private:
         return -1;
     }
 
+    std::string gpu_app_id(const sysutil::AppEntry& app) const {
+        if (app.desktop_id.empty()) return {};
+        return std::string(app.is_user ? "user:" : "system:") + app.desktop_id;
+    }
+
+    std::string build_gpu_launch_command(const graphics::LaunchPlan& plan) const {
+        std::string cmd;
+        if (!plan.env_overrides.empty()) {
+            cmd = "env";
+            for (const auto& kv : plan.env_overrides)
+                cmd += " " + kv.first + "=" + sysutil::shell_quote(kv.second);
+            cmd += " ";
+        }
+        cmd += sysutil::shell_quote(plan.exec_path);
+        for (const auto& arg : plan.args) cmd += " " + sysutil::shell_quote(arg);
+        return cmd;
+    }
+
+    void build_gpu_options() {
+        gpu_options.clear();
+        gpu_option_rects.clear();
+        if (gpu_context_app < 0 || gpu_context_app >= static_cast<int>(all_apps.size())) return;
+        const auto& app = all_apps[static_cast<size_t>(gpu_context_app)];
+        const std::string app_id = gpu_app_id(app);
+
+        GpuMenuOption system;
+        system.label = "System default";
+        system.enabled = true;
+        system.preference.app_id = app_id;
+        system.preference.method = graphics::OffloadMethod::SystemDefault;
+        gpu_options.push_back(system);
+
+        size_t shown_gpus = 0;
+        for (const auto& gpu : gpu_devices) {
+            if (shown_gpus++ >= 10) break;
+            GpuMenuOption option;
+            option.preference.app_id = app_id;
+            option.preference.exec_path = "/bin/sh";
+            option.preference.args = {"-c", app.exec};
+            option.preference.target_pci_address = gpu.pci_address;
+            if (switcheroo_status.gpu_indices.count(gpu.pci_address))
+                option.preference.method = graphics::OffloadMethod::SwitcherooControl;
+            else if (gpu.driver_family == graphics::DriverFamily::IntelMesa ||
+                     gpu.driver_family == graphics::DriverFamily::AmdMesa ||
+                     gpu.driver_family == graphics::DriverFamily::NouveauMesa)
+                option.preference.method = graphics::OffloadMethod::MesaDriPrime;
+            else if (gpu.driver_family == graphics::DriverFamily::NvidiaProprietary)
+                option.preference.method = graphics::OffloadMethod::NvidiaPrimeOffload;
+            else
+                option.preference.method = graphics::OffloadMethod::Unsupported;
+
+            const auto plan = graphics::build_launch_plan(option.preference, gpu_devices, switcheroo_status);
+            option.enabled = plan.allowed;
+            option.label = gpu.model_name + " [" + gpu.pci_address + "]";
+            if (option.preference.method == graphics::OffloadMethod::SwitcherooControl)
+                option.label += " — switcheroo-control";
+            else if (option.preference.method == graphics::OffloadMethod::MesaDriPrime)
+                option.label += " — Mesa PRIME";
+            else if (option.preference.method == graphics::OffloadMethod::NvidiaPrimeOffload)
+                option.label += " — NVIDIA PRIME";
+            else
+                option.label += " — unavailable";
+            if (!option.enabled && option.preference.method != graphics::OffloadMethod::Unsupported)
+                option.label += " (not available)";
+            gpu_options.push_back(std::move(option));
+        }
+        if (gpu_devices.size() > 10) {
+            GpuMenuOption more;
+            more.label = "Additional GPUs omitted";
+            more.enabled = false;
+            gpu_options.push_back(std::move(more));
+        }
+        if (gpu_devices.empty()) {
+            GpuMenuOption none;
+            none.label = "No graphics devices detected";
+            none.enabled = false;
+            gpu_options.push_back(std::move(none));
+        }
+    }
+
+    void open_gpu_menu(int app_idx, int x, int y) {
+        gpu_context_app = app_idx;
+        launch_notice.clear();
+        build_gpu_options();
+        const int menu_w = std::min(350, pw - 16);
+        const int header_h = 28, option_h = 29;
+        const int menu_h = header_h + option_h * static_cast<int>(gpu_options.size()) + 8;
+        const int list_h = ph - SEARCH_BAR_H - 4;
+        const int mx = std::clamp(x, 8, std::max(8, pw - menu_w - 8));
+        const int my = std::clamp(y, 4, std::max(4, list_h - menu_h - 4));
+        gpu_menu_rect = {mx, my, menu_w, menu_h};
+        gpu_option_rects.clear();
+        for (size_t i = 0; i < gpu_options.size(); ++i)
+            gpu_option_rects.push_back({mx + 5, my + header_h + static_cast<int>(i) * option_h,
+                                        menu_w - 10, option_h});
+        gpu_menu_open = true;
+        hover_gpu_option = -1;
+        if (cv) cv->invalidate_all();
+    }
+
+    void select_gpu_option(int option_idx) {
+        if (option_idx < 0 || option_idx >= static_cast<int>(gpu_options.size()) ||
+            gpu_context_app < 0 || gpu_context_app >= static_cast<int>(all_apps.size())) return;
+        const auto& app = all_apps[static_cast<size_t>(gpu_context_app)];
+        const std::string app_id = gpu_app_id(app);
+        if (app_id.empty()) {
+            launch_notice = "This application has no stable desktop-file ID.";
+            gpu_menu_open = false;
+            if (cv) cv->invalidate_all();
+            return;
+        }
+        const auto option = gpu_options[static_cast<size_t>(option_idx)];
+        if (option.preference.method == graphics::OffloadMethod::SystemDefault)
+            gpu_preferences.reset(app_id);
+        else
+            gpu_preferences.set(option.preference);
+        if (!gpu_preferences.save()) {
+            launch_notice = "Could not save the per-application GPU preference.";
+            gpu_menu_open = false;
+            if (cv) cv->invalidate_all();
+            return;
+        }
+        gpu_menu_open = false;
+        launch_notice.clear();
+        launch_app(gpu_context_app);
+    }
+
+    void draw_gpu_menu(cairo_t* cr) {
+        if (!gpu_menu_open) return;
+        fw::Cairo c(cr);
+        c.fill_stroke_rounded_rect(gpu_menu_rect.x, gpu_menu_rect.y, gpu_menu_rect.w, gpu_menu_rect.h,
+                                   7, theme::title_inactive, theme::border_inactive, 1.0);
+        c.text(gpu_menu_rect.x + 12, gpu_menu_rect.y + 19, "Launch using GPU", 11.0, theme::text_active, true);
+        for (size_t i = 0; i < gpu_option_rects.size(); ++i) {
+            const auto& r = gpu_option_rects[i];
+            if (static_cast<int>(i) == hover_gpu_option)
+                c.fill_rounded_rect(r.x + 2, r.y + 2, r.w - 4, r.h - 4, 4, theme::title_active);
+            cairo_save(cr);
+            cairo_rectangle(cr, r.x + 6, r.y + 2, r.w - 12, r.h - 4);
+            cairo_clip(cr);
+            c.text(r.x + 8, r.y + 19, gpu_options[i].label, 9.4,
+                   gpu_options[i].enabled ? theme::text_active : theme::text_inactive,
+                   gpu_options[i].enabled && i == 0);
+            cairo_restore(cr);
+        }
+    }
+
     void launch_app(int app_idx) {
         if (app_idx < 0 || app_idx >= (int)all_apps.size()) return;
-        std::string cmd = all_apps[(size_t)app_idx].exec;
+        launch_notice.clear();
+        const auto& app = all_apps[(size_t)app_idx];
+        std::string cmd = app.exec;
+        const std::string app_id = gpu_app_id(app);
+        if (!app_id.empty()) {
+            auto pref = gpu_preferences.get(app_id);
+            if (pref.method != graphics::OffloadMethod::SystemDefault) {
+                pref.exec_path = "/bin/sh";
+                pref.args = {"-c", app.exec};
+                const auto plan = graphics::build_launch_plan(pref, gpu_devices, switcheroo_status);
+                if (!plan.allowed) {
+                    launch_notice = "GPU preference unavailable: " + plan.explanation;
+                    gpu_menu_open = false;
+                    if (cv) cv->invalidate_all();
+                    return;
+                }
+                cmd = build_gpu_launch_command(plan);
+            }
+        }
         wm().close_popup(this);
         if (wm().spawn) wm().spawn(cmd.c_str());
     }
@@ -408,5 +635,12 @@ private:
                                        : theme::active_tokens().surface_card);
         SettingsView::draw_gear_icon(cr, r_gear.x + 16, r_gear.y + 16, 8.0,
                                      hover_gear ? theme::text_active : theme::text_inactive);
+
+        if (!launch_notice.empty()) {
+            const int ny = std::max(4, list_h - 32);
+            c.fill_rounded_rect(8, ny, pw - 16, 26, 5, theme::btn_neutral);
+            c.text(14, ny + 17, launch_notice, 9.0, theme::text_active, false);
+        }
+        draw_gpu_menu(cr);
     }
 };
