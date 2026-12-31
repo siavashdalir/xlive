@@ -25,6 +25,10 @@ static fs::path temp_dir() {
 static GpuDevice make_gpu(const std::string& pci, const std::string& vendor,
                           DriverFamily family) {
     GpuDevice g; g.pci_address=pci; g.vendor_id=vendor; g.driver_family=family;
+    if (family == DriverFamily::IntelMesa) g.bound_driver = "i915";
+    else if (family == DriverFamily::AmdMesa) g.bound_driver = "amdgpu";
+    else if (family == DriverFamily::NouveauMesa) g.bound_driver = "nouveau";
+    else if (family == DriverFamily::NvidiaProprietary || family == DriverFamily::NvidiaLegacyProprietary) g.bound_driver = "nvidia";
     g.has_render_node=true; g.render_node_accessible=true; return g;
 }
 
