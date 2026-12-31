@@ -575,9 +575,10 @@ inline CapabilityRecord parse_glxinfo_output(const ProbeRunResult& run, const st
     CapabilityRecord rec;
     rec.name = "OpenGL/GLX";
     rec.evidence = {"glxinfo -B", detail::iso_timestamp_now(), target_pci, run.status, run.exit_code, detail::cap_excerpt(run.output), run.error_message};
-    if (run.status == ProbeStatus::ToolMissing) { rec.state = CapabilityState::NotTested; rec.detail = "glxinfo not installed (optional diagnostic tool); validation not run."; return rec; }
-    if (run.status == ProbeStatus::TimedOut)    { rec.state = CapabilityState::Failed; rec.detail = "glxinfo timed out."; return rec; }
-    if (run.status != ProbeStatus::Succeeded)   { rec.state = CapabilityState::Failed; rec.detail = "glxinfo failed for active X display."; return rec; }
+    if (run.status == ProbeStatus::ToolMissing || run.status == ProbeStatus::NotRun) { rec.state = CapabilityState::NotTested; rec.detail = "glxinfo was not available for this optional diagnostic; validation not run."; return rec; }
+    if (run.status == ProbeStatus::TimedOut) { rec.state = CapabilityState::Failed; rec.detail = "glxinfo timed out."; return rec; }
+    if (run.status == ProbeStatus::Inconclusive) { rec.state = CapabilityState::Unknown; rec.evidence.status = ProbeStatus::Inconclusive; rec.detail = run.error_message.empty() ? "glxinfo probe could not be bounded or its result was inconclusive." : run.error_message; return rec; }
+    if (run.status != ProbeStatus::Succeeded) { rec.state = CapabilityState::Failed; rec.detail = "glxinfo failed for active X display."; return rec; }
     std::string renderer, direct_rendering, line;
     std::istringstream iss(run.output);
     while (std::getline(iss, line)) {
@@ -597,9 +598,10 @@ inline CapabilityRecord parse_vulkaninfo_output(const ProbeRunResult& run, const
     CapabilityRecord rec;
     rec.name = "Vulkan";
     rec.evidence = {"vulkaninfo --summary", detail::iso_timestamp_now(), target_pci, run.status, run.exit_code, detail::cap_excerpt(run.output), run.error_message};
-    if (run.status == ProbeStatus::ToolMissing) { rec.state = CapabilityState::NotTested; rec.detail = "vulkaninfo not installed (optional diagnostic tool); validation not run."; return rec; }
-    if (run.status == ProbeStatus::TimedOut)    { rec.state = CapabilityState::Failed; rec.detail = "vulkaninfo timed out."; return rec; }
-    if (run.status != ProbeStatus::Succeeded)   { rec.state = CapabilityState::Failed; rec.detail = "Vulkan loader/ICD initialization failed (loader present does not mean Vulkan works)."; return rec; }
+    if (run.status == ProbeStatus::ToolMissing || run.status == ProbeStatus::NotRun) { rec.state = CapabilityState::NotTested; rec.detail = "vulkaninfo was not available for this optional diagnostic; validation not run."; return rec; }
+    if (run.status == ProbeStatus::TimedOut) { rec.state = CapabilityState::Failed; rec.detail = "vulkaninfo timed out."; return rec; }
+    if (run.status == ProbeStatus::Inconclusive) { rec.state = CapabilityState::Unknown; rec.evidence.status = ProbeStatus::Inconclusive; rec.detail = run.error_message.empty() ? "Vulkan probe could not be bounded or its result was inconclusive." : run.error_message; return rec; }
+    if (run.status != ProbeStatus::Succeeded) { rec.state = CapabilityState::Failed; rec.detail = "Vulkan loader/ICD initialization failed (loader present does not mean Vulkan works)."; return rec; }
     std::string low = detail::to_lower(run.output);
     if (low.find("vk_error_incompatible_driver") != std::string::npos || low.find("failed to find any gpus") != std::string::npos ||
         low.find("no physical devices") != std::string::npos || low.find("cannot create instance") != std::string::npos) {
@@ -629,9 +631,10 @@ inline CapabilityRecord parse_vainfo_output(const ProbeRunResult& run, const std
     CapabilityRecord rec;
     rec.name = "VA-API";
     rec.evidence = {"vainfo", detail::iso_timestamp_now(), target_pci, run.status, run.exit_code, detail::cap_excerpt(run.output), run.error_message};
-    if (run.status == ProbeStatus::ToolMissing) { rec.state = CapabilityState::NotTested; rec.detail = "vainfo not installed (optional diagnostic tool); media validation not run."; return rec; }
-    if (run.status == ProbeStatus::TimedOut)    { rec.state = CapabilityState::Failed; rec.detail = "vainfo timed out."; return rec; }
-    if (run.status != ProbeStatus::Succeeded)   { rec.state = CapabilityState::Failed; rec.detail = "VA-API initialization failed (graphics support does not imply media decode/encode)."; return rec; }
+    if (run.status == ProbeStatus::ToolMissing || run.status == ProbeStatus::NotRun) { rec.state = CapabilityState::NotTested; rec.detail = "vainfo was not available for this optional diagnostic; media validation not run."; return rec; }
+    if (run.status == ProbeStatus::TimedOut) { rec.state = CapabilityState::Failed; rec.detail = "vainfo timed out."; return rec; }
+    if (run.status == ProbeStatus::Inconclusive) { rec.state = CapabilityState::Unknown; rec.evidence.status = ProbeStatus::Inconclusive; rec.detail = run.error_message.empty() ? "VA-API probe could not be bounded or its result was inconclusive." : run.error_message; return rec; }
+    if (run.status != ProbeStatus::Succeeded) { rec.state = CapabilityState::Failed; rec.detail = "VA-API initialization failed (graphics support does not imply media decode/encode)."; return rec; }
     std::istringstream iss(run.output); std::string line;
     while (std::getline(iss, line)) {
         std::string t = detail::trim(line);
@@ -725,13 +728,14 @@ inline ProbeRunResult make_shell_probe_result(const std::string& raw) {
     const std::string code_str = detail::trim(raw.substr(pos + marker.size()));
     char* endp = nullptr;
     const long code = std::strtol(code_str.c_str(), &endp, 10);
-    if (code_str.empty() || endp == code_str.c_str() || *endp != '\0') {
+    if (code_str.empty() || endp == code_str.c_str() || *endp != '\0' || code < 0 || code > 255) {
         res.status = ProbeStatus::Inconclusive;
         res.error_message = "Probe emitted an invalid exit status marker."; return res;
     }
     res.exit_code = static_cast<int>(code);
     if (res.exit_code == 0) res.status = ProbeStatus::Succeeded;
     else if (res.exit_code == 127) { res.status = ProbeStatus::ToolMissing; res.error_message = "Optional diagnostic tool is not installed."; }
+    else if (res.exit_code == 125) { res.status = ProbeStatus::Inconclusive; res.error_message = "Probe was skipped because the timeout utility is unavailable; no unbounded diagnostic was started."; }
     else if (res.exit_code == 124 || res.exit_code == 137) { res.status = ProbeStatus::TimedOut; res.error_message = "Probe timed out and was terminated."; }
     else { res.status = ProbeStatus::Failed; res.error_message = "Probe exited with code " + std::to_string(res.exit_code); }
     return res;
