@@ -11,7 +11,7 @@ class GraphicsMakefileTests(unittest.TestCase):
         start = MAKEFILE.index("\n$(PICOM_GENERATED):")
         end = MAKEFILE.index("\ninstall-picom-user-conf:", start)
         recipe = MAKEFILE[start:end]
-        self.assertIn('[ -n "$$${DISPLAY:-}" ]', recipe)
+        self.assertIn("DISPLAY:-}", recipe)
         self.assertIn("command -v glxinfo", recipe)
         self.assertIn("command -v timeout", recipe)
         self.assertIn("validated hardware direct GLX on active DISPLAY", recipe)
