@@ -63,6 +63,7 @@ class NetworkingBootstrapTests(unittest.TestCase):
 
     def test_configures_the_selected_manager_service(self):
         target = networking_target()
+        self.assertIn('[ -n "$service_unit" ]', target)
         for marker in (
             "NetworkManager.service",
             "iwd.service",
