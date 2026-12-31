@@ -67,6 +67,9 @@ jobs:
       - name: Test Start Menu GPU preference launch state
         run: python3 -m unittest discover -s tests -p 'test_start_menu_gcm.py' -v
 
+      - name: Test Settings GCM async probe lifecycle
+        run: python3 -m unittest discover -s tests -p 'test_settings_graphics.py' -v
+
       - name: Test native Linux graphics management
         run: make test-graphics
 
