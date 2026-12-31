@@ -539,6 +539,7 @@ settings_drivers.hpp implements DevicesPanel:
 **Graphics management (graphics_manager.hpp):**
 - PCI GPU inventory is read from /sys/bus/pci/devices; DRM card/render nodes and connected connectors are correlated through /sys/class/drm by PCI address.
 - Connected display ownership is recorded separately from the active GLX renderer; it is never used to infer the default rendering GPU.
+- Per-app offload is advertised only when at least two GPUs have bound drivers and accessible DRM render nodes; render nodes must be character devices. Unknown driver bindings are not guessed to be Mesa from PCI vendor IDs.
 - Active-session GLX, Vulkan, VA-API, and `switcherooctl` checks run asynchronously through `wm().async` with explicit `__XL_EXIT__` status markers: missing tools (`127`), missing timeout utility / skipped bounded probe (`125`, inconclusive), timeouts (`124`/`137`), and other non-zero exits are distinct. Inconclusive probes remain `unknown`, not false failures.
 - `switcherooctl list` is validated through `parse_switcherooctl_probe_result()` before parsing PCI-to-device-index mappings; per-app launch uses `switcherooctl launch --gpu N` when the selected device can be mapped.
 - Mesa per-app offload uses PCI-based DRI_PRIME. Proprietary NVIDIA offload is offered only for a verified modern driver and a single unambiguous NVIDIA target, with the X-server PRIME-provider requirement stated.
