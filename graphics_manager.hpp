@@ -813,7 +813,7 @@ inline LaunchPlan build_launch_plan(const AppGpuPreference& pref,
             plan.explanation = target->legacy_no_modern_nvidia_offload
                 ? "Legacy NVIDIA driver or Nouveau detected; modern proprietary NVIDIA PRIME Render Offload is not supported."
                 : (nvidia_device_count > 1
-                    ? "Multiple proprietary NVIDIA GPUs are present; use switcherooctl when it can map the selected PCI device."
+                    ? "Multiple NVIDIA devices are present; use switcherooctl when it can map the selected PCI device."
                     : ("NVIDIA PRIME Render Offload requires a verified modern proprietary driver, got '" + target->bound_driver + "'."));
             return plan;
         }
