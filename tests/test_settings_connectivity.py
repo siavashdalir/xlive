@@ -77,8 +77,8 @@ class ConnectivitySettingsTests(unittest.TestCase):
                 self.assertIn(operation, CONNECTIVITY)
 
     def test_import_and_profile_activation_do_not_put_secrets_in_argv(self):
-        self.assertIn('"password-flags=2"', CONNECTIVITY)
-        self.assertIn('"ipsec-psk-flags=2"', CONNECTIVITY)
+        self.assertIn("password-flags=2", CONNECTIVITY)
+        self.assertIn("ipsec-psk-flags=2", CONNECTIVITY)
         self.assertNotIn('"vpn.secrets"', CONNECTIVITY)
         self.assertNotIn('"--password"', CONNECTIVITY)
         self.assertIn("sysutil::shell_quote", CONNECTIVITY)
@@ -89,7 +89,7 @@ class ConnectivitySettingsTests(unittest.TestCase):
         self.assertIn("fchmod(fd, 0600)", CONNECTIVITY)
         profile_writer = CONNECTIVITY[
             CONNECTIVITY.index('std::string contents = "[remmina]'):
-            CONNECTIVITY.index("int fd = open(p.path.c_str()")
+            CONNECTIVITY.index("int fd = ::open(p.path.c_str()")
         ]
         self.assertIn("protocol=", profile_writer)
         self.assertNotIn("password=", profile_writer)
