@@ -47,8 +47,24 @@ for tool in glxinfo eglinfo vulkaninfo vainfo clinfo; do
 done
 
 echo "-- Compositor --"
-if command -v pgrep >/dev/null 2>&1 && pgrep -x picom >/dev/null 2>&1; then
-    echo "picom is running"
+uid=$(id -u 2>/dev/null || printf 0)
+picom_running=0
+if command -v pgrep >/dev/null 2>&1; then
+    for pid in $(pgrep -u "$uid" -x picom 2>/dev/null); do
+        if [ -z "${DISPLAY:-}" ]; then
+            picom_running=1
+            break
+        fi
+        if [ -r "/proc/$pid/environ" ] &&
+           tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null |
+               grep -Fxq "DISPLAY=$DISPLAY"; then
+            picom_running=1
+            break
+        fi
+    done
+fi
+if [ "$picom_running" -eq 1 ]; then
+    echo "picom is running for this user/display"
 else
-    echo "picom is not running or process status is unavailable"
+    echo "picom is not running for this user/display or process status is unavailable"
 fi
