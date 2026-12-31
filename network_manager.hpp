@@ -42,6 +42,7 @@ struct SecretRequest {
     std::string setting_name;
     std::string ssid;
     std::vector<std::string> hints;
+    std::string secret_name;
     bool request_new = false;
 };
 using SecretCompletion = std::function<void(bool accepted, std::string secret)>;
@@ -262,31 +263,36 @@ private:
         if (!dbus_message_iter_next(&args)) { send_error(message, "org.freedesktop.NetworkManager.SecretAgent.Error.NoSecrets", "Missing interaction flags."); return; }
         dbus_uint32_t flags = 0; dbus_message_iter_get_basic(&args, &flags);
         const bool request_new = (flags & RequestNew) != 0;
-        if (setting != "802-11-wireless-security" && setting != "802-1x") {
-            send_error(message, "org.freedesktop.NetworkManager.SecretAgent.Error.NoSecrets", "Xlight currently supports WPA personal and 802.1X password requests only."); return;
+        if (setting != "802-11-wireless-security" && setting != "802-1x" && setting != "vpn") {
+            send_error(message, "org.freedesktop.NetworkManager.SecretAgent.Error.NoSecrets", "Xlight does not support this NetworkManager secret type."); return;
         }
-        const std::string key = secret_key(path, setting);
+        const std::string secret_name = setting == "vpn" && !hints.empty() ? hints.front() :
+                                        (setting == "802-1x" ? "password" : "psk");
+        const std::string key = secret_key(path, setting + ":" + secret_name);
         auto saved = session_secrets_.find(key);
-        if (!request_new && saved != session_secrets_.end()) { send_secret_reply(message, setting, saved->second); return; }
+        if (!request_new && saved != session_secrets_.end()) {
+            send_secret_reply(message, setting, secret_name, saved->second); return;
+        }
         if (!(flags & AllowInteraction) || !prompt_) {
             send_error(message, "org.freedesktop.NetworkManager.SecretAgent.Error.NoSecrets", "No session secret is available and NetworkManager did not allow interactive authentication."); return;
         }
         SecretRequest request; request.connection_path = path; request.setting_name = setting;
-        request.ssid = ssid; request.hints = hints; request.request_new = request_new;
+        request.ssid = ssid; request.hints = hints; request.secret_name = secret_name;
+        request.request_new = request_new;
         auto pending = std::make_shared<Pending>();
         pending->call = dbus_message_ref(message); pending->connection_path = path; pending->setting_name = setting;
         pending_.push_back(pending);
         try {
-            prompt_(request, [this, pending, key, setting](bool accepted, std::string secret) {
+            prompt_(request, [this, pending, key, setting, secret_name](bool accepted, std::string secret) {
                 if (!pending || pending->done || !active_) { secure_clear(secret); return; }
                 pending->done = true;
                 if (!accepted || secret.empty()) {
-                    send_error(pending->call, "org.freedesktop.NetworkManager.SecretAgent.Error.UserCanceled", "The Wi-Fi secret request was cancelled.");
+                    send_error(pending->call, "org.freedesktop.NetworkManager.SecretAgent.Error.UserCanceled", "The network credential request was cancelled.");
                 } else {
                     auto& stored = session_secrets_[key];
                     secure_clear(stored);
                     stored = secret; // Session memory only; never written to Xlight preferences or logs.
-                    send_secret_reply(pending->call, setting, stored);
+                    send_secret_reply(pending->call, setting, secret_name, stored);
                 }
                 secure_clear(secret);
                 release_pending(pending);
@@ -337,14 +343,15 @@ private:
         while (dbus_message_iter_get_arg_type(&entry) == DBUS_TYPE_DICT_ENTRY) {
             DBusMessageIter fields; dbus_message_iter_recurse(&entry, &fields);
             const std::string setting = read_string(fields); dbus_message_iter_next(&fields);
-            if (setting == "802-11-wireless-security" || setting == "802-1x") {
+            if (setting == "802-11-wireless-security" || setting == "802-1x" || setting == "vpn") {
                 DBusMessageIter kv; dbus_message_iter_recurse(&fields, &kv);
                 while (dbus_message_iter_get_arg_type(&kv) == DBUS_TYPE_DICT_ENTRY) {
                     DBusMessageIter parts; dbus_message_iter_recurse(&kv, &parts);
                     const std::string key = read_string(parts); dbus_message_iter_next(&parts);
                     std::string value;
-                    if ((key == "psk" || key == "password") && variant_string(parts, value) && !value.empty()) {
-                        auto& stored = session_secrets_[secret_key(path, setting)];
+                    if ((key == "psk" || key == "password" || setting == "vpn") &&
+                        variant_string(parts, value) && !value.empty()) {
+                        auto& stored = session_secrets_[secret_key(path, setting + ":" + key)];
                         secure_clear(stored);
                         stored = value;
                     }
@@ -390,7 +397,8 @@ private:
         const char* v = value.c_str(); dbus_message_iter_append_basic(&variant, DBUS_TYPE_STRING, &v);
         dbus_message_iter_close_container(&entry, &variant); dbus_message_iter_close_container(&array, &entry);
     }
-    void send_secret_reply(DBusMessage* call, const std::string& setting, const std::string& secret) {
+    void send_secret_reply(DBusMessage* call, const std::string& setting,
+                           const std::string& secret_name, const std::string& secret) {
         if (!connection_ || !call) return;
         DBusMessage* reply = dbus_message_new_method_return(call);
         if (!reply) return;
@@ -400,7 +408,8 @@ private:
         dbus_message_iter_open_container(&outer, DBUS_TYPE_DICT_ENTRY, nullptr, &entry);
         const char* sname = setting.c_str(); dbus_message_iter_append_basic(&entry, DBUS_TYPE_STRING, &sname);
         dbus_message_iter_open_container(&entry, DBUS_TYPE_ARRAY, "{sv}", &setting_dict);
-        append_string_variant(setting_dict, setting == "802-1x" ? "password" : "psk", secret);
+        append_string_variant(setting_dict, setting == "vpn" ? secret_name.c_str() :
+                              (setting == "802-1x" ? "password" : "psk"), secret);
         dbus_message_iter_close_container(&entry, &setting_dict);
         dbus_message_iter_close_container(&outer, &entry);
         dbus_message_iter_close_container(&root, &outer);
@@ -614,3 +623,4 @@ private:
 };
 
 } // namespace xlight::network
+
