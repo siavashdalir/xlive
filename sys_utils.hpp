@@ -281,6 +281,7 @@ struct AppEntry {
     bool is_user = false;
     cairo_surface_t* icon = nullptr;
     std::string desktop_id;
+    bool prefers_non_default_gpu = false;
 };
 
 inline std::string clean_exec(std::string ex) {
@@ -338,7 +339,7 @@ inline void scan_desktop_dir(const std::string& dir, bool is_user, std::vector<A
         std::ifstream f(dir + "/" + fn);
         if (!f) continue;
 
-        bool in_entry = false, hidden = false;
+        bool in_entry = false, hidden = false, prefers_dgpu = false;
         std::string type, name, exec, wm_class, icon;
         std::string line;
         while (std::getline(f, line)) {
@@ -355,10 +356,12 @@ inline void scan_desktop_dir(const std::string& dir, bool is_user, std::vector<A
             else if (k == "Exec" && exec.empty()) exec = clean_exec(v);
             else if (k == "Icon" && icon.empty()) icon = v;
             else if (k == "StartupWMClass") wm_class = v;
-            else if ((k == "NoDisplay" || k == "Hidden") && v == "true") hidden = true;
+            else if ((k == "NoDisplay" || k == "Hidden") && lower_str(v) == "true") hidden = true;
+            else if ((k == "PrefersNonDefaultGPU" || k == "X-KDE-RunOnDiscreteGpu") &&
+                     lower_str(v) == "true") prefers_dgpu = true;
         }
         if (!hidden && type == "Application" && !name.empty() && !exec.empty()) {
-            out.push_back({name, exec, wm_class, icon, is_user, nullptr, fn});
+            out.push_back({name, exec, wm_class, icon, is_user, nullptr, fn, prefers_dgpu});
         }
     }
     closedir(d);

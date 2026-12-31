@@ -39,7 +39,8 @@ HEADERS := anim.hpp ui.hpp widgets.hpp widgets_controls.hpp wm_types.hpp sys_uti
            popup_lang.hpp popup_network.hpp popup_bluetooth.hpp popup_task_item.hpp \
            popup_task_group.hpp popup_task_actions.hpp taskbar.hpp theme.hpp explorer_types.hpp explorer_ops.hpp popup_explorer_ctx.hpp \
            explorer_dnd.hpp file_explorer.hpp service_process.hpp display_manager.hpp \
-           network_manager.hpp privilege.hpp phase_b_runtime.hpp graphics_manager.hpp
+           network_manager.hpp privilege.hpp phase_b_runtime.hpp graphics_manager.hpp \
+           gpu_launcher.hpp settings_graphics.hpp
 
 EXPLORER_HEADERS := anim.hpp ui.hpp widgets.hpp wm_types.hpp sys_utils.hpp \
                     language.hpp framework.hpp theme.hpp explorer_types.hpp explorer_ops.hpp \
@@ -67,7 +68,7 @@ PORTAL_SESSION_FILE := $(PORTAL_SESSION_DIR)/xlight.desktop
 all: ensure-build-deps
 	$(MAKE) --no-print-directory all-build
 
-all-build: ensure-build-deps ensure-fonts ensure-sqlite ensure-7zip ensure-screenshot ensure-bluetooth ensure-networking ensure-audio ensure-connectivity languages.sqlite3 xlight ensure-dbus xlight-files xlight-gtk-picker.so ensure-picom $(PICOM_GENERATED) install-picom-user-conf install-user-desktop
+all-build: ensure-build-deps ensure-fonts ensure-sqlite ensure-7zip ensure-screenshot ensure-bluetooth ensure-networking ensure-audio ensure-connectivity languages.sqlite3 xlight xlight-gpu-launch ensure-dbus xlight-files xlight-gtk-picker.so ensure-picom $(PICOM_GENERATED) install-picom-user-conf install-user-desktop
 
 xlight: xlight.cpp $(HEADERS) languages.sqlite3 | ensure-build-deps ensure-fonts ensure-sqlite ensure-screenshot ensure-dbus ensure-bluetooth ensure-networking ensure-audio ensure-connectivity
 	$(MAKE) --no-print-directory xlight-build
@@ -471,6 +472,9 @@ ensure-gtk3-picker-build-deps:
 		fi; \
 	fi
 
+xlight-gpu-launch: xlight_gpu_launch.cpp graphics_manager.hpp gpu_launcher.hpp | ensure-build-deps
+	$(CXX) $(CXXFLAGS) -o xlight-gpu-launch xlight_gpu_launch.cpp
+
 xlight-files: ensure-build-deps ensure-7zip ensure-dbus ensure-sqlite languages.sqlite3 xlight_files.cpp $(EXPLORER_HEADERS)
 	$(MAKE) --no-print-directory xlight-files-build
 
@@ -502,31 +506,12 @@ ensure-picom:
 		fi; \
 	fi
 
-$(PICOM_GENERATED): $(PICOM_TEMPLATE) ensure-picom
-	@BACKEND="xrender"; REASON="safe fallback"; \
-	REQ_BACKEND="$${XLIGHT_PICOM_BACKEND:-}"; \
-	if [ -n "$$REQ_BACKEND" ]; then \
-		case "$$REQ_BACKEND" in \
-			xrender|glx) BACKEND="$$REQ_BACKEND"; REASON="XLIGHT_PICOM_BACKEND override" ;; \
-			egl) if picom --help 2>&1 | grep -qw "egl"; then BACKEND="egl"; REASON="XLIGHT_PICOM_BACKEND override"; else echo "WARNING: installed picom does not advertise EGL; falling back to xrender." >&2; BACKEND="xrender"; REASON="EGL not advertised by installed picom"; fi ;; \
-			*) echo "WARNING: ignoring unknown XLIGHT_PICOM_BACKEND='$$REQ_BACKEND'; continuing auto-detection." >&2; REQ_BACKEND="" ;; \
-		esac; \
-	fi; \
-	if [ -z "$$REQ_BACKEND" ]; then \
-		HAS_RENDER=0; ls /dev/dri/renderD* >/dev/null 2>&1 && HAS_RENDER=1; \
-		if [ "$$HAS_RENDER" -eq 0 ]; then BACKEND="xrender"; REASON="no /dev/dri/renderD* node"; \
-		elif [ -n "$${DISPLAY:-}" ] && command -v glxinfo >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then \
-			GLX_OUT="$$(timeout 3s glxinfo -B 2>/dev/null)"; GLX_RC=$$?; \
-			if [ "$$GLX_RC" -ne 0 ]; then BACKEND="xrender"; REASON="glxinfo failed or timed out"; \
-			elif echo "$$GLX_OUT" | grep -qiE "llvmpipe|softpipe|swrast|lavapipe|swiftshader"; then BACKEND="xrender"; REASON="glxinfo reported software renderer"; \
-			elif echo "$$GLX_OUT" | grep -qi "direct rendering:[[:space:]]*yes" && echo "$$GLX_OUT" | grep -qi "OpenGL renderer string:[[:space:]]*[^[:space:]]"; then BACKEND="glx"; REASON="validated hardware direct GLX on active DISPLAY"; \
-			else BACKEND="xrender"; REASON="glxinfo did not confirm direct hardware GLX"; fi; \
-		else BACKEND="xrender"; REASON="active DISPLAY, glxinfo, or timeout unavailable; GLX runtime unvalidated"; fi; \
-	fi; \
-	PICOM_MAJOR=$$(picom --version 2>/dev/null | sed -nE 's/.*v?([0-9]+)\..*/\1/p' | head -n1); PICOM_MAJOR=$${PICOM_MAJOR:-0}; \
-	echo "Selected picom backend: $$BACKEND ($$REASON; picom major version: $$PICOM_MAJOR)"; \
-	if [ "$$PICOM_MAJOR" -ge 12 ]; then sed -E "s|^backend[[:space:]]*=.*|backend = \"$$BACKEND\";|" $(PICOM_TEMPLATE) > $@; \
-	else echo "Note: picom < 12 detected; stripping v12+ minimize/restore animations."; sed -E -e "s|^backend[[:space:]]*=.*|backend = \"$$BACKEND\";|" -e "/^#@ANIM_BEGIN/,/^#@ANIM_END/d" $(PICOM_TEMPLATE) > $@; fi
+$(PICOM_GENERATED): $(PICOM_TEMPLATE) scripts/select-picom-backend.sh ensure-picom
+	@BACKEND="$(sh scripts/select-picom-backend.sh --print --verbose)"; \
+	PICOM_MAJOR=$(picom --version 2>/dev/null | sed -nE 's/.*v?([0-9]+)\..*/\1/p' | head -n1); PICOM_MAJOR=${PICOM_MAJOR:-0}; \
+	echo "Selected picom backend: $BACKEND (picom major version: $PICOM_MAJOR)"; \
+	if [ "$PICOM_MAJOR" -ge 12 ]; then sed -E "s|^backend[[:space:]]*=.*|backend = \"$BACKEND\";|" $(PICOM_TEMPLATE) > $@; \
+	else echo "Note: picom < 12 detected; stripping v12+ minimize/restore animations."; sed -E -e "s|^backend[[:space:]]*=.*|backend = \"$BACKEND\";|" -e "/^#@ANIM_BEGIN/,/^#@ANIM_END/d" $(PICOM_TEMPLATE) > $@; fi
 
 install-picom-user-conf: $(PICOM_GENERATED)
 	@if [ "$$(id -u)" -eq 0 ]; then \
@@ -582,11 +567,14 @@ install-binaries: build-as-user
 	install -d /usr/local/share/xlight
 	install -Dm644 languages.sqlite3 /usr/local/share/xlight/languages.sqlite3
 	install -Dm755 xlight /usr/local/bin/xlight
+	install -Dm755 xlight-gpu-launch /usr/local/bin/xlight-gpu-launch
 	install -Dm755 xlight-files /usr/local/bin/xlight-files
 	install -Dm644 xlight-files.desktop /usr/local/share/applications/xlight-files.desktop
 	@if [ -f "$(USER_APPS_DIR)/xlight-files.desktop" ]; then install -Dm644 xlight-files.desktop "$(USER_APPS_DIR)/xlight-files.desktop"; fi
 	@if pkg-config --exists dbus-1 2>/dev/null; then install -d /usr/local/share/dbus-1/services; printf "[D-BUS Service]\nName=org.freedesktop.FileManager1\nExec=/usr/local/bin/xlight-files --dbus-service\n" > /usr/local/share/dbus-1/services/org.freedesktop.FileManager1.service; fi
 	install -Dm644 $(PICOM_GENERATED) /etc/xdg/picom.conf
+	install -Dm644 $(PICOM_TEMPLATE) /usr/local/share/xlight/picom.conf
+	install -Dm755 scripts/select-picom-backend.sh /usr/local/lib/xlight/select-picom-backend.sh
 
 # The portal frontend and GTK backend are runtime components, not C++ link
 # dependencies. Install them automatically as part of `sudo make install`.
@@ -708,7 +696,7 @@ diagnose-file-picker: install-file-picker
 	@echo "=========================================================================="
 
 clean:
-	rm -f xlight xlight-files xlight-gtk-picker.so gtk3-picker-smoke $(PICOM_GENERATED)
+	rm -f xlight xlight-gpu-launch xlight-files xlight-gtk-picker.so gtk3-picker-smoke $(PICOM_GENERATED)
 
 .PHONY: all all-build ensure-build-deps ensure-fonts ensure-7zip ensure-bluetooth ensure-networking ensure-audio ensure-connectivity ensure-sqlite ensure-dbus ensure-picom ensure-file-portal-runtime ensure-gtk3-picker-build-deps \
         install-picom-user-conf install-user-desktop build-as-user install-binaries \
@@ -729,3 +717,6 @@ test-graphics:
 	$(CXX) -std=c++17 -Wall -Wextra -Wpedantic -Werror -I. tests/test_graphics_manager.cpp -o /tmp/xlight-graphics-manager-test
 	/tmp/xlight-graphics-manager-test
 	rm -f /tmp/xlight-graphics-manager-test
+	@if command -v python3 >/dev/null 2>&1; then \
+		python3 -m unittest tests/test_gpu_routing.py tests/test_start_menu_gcm.py tests/test_settings_graphics.py tests/test_makefile_gcm.py; \
+	fi

@@ -34,6 +34,7 @@
 
 #include "alt_tab.hpp"
 #include "file_explorer.hpp"
+#include "gpu_launcher.hpp"
 #include "shortcuts.hpp"
 #include "taskbar.hpp"
 #include "widgets.hpp"
@@ -1736,6 +1737,27 @@ int main(int argc, char** argv) {
     load_placements();
     setup_signals(); setup_atoms(); setup_cursors(); setup_ewmh(); setup_keys(); setup_svg_icons();
     setup_wm_bridge();
+    {
+        auto& gpu_cache = xlight::graphics::launcher::cached_gpu_state();
+        gpu_cache.refresh_local();
+        const size_t usable_gpus = static_cast<size_t>(std::count_if(
+            gpu_cache.gpus.begin(), gpu_cache.gpus.end(),
+            [](const xlight::graphics::GpuDevice& g) {
+                return !g.bound_driver.empty() && g.has_render_node && g.render_node_accessible;
+            }));
+        if (usable_gpus >= 2) {
+            const auto gen = ++gpu_cache.generation;
+            wm().async.run(
+                "if command -v switcherooctl >/dev/null 2>&1; then if command -v timeout >/dev/null 2>&1; then timeout 2s switcherooctl list 2>&1; else (exit 125); fi; else (exit 127); fi; printf '\\n__XL_EXIT__:%d\\n' $?",
+                [gen](const std::string& out) {
+                    auto& cache = xlight::graphics::launcher::cached_gpu_state();
+                    if (gen != cache.generation) return;
+                    cache.switcheroo = xlight::graphics::parse_switcherooctl_probe_result(
+                        xlight::graphics::make_shell_probe_result(out), cache.gpus);
+                    xlight::graphics::apply_switcheroo_roles(cache.gpus, cache.switcheroo);
+                });
+        }
+    }
     taskbar.init();
     xsettings::manager().start(dpy);
     if (!theme::preferences().wallpaper_path.empty()) {

@@ -1696,9 +1696,12 @@ private:
             activate_task_frame(members.front());
             return;
         }
-        // A pinned item without a live window launches its configured command.
-        if (item.pinned && !item.exec.empty() && wm().spawn)
-            wm().spawn(item.exec.c_str());
+        // A pinned item without a live window launches through Xlight's per-app GPU wrapper.
+        if (item.pinned && !item.exec.empty() && wm().spawn) {
+            const std::string cmd =
+                xlight::graphics::launcher::wrap_shell_command_with_gpu_launcher(item.exec);
+            wm().spawn(cmd.c_str());
+        }
     }
 
     // ---- Drawing

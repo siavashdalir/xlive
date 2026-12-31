@@ -47,4 +47,9 @@ if [ -x "$_SCRIPT_DIR/xlight-files" ] &&
     fi
 fi
 
+if [ -r "$_SCRIPT_DIR/scripts/select-picom-backend.sh" ]; then
+    sh "$_SCRIPT_DIR/scripts/select-picom-backend.sh" --apply \
+        --template "$_SCRIPT_DIR/picom.conf" || \
+        printf '%s\n' "xlight-session-dev: runtime picom backend check skipped." >&2
+fi
 xlight_session_run "$_SCRIPT_DIR/xlight" "$@"

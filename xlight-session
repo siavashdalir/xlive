@@ -8,4 +8,9 @@ if [ ! -r "$_COMMON" ]; then
     exit 1
 fi
 . "$_COMMON"
+if [ -r /usr/local/lib/xlight/select-picom-backend.sh ]; then
+    sh /usr/local/lib/xlight/select-picom-backend.sh --apply \
+        --template /usr/local/share/xlight/picom.conf || \
+        printf '%s\n' "xlight-session: runtime picom backend check skipped." >&2
+fi
 xlight_session_run /usr/local/bin/xlight "$@"

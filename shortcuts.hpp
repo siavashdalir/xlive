@@ -19,6 +19,7 @@
 #include <utility>
 #include <vector>
 
+#include "gpu_launcher.hpp"
 #include "sys_utils.hpp"
 #include "wm_types.hpp"
 
@@ -851,11 +852,24 @@ public:
         case ActionId::LockScreen:
         case ActionId::ScreenshotFull:
         case ActionId::ScreenshotArea:
-        case ActionId::LaunchTerminal:
+            if (!e.command.empty() && api.spawn) api.spawn(e.command.c_str());
+            break;
         case ActionId::LaunchBrowser:
+            if (!e.command.empty() && api.spawn) {
+                const std::string cmd = (e.command == "xdg-open https://")
+                    ? xlight::graphics::launcher::wrap_argv_with_gpu_launcher({"xdg-open", "https://"})
+                    : xlight::graphics::launcher::wrap_shell_command_with_gpu_launcher(e.command);
+                api.spawn(cmd.c_str());
+            }
+            break;
+        case ActionId::LaunchTerminal:
         case ActionId::LaunchCalculator:
         case ActionId::CustomCommand:
-            if (!e.command.empty() && api.spawn) api.spawn(e.command.c_str());
+            if (!e.command.empty() && api.spawn) {
+                const std::string cmd =
+                    xlight::graphics::launcher::wrap_shell_command_with_gpu_launcher(e.command);
+                api.spawn(cmd.c_str());
+            }
             break;
         case ActionId::LaunchFiles:
             if (!api.spawn) break;

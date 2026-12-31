@@ -1,3 +1,4 @@
+#include "gpu_launcher.hpp"
 #include "graphics_manager.hpp"
 
 #include <cassert>
@@ -213,6 +214,96 @@ int main() {
     auto closed_output=run_probe_bounded({"/bin/sh","-c","exec 1>&- 2>&-; sleep 0.1"},1000);
     assert(closed_output.status==ProbeStatus::Succeeded);
     assert(std::chrono::steady_clock::now()-before<std::chrono::seconds(2));
+    // Allowlisted switcheroo-control Environment parsing rejects unsafe keys.
+    const auto parsed_env = parse_switcheroo_env_vars(
+        "DRI_PRIME=pci-0000_01_00_0 VK_LOADER_DRIVERS_SELECT=*radeon* LD_PRELOAD=/tmp/evil.so PATH=/tmp");
+    assert(parsed_env.size()==2);
+    assert(parsed_env.at("DRI_PRIME")=="pci-0000_01_00_0");
+    assert(parsed_env.at("VK_LOADER_DRIVERS_SELECT")=="*radeon*");
+    assert(parsed_env.count("LD_PRELOAD")==0 && parsed_env.count("PATH")==0);
+
+    // switcherooctl without Discrete: keeps is_discrete_reported unset (Ubuntu 24.04 behavior).
+    SwitcherooStatus no_disc_sw=parse_switcherooctl_list_output(list,mesa);
+    assert(!no_disc_sw.devices[0].is_discrete_reported.has_value());
+    assert(no_disc_sw.devices[1].is_discrete_reported.has_value() && *no_disc_sw.devices[1].is_discrete_reported);
+    std::vector<GpuDevice> role_gpus=mesa;
+    apply_switcheroo_roles(role_gpus,no_disc_sw);
+    assert(role_gpus[0].role==GpuRole::Unknown);
+    assert(role_gpus[1].role==GpuRole::Discrete && role_gpus[1].role_source=="switcheroo_control");
+
+    // Unmapped NVIDIA device gets explicit Discrete: role via gpu_indices mapping.
+    const std::string nv_roles =
+        "Device: 0\n Name: Intel\n Default: yes\n Discrete: no\n Environment: DRI_PRIME=pci-0000_00_02_0\n\n"
+        "Device: 1\n Name: NVIDIA\n Default: no\n Discrete: yes\n Environment: __NV_PRIME_RENDER_OFFLOAD=1\n";
+    std::vector<GpuDevice> nv_pair=one_nvidia;
+    SwitcherooStatus nv_sw=parse_switcherooctl_list_output(nv_roles,nv_pair);
+    apply_switcheroo_roles(nv_pair,nv_sw);
+    assert(nv_pair[0].role==GpuRole::Integrated && nv_pair[1].role==GpuRole::Discrete);
+
+    // Precedence: pinned System default beats PrefersNonDefaultGPU and HighPerformance policy.
+    AppGpuPreference pinned_def; pinned_def.app_id="chrome.desktop"; pinned_def.method=OffloadMethod::SystemDefault;
+    LaunchPlan eff=build_effective_launch_plan(
+        pinned_def, true, DefaultGpuPolicy::HighPerformance, {}, nv_pair, nv_sw, "/usr/bin/chrome", {});
+    assert(eff.allowed && eff.effective_method==OffloadMethod::SystemDefault);
+    assert(eff.decision_source=="per_app_pinned_default");
+
+    // Laptop: PrefersNonDefaultGPU picks unambiguous Discrete GPU.
+    eff=build_effective_launch_plan(
+        std::nullopt, true, DefaultGpuPolicy::SystemDefault, {}, nv_pair, nv_sw, "/usr/bin/app", {});
+    assert(eff.allowed && eff.effective_method==OffloadMethod::SwitcherooControl);
+    assert(eff.target_pci_address=="0000:01:00.0" && eff.decision_source=="desktop_hint");
+
+    // Desktop tower safety (KDE Bug 480797): monitor on dGPU stays on dGPU instead of inverting to iGPU.
+    std::vector<GpuDevice> tower=nv_pair;
+    tower[0].is_boot_vga=false; tower[1].is_boot_vga=true;
+    SwitcherooStatus tower_sw=nv_sw;
+    tower_sw.devices[0].is_default=false; tower_sw.devices[1].is_default=true;
+    eff=build_effective_launch_plan(
+        std::nullopt, true, DefaultGpuPolicy::SystemDefault, {}, tower, tower_sw, "/usr/bin/game", {});
+    assert(eff.allowed && eff.effective_method==OffloadMethod::SystemDefault);
+    assert(eff.decision_source=="desktop_hint_already_default");
+
+    // PowerSaving on desktop tower offloads to Integrated GPU.
+    eff=build_effective_launch_plan(
+        std::nullopt, false, DefaultGpuPolicy::PowerSaving, {}, tower, tower_sw, "/usr/bin/browser", {});
+    assert(eff.allowed && eff.effective_method==OffloadMethod::SwitcherooControl);
+    assert(eff.target_pci_address=="0000:00:02.0" && eff.decision_source=="default_policy");
+
+    // Direct fallback when switcheroo-control is unavailable on Mesa hybrid system.
+    AppGpuPreference sw_pref; sw_pref.app_id="app.desktop";
+    sw_pref.method=OffloadMethod::SwitcherooControl; sw_pref.target_pci_address="0000:01:00.0";
+    eff=build_effective_launch_plan(
+        sw_pref, false, DefaultGpuPolicy::SystemDefault, {}, mesa, SwitcherooStatus{}, "/usr/bin/app", {}, true);
+    assert(eff.allowed && eff.effective_method==OffloadMethod::MesaDriPrime);
+    assert(eff.env_overrides.at("DRI_PRIME")=="pci-0000_01_00_0");
+    assert(eff.decision_source=="per_app_override_direct_fallback");
+
+    // Single-GPU machine ignores HighPerformance default policy safely.
+    eff=build_effective_launch_plan(
+        std::nullopt, true, DefaultGpuPolicy::HighPerformance, {}, one_usable, {}, "/usr/bin/app", {});
+    assert(eff.allowed && eff.effective_method==OffloadMethod::SystemDefault);
+    assert(eff.decision_source=="single_gpu");
+
+    // AppPreferenceStore persists default_policy + pinned default cleanly.
+    const fs::path pol_path=root/"config/xlight/gpu-policy.conf";
+    AppPreferenceStore pol_store(pol_path);
+    pol_store.set_default_policy(DefaultGpuPolicy::SpecificGpu,"0000:01:00.0");
+    pol_store.set_pinned_default("system:google-chrome.desktop");
+    assert(pol_store.save());
+    AppPreferenceStore pol_loaded(pol_path);
+    assert(pol_loaded.load());
+    assert(pol_loaded.default_policy()==DefaultGpuPolicy::SpecificGpu);
+    assert(pol_loaded.default_policy_pci()=="0000:01:00.0");
+    assert(pol_loaded.has_override("system:google-chrome.desktop"));
+    assert(pol_loaded.get("system:google-chrome.desktop").method==OffloadMethod::SystemDefault);
+    pol_loaded.reset("system:google-chrome.desktop");
+    assert(!pol_loaded.has_override("system:google-chrome.desktop"));
+
+    // Desktop Exec field-code expansion preserves quoted targets without shell.
+    const auto argv=launcher::expand_desktop_exec_argv("/usr/bin/google-chrome --new-window %U",
+                                                       {"https://example.com"});
+    assert(argv.size()==3 && argv[0]=="/usr/bin/google-chrome" && argv[2]=="https://example.com");
+
     fs::remove_all(root);
     std::cout<<"ALL GRAPHICS MANAGEMENT TESTS PASSED\n";
 }

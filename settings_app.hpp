@@ -24,10 +24,11 @@ class SettingsApp {
     ui::Rect search_rect_{};
     static constexpr int rail_w = 220;
     struct Nav { const char* title; const char* keywords; int view_page; };
-    static const std::array<Nav,15>& nav() {
-        static const std::array<Nav,15> v{{
+    static const std::array<Nav,16>& nav() {
+        static const std::array<Nav,16> v{{
             {"Time, Region & Language", "time date clock timezone time zone region locale language startup defaults", 3},
             {"Displays", "monitor resolution refresh rate brightness night light", -1},
+            {"Graphics & GPU", "gpu graphics prime offload discrete integrated vulkan glx vaapi picom", 8},
             {"Appearance & Personalization", "theme light dark automatic high contrast accent wallpaper icons cursor fonts", 1},
             {"Network & Internet", "wifi wired vpn l2tp ipsec openvpn wireguard ikev2 openconnect proxy hotspot", 6},
             {"Remote Desktop", "rdp remote desktop vnc remmina tigervnc server connection", 7},

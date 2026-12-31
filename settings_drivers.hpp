@@ -984,7 +984,7 @@ if [ -n "$PM" ]; then
         zypper)         emit_component "Firmware Blobs" "System" "Kernel Hardware Firmware" "kernel-firmware" ;;
     esac
 
-    has_intel_gpu=0; intel_legacy_gpu=0; has_amd_gpu=0; has_nvidia_nouveau=0; gpu_count=0
+    has_intel_gpu=0; has_amd_gpu=0; has_nvidia_nouveau=0; gpu_count=0
     for pdir in /sys/bus/pci/devices/*; do
         [ -d "$pdir" ] || continue
         pcls=$(cat "$pdir/class" 2>/dev/null)
@@ -992,13 +992,8 @@ if [ -n "$PM" ]; then
             0x03*)
                 gpu_count=$((gpu_count + 1))
                 pvid=$(cat "$pdir/vendor" 2>/dev/null)
-                pdid=$(sed 's/^0x//' "$pdir/device" 2>/dev/null | tr 'A-F' 'a-f')
                 if [ "$pvid" = "0x8086" ]; then
                     has_intel_gpu=1
-                    case "$pdid" in
-                        0042|0046|0102|0106|010a|0112|0116|0122|0126|0152|0156|015a|0162|0166|016a|0402|0406|040a|0412|0416|041a|041e|0422|0426|042a|0a02|0a06|0a0a|0a12|0a16|0a1a|0a1e|0a22|0a26|0a2a|0a2e|0c02|0c06|0c0a|0c12|0c16|0c1a|0c22|0c26|0c2a|0d02|0d06|0d0a|0d12|0d16|0d1a|0d22|0d26|0d2a|2a02|2a12|2a42|2e02|2e12|2e22|2e32|2e42|2e92)
-                            intel_legacy_gpu=1 ;;
-                    esac
                 elif [ "$pvid" = "0x1002" ]; then
                     has_amd_gpu=1
                 elif [ "$pvid" = "0x10de" ]; then
@@ -1011,36 +1006,49 @@ if [ -n "$PM" ]; then
     done
 
     if [ "$has_intel_gpu" -eq 1 ]; then
-        if [ "$intel_legacy_gpu" -eq 1 ]; then
-            case "$PM" in
-                apt)
+        intel_prefer_i965=0
+        case "$PM" in
+            apt)
+                if is_pkg_installed "i965-va-driver-shaders" || is_pkg_installed "i965-va-driver"; then
+                    intel_prefer_i965=1
+                elif command -v vainfo >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then
+                    va_out=$(timeout 2s vainfo 2>&1 || true)
+                    if printf '%s' "$va_out" | grep -qiE "iHD.*(failed|unsupported|not support)|vaInitialize failed"; then
+                        intel_prefer_i965=1
+                    fi
+                fi
+                if [ "$intel_prefer_i965" -eq 1 ]; then
                     ipkg="i965-va-driver"
                     if is_pkg_installed "i965-va-driver-shaders" || pkg_exists "i965-va-driver-shaders"; then
                         ipkg="i965-va-driver-shaders"
                     fi
                     emit_component "Onboard GPU VA-API" "GPU" "Intel GPU Video Acceleration (VA-API i965)" "$ipkg"
-                    ;;
-                pacman|dnf|zypper)
-                    emit_component "Onboard GPU VA-API" "GPU" "Intel GPU Video Acceleration (VA-API i965)" "libva-intel-driver"
-                    ;;
-            esac
-        else
-            case "$PM" in
-                apt)
+                else
                     ipkg="intel-media-va-driver"
                     if is_pkg_installed "intel-media-va-driver-non-free" || pkg_exists "intel-media-va-driver-non-free"; then
                         ipkg="intel-media-va-driver-non-free"
                     fi
                     emit_component "Onboard GPU VA-API" "GPU" "Intel GPU Video Acceleration (VA-API iHD)" "$ipkg"
-                    ;;
-                pacman|dnf)
-                    emit_component "Onboard GPU VA-API" "GPU" "Intel GPU Video Acceleration (VA-API iHD)" "intel-media-driver"
-                    ;;
-                zypper)
+                fi
+                ;;
+            pacman|dnf|zypper)
+                if is_pkg_installed "libva-intel-driver"; then
+                    intel_prefer_i965=1
+                elif command -v vainfo >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then
+                    va_out=$(timeout 2s vainfo 2>&1 || true)
+                    if printf '%s' "$va_out" | grep -qiE "iHD.*(failed|unsupported|not support)|vaInitialize failed"; then
+                        intel_prefer_i965=1
+                    fi
+                fi
+                if [ "$intel_prefer_i965" -eq 1 ]; then
+                    emit_component "Onboard GPU VA-API" "GPU" "Intel GPU Video Acceleration (VA-API i965)" "libva-intel-driver"
+                elif [ "$PM" = "zypper" ]; then
                     emit_component "Onboard GPU VA-API" "GPU" "Intel GPU Video Acceleration (VA-API iHD)" "libva-intel-media-driver"
-                    ;;
-            esac
-        fi
+                else
+                    emit_component "Onboard GPU VA-API" "GPU" "Intel GPU Video Acceleration (VA-API iHD)" "intel-media-driver"
+                fi
+                ;;
+        esac
     fi
 
     if [ "$has_amd_gpu" -eq 1 ] || [ "$has_nvidia_nouveau" -eq 1 ]; then

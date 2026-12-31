@@ -8,7 +8,7 @@
 #include <vector>
 
 #include "settings_ui.hpp"
-#include "graphics_manager.hpp"
+#include "gpu_launcher.hpp"
 #include "sys_utils.hpp"
 #include "wm_types.hpp"
 
@@ -122,7 +122,11 @@ public:
         ensure_apps_loaded();
         gpu_preferences.load();
         gpu_devices = xlight::graphics::discover_gpus();
-        switcheroo_status = xlight::graphics::SwitcherooStatus{};
+        auto& gpu_cache = xlight::graphics::launcher::cached_gpu_state();
+        switcheroo_status = gpu_cache.switcheroo;
+        xlight::graphics::apply_switcheroo_roles(gpu_devices, switcheroo_status);
+        gpu_cache.gpus = gpu_devices;
+        gpu_cache.store = gpu_preferences;
         gpu_menu_open = false;
         gpu_context_app = -1;
         launch_notice.clear();
@@ -134,6 +138,10 @@ public:
                 if (alive.expired() || probe_generation != gpu_probe_generation) return;
                 switcheroo_status = xlight::graphics::parse_switcherooctl_probe_result(
                     xlight::graphics::make_shell_probe_result(output), gpu_devices);
+                xlight::graphics::apply_switcheroo_roles(gpu_devices, switcheroo_status);
+                auto& cache = xlight::graphics::launcher::cached_gpu_state();
+                cache.switcheroo = switcheroo_status;
+                cache.gpus = gpu_devices;
                 if (gpu_menu_open) open_gpu_menu(gpu_context_app, gpu_menu_rect.x, gpu_menu_rect.y);
                 if (cv) cv->invalidate_all();
             });
@@ -422,11 +430,17 @@ private:
 
         GpuMenuOption system;
         system.label = "System default";
+        if (gpu_preferences.has_override(app_id) &&
+            gpu_preferences.get(app_id).method == xlight::graphics::OffloadMethod::SystemDefault) {
+            system.label += " (pinned)";
+        }
         system.enabled = true;
         system.preference.app_id = app_id;
         system.preference.method = xlight::graphics::OffloadMethod::SystemDefault;
         gpu_options.push_back(system);
 
+        const std::string active_default_pci =
+            xlight::graphics::find_default_gpu_pci(gpu_devices, switcheroo_status);
         size_t shown_gpus = 0;
         for (const auto& gpu : gpu_devices) {
             if (shown_gpus++ >= 10) break;
@@ -435,22 +449,18 @@ private:
             option.preference.exec_path = "/bin/sh";
             option.preference.args = {"-c", app.exec};
             option.preference.target_pci_address = gpu.pci_address;
-            if (switcheroo_status.gpu_indices.count(gpu.pci_address))
-                option.preference.method = xlight::graphics::OffloadMethod::SwitcherooControl;
-            else if (gpu.driver_family == xlight::graphics::DriverFamily::IntelMesa ||
-                     gpu.driver_family == xlight::graphics::DriverFamily::AmdMesa ||
-                     gpu.driver_family == xlight::graphics::DriverFamily::NouveauMesa)
-                option.preference.method = xlight::graphics::OffloadMethod::MesaDriPrime;
-            else if (gpu.driver_family == xlight::graphics::DriverFamily::NvidiaProprietary)
-                option.preference.method = xlight::graphics::OffloadMethod::NvidiaPrimeOffload;
-            else
-                option.preference.method = xlight::graphics::OffloadMethod::Unsupported;
+            option.preference.method =
+                xlight::graphics::preferred_offload_method_for_gpu(gpu, switcheroo_status);
 
             const auto plan = xlight::graphics::build_launch_plan(option.preference, gpu_devices, switcheroo_status);
             option.enabled = plan.allowed;
             option.label = gpu.model_name + " [" + gpu.pci_address + "]";
+            if (gpu.role != xlight::graphics::GpuRole::Unknown)
+                option.label += std::string(" (") + xlight::graphics::to_string(gpu.role) + ")";
+            if (!active_default_pci.empty() && gpu.pci_address == active_default_pci)
+                option.label += " [default]";
             if (option.preference.method == xlight::graphics::OffloadMethod::SwitcherooControl)
-                option.label += " — switcheroo-control";
+                option.label += " — switcheroo";
             else if (option.preference.method == xlight::graphics::OffloadMethod::MesaDriPrime)
                 option.label += " — Mesa PRIME";
             else if (option.preference.method == xlight::graphics::OffloadMethod::NvidiaPrimeOffload)
@@ -507,16 +517,23 @@ private:
             return;
         }
         const auto option = gpu_options[static_cast<size_t>(option_idx)];
-        if (option.preference.method == xlight::graphics::OffloadMethod::SystemDefault)
-            gpu_preferences.reset(app_id);
-        else
+        if (option.preference.method == xlight::graphics::OffloadMethod::SystemDefault) {
+            if (gpu_preferences.default_policy() != xlight::graphics::DefaultGpuPolicy::SystemDefault ||
+                app.prefers_non_default_gpu) {
+                gpu_preferences.set_pinned_default(app_id);
+            } else {
+                gpu_preferences.reset(app_id);
+            }
+        } else {
             gpu_preferences.set(option.preference);
+        }
         if (!gpu_preferences.save()) {
             launch_notice = "Could not save the per-application GPU preference.";
             gpu_menu_open = false;
             if (cv) cv->invalidate_all();
             return;
         }
+        xlight::graphics::launcher::cached_gpu_state().store = gpu_preferences;
         gpu_menu_open = false;
         launch_notice.clear();
         launch_app(gpu_context_app);
@@ -527,7 +544,14 @@ private:
         fw::Cairo c(cr);
         c.fill_stroke_rounded_rect(gpu_menu_rect.x, gpu_menu_rect.y, gpu_menu_rect.w, gpu_menu_rect.h,
                                    7, theme::title_inactive, theme::border_inactive, 1.0);
-        c.text(gpu_menu_rect.x + 12, gpu_menu_rect.y + 19, "Launch using GPU", 11.0, theme::text_active, true);
+        std::string hdr = "Launch using GPU";
+        if (gpu_context_app >= 0 && gpu_context_app < static_cast<int>(all_apps.size())) {
+            const std::string bin = xlight::graphics::launcher::first_non_env_binary(
+                all_apps[static_cast<size_t>(gpu_context_app)].exec);
+            if (!bin.empty() && xlight::graphics::launcher::is_binary_running_for_user(bin))
+                hdr += " (close app first to switch)";
+        }
+        c.text(gpu_menu_rect.x + 12, gpu_menu_rect.y + 19, hdr, 10.6, theme::text_active, true);
         for (size_t i = 0; i < gpu_option_rects.size(); ++i) {
             const auto& r = gpu_option_rects[i];
             if (static_cast<int>(i) == hover_gpu_option)
@@ -548,28 +572,38 @@ private:
         const auto& app = all_apps[(size_t)app_idx];
         std::string cmd = app.exec;
         const std::string app_id = gpu_app_id(app);
-        if (!app_id.empty()) {
-            auto pref = gpu_preferences.get(app_id);
-            if (pref.method != xlight::graphics::OffloadMethod::SystemDefault) {
-                if (pref.method == xlight::graphics::OffloadMethod::SwitcherooControl &&
-                    switcheroo_status.state == xlight::graphics::CapabilityState::Unknown &&
-                    !switcheroo_status.service_queried && !switcheroo_status.query_failed) {
-                    launch_notice = "GPU availability is still being checked. Try launching this application again in a moment.";
-                    gpu_menu_open = false;
-                    if (cv) cv->invalidate_all();
-                    return;
-                }
-                pref.exec_path = "/bin/sh";
-                pref.args = {"-c", app.exec};
-                const auto plan = xlight::graphics::build_launch_plan(pref, gpu_devices, switcheroo_status);
-                if (!plan.allowed) {
-                    launch_notice = "GPU preference unavailable: " + plan.explanation;
-                    gpu_menu_open = false;
-                    if (cv) cv->invalidate_all();
-                    return;
-                }
-                cmd = build_gpu_launch_command(plan);
+        std::optional<xlight::graphics::AppGpuPreference> explicit_override;
+        if (!app_id.empty()) explicit_override = gpu_preferences.find(app_id);
+        if (explicit_override.has_value()) {
+            const auto& pref = *explicit_override;
+            if (pref.method == xlight::graphics::OffloadMethod::SwitcherooControl &&
+                switcheroo_status.state == xlight::graphics::CapabilityState::Unknown &&
+                !switcheroo_status.service_queried && !switcheroo_status.query_failed) {
+                launch_notice = "GPU availability is still being checked. Try launching this application again in a moment.";
+                gpu_menu_open = false;
+                if (cv) cv->invalidate_all();
+                return;
             }
+        }
+        const auto plan = xlight::graphics::build_effective_launch_plan(
+            explicit_override, app.prefers_non_default_gpu,
+            gpu_preferences.default_policy(), gpu_preferences.default_policy_pci(),
+            gpu_devices, switcheroo_status, "/bin/sh", {"-c", app.exec}, true);
+        if (!plan.allowed) {
+            launch_notice = "GPU preference unavailable: " + plan.explanation;
+            gpu_menu_open = false;
+            if (cv) cv->invalidate_all();
+            return;
+        }
+        if (plan.effective_method != xlight::graphics::OffloadMethod::SystemDefault) {
+            const std::string bin = xlight::graphics::launcher::first_non_env_binary(app.exec);
+            if (!bin.empty() && xlight::graphics::launcher::is_binary_running_for_user(bin)) {
+                std::fprintf(stderr,
+                    "xlight: warning: '%s' is already running; close all windows and relaunch for GPU '%s' to apply.\n",
+                    xlight::graphics::launcher::path_basename_lower(bin).c_str(),
+                    plan.target_pci_address.c_str());
+            }
+            cmd = build_gpu_launch_command(plan);
         }
         wm().close_popup(this);
         if (wm().spawn) wm().spawn(cmd.c_str());

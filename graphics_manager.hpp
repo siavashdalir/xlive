@@ -94,6 +94,40 @@ inline const char* to_string(DriverFamily f) {
     return "unknown";
 }
 
+enum class GpuRole {
+    Unknown, Integrated, Discrete
+};
+
+inline const char* to_string(GpuRole r) {
+    switch (r) {
+        case GpuRole::Unknown:    return "unknown";
+        case GpuRole::Integrated: return "integrated";
+        case GpuRole::Discrete:   return "discrete";
+    }
+    return "unknown";
+}
+
+enum class DefaultGpuPolicy {
+    SystemDefault, PowerSaving, HighPerformance, SpecificGpu
+};
+
+inline const char* to_string(DefaultGpuPolicy p) {
+    switch (p) {
+        case DefaultGpuPolicy::SystemDefault:   return "system_default";
+        case DefaultGpuPolicy::PowerSaving:     return "power_saving";
+        case DefaultGpuPolicy::HighPerformance: return "high_performance";
+        case DefaultGpuPolicy::SpecificGpu:     return "specific_gpu";
+    }
+    return "system_default";
+}
+
+inline DefaultGpuPolicy parse_default_gpu_policy(const std::string& s) {
+    if (s == "power_saving")     return DefaultGpuPolicy::PowerSaving;
+    if (s == "high_performance") return DefaultGpuPolicy::HighPerformance;
+    if (s == "specific_gpu")     return DefaultGpuPolicy::SpecificGpu;
+    return DefaultGpuPolicy::SystemDefault;
+}
+
 enum class OffloadMethod {
     SystemDefault, SwitcherooControl, MesaDriPrime, NvidiaPrimeOffload, Unsupported
 };
@@ -107,6 +141,40 @@ inline const char* to_string(OffloadMethod m) {
         case OffloadMethod::Unsupported:        return "unsupported";
     }
     return "unsupported";
+}
+
+inline bool is_allowed_switcheroo_env_key(const std::string& key) {
+    return key == "DRI_PRIME" ||
+           key == "VK_LOADER_DRIVERS_SELECT" ||
+           key == "VK_ICD_FILENAMES" ||
+           key == "VK_DRIVER_FILES" ||
+           key == "MESA_VK_DEVICE_SELECT" ||
+           key == "__NV_PRIME_RENDER_OFFLOAD" ||
+           key == "__NV_PRIME_RENDER_OFFLOAD_PROVIDER" ||
+           key == "__GLX_VENDOR_LIBRARY_NAME" ||
+           key == "__VK_LAYER_NV_optimus" ||
+           key == "__EGL_VENDOR_LIBRARY_FILENAMES";
+}
+
+inline std::map<std::string, std::string> parse_switcheroo_env_vars(const std::string& environment) {
+    std::map<std::string, std::string> out;
+    std::istringstream iss(environment);
+    std::string token;
+    while (iss >> token) {
+        const size_t eq = token.find('=');
+        if (eq == std::string::npos || eq == 0) continue;
+        std::string key = token.substr(0, eq);
+        if (!is_allowed_switcheroo_env_key(key)) continue;
+        std::string val = token.substr(eq + 1);
+        if (val.size() >= 2 &&
+            ((val.front() == '"' && val.back() == '"') ||
+             (val.front() == '\'' && val.back() == '\''))) {
+            val = val.substr(1, val.size() - 2);
+        }
+        if (val.empty() || val.find_first_of("\r\n\t ") != std::string::npos) continue;
+        out[std::move(key)] = std::move(val);
+    }
+    return out;
 }
 
 namespace detail {
@@ -241,6 +309,9 @@ struct GpuDevice {
     DriverFamily driver_family = DriverFamily::Unknown;
     std::vector<DrmNodeInfo> drm_nodes;
     bool drives_display = false;
+    bool is_boot_vga = false;
+    GpuRole role = GpuRole::Unknown;
+    std::string role_source = "unknown";
     bool render_node_accessible = false;
     bool has_render_node = false;
     bool legacy_no_modern_nvidia_offload = false;
@@ -254,7 +325,9 @@ struct SwitcherooGpu {
     std::string name;
     bool is_default = false;
     bool is_discrete = false;
+    std::optional<bool> is_discrete_reported;
     std::string environment;
+    std::map<std::string, std::string> env_vars;
     std::string pci_address;
 };
 
@@ -290,8 +363,11 @@ struct LaunchPlan {
     bool allowed = true;
     OffloadMethod effective_method = OffloadMethod::SystemDefault;
     std::string exec_path, explanation;
+    std::string target_pci_address;
+    std::string decision_source = "system_default";
     std::vector<std::string> args;
     std::map<std::string, std::string> env_overrides;
+    std::map<std::string, std::string> preview_env;
 };
 
 struct GraphicsReport {
@@ -393,6 +469,17 @@ inline std::vector<GpuDevice> discover_gpus(const InventoryOptions& opts = {}) {
         gpu.driver_family = classify_driver_family(gpu.vendor_id, gpu.device_id, gpu.bound_driver, gpu.driver_version);
         gpu.model_name = vendor_label(gpu.vendor_id) + " Graphics [" + gpu.vendor_id + ":" + gpu.device_id + "]";
         gpu.name_source = "sysfs_ids";
+        gpu.is_boot_vga = (detail::read_small_file(dev_dir / "boot_vga") == "1");
+        if (gpu.pci_class.rfind("0302", 0) == 0) {
+            gpu.role = GpuRole::Discrete;
+            gpu.role_source = "pci_class_3d_controller";
+        } else if (gpu.driver_family == DriverFamily::NvidiaProprietary ||
+                   gpu.driver_family == DriverFamily::NvidiaLegacyProprietary ||
+                   gpu.driver_family == DriverFamily::NvidiaProprietaryUnknown ||
+                   gpu.driver_family == DriverFamily::NouveauMesa) {
+            gpu.role = GpuRole::Discrete;
+            gpu.role_source = "driver_architecture";
+        }
         if (gpu.vendor_id == "10de") {
             gpu.legacy_no_modern_nvidia_offload =
                 gpu.driver_family == DriverFamily::NouveauMesa ||
@@ -768,9 +855,19 @@ inline SwitcherooStatus parse_switcherooctl_list_output(const std::string& outpu
         } else if (!have_current) continue;
         else if (t.rfind("Name:", 0) == 0) current.name = detail::trim(t.substr(5));
         else if (t.rfind("Default:", 0) == 0) current.is_default = detail::to_lower(detail::trim(t.substr(8))) == "yes";
-        else if (t.rfind("Discrete:", 0) == 0) current.is_discrete = detail::to_lower(detail::trim(t.substr(9))) == "yes";
+        else if (t.rfind("Discrete:", 0) == 0) {
+            const std::string dv = detail::to_lower(detail::trim(t.substr(9)));
+            if (dv == "yes" || dv == "true" || dv == "1") {
+                current.is_discrete = true;
+                current.is_discrete_reported = true;
+            } else if (dv == "no" || dv == "false" || dv == "0") {
+                current.is_discrete = false;
+                current.is_discrete_reported = false;
+            }
+        }
         else if (t.rfind("Environment:", 0) == 0) {
             current.environment = detail::trim(t.substr(12));
+            current.env_vars = parse_switcheroo_env_vars(current.environment);
             current.pci_address = pci_from_dri_prime_environment(current.environment);
         }
     }
@@ -790,6 +887,74 @@ inline SwitcherooStatus parse_switcherooctl_list_output(const std::string& outpu
     st.state = st.devices.empty() ? CapabilityState::Unknown : CapabilityState::Available;
     if (st.devices.empty()) st.error_message = "switcherooctl returned no GPU entries.";
     return st;
+}
+
+inline void apply_switcheroo_roles(std::vector<GpuDevice>& gpus,
+                                   const SwitcherooStatus& switcheroo) {
+    for (auto& gpu : gpus) {
+        auto idx_it = switcheroo.gpu_indices.find(detail::to_lower(gpu.pci_address));
+        for (const auto& sw_dev : switcheroo.devices) {
+            const bool matches =
+                (!sw_dev.pci_address.empty() &&
+                 detail::to_lower(sw_dev.pci_address) == detail::to_lower(gpu.pci_address)) ||
+                (idx_it != switcheroo.gpu_indices.end() && sw_dev.index == idx_it->second);
+            if (!matches) continue;
+            if (sw_dev.is_discrete_reported.has_value()) {
+                gpu.role = *sw_dev.is_discrete_reported ? GpuRole::Discrete : GpuRole::Integrated;
+                gpu.role_source = "switcheroo_control";
+            }
+            break;
+        }
+    }
+}
+
+inline std::string find_default_gpu_pci(const std::vector<GpuDevice>& gpus,
+                                        const SwitcherooStatus& switcheroo) {
+    for (const auto& sw_dev : switcheroo.devices) {
+        if (!sw_dev.is_default) continue;
+        if (!sw_dev.pci_address.empty()) return detail::to_lower(sw_dev.pci_address);
+        for (const auto& kv : switcheroo.gpu_indices) {
+            if (kv.second == sw_dev.index) return detail::to_lower(kv.first);
+        }
+    }
+    std::string boot_pci;
+    int boot_count = 0;
+    for (const auto& g : gpus) {
+        if (!g.bound_driver.empty() && g.has_render_node && g.render_node_accessible && g.is_boot_vga) {
+            boot_pci = detail::to_lower(g.pci_address);
+            ++boot_count;
+        }
+    }
+    return boot_count == 1 ? boot_pci : std::string();
+}
+
+inline const GpuDevice* find_unambiguous_gpu_by_role(const std::vector<GpuDevice>& gpus,
+                                                     GpuRole wanted_role) {
+    const GpuDevice* match = nullptr;
+    for (const auto& g : gpus) {
+        if (g.bound_driver.empty() || !g.has_render_node || !g.render_node_accessible) continue;
+        if (g.role != wanted_role) continue;
+        if (match) return nullptr;
+        match = &g;
+    }
+    return match;
+}
+
+inline OffloadMethod preferred_offload_method_for_gpu(const GpuDevice& gpu,
+                                                      const SwitcherooStatus& switcheroo) {
+    if (switcheroo.service_available && !switcheroo.query_failed &&
+        switcheroo.gpu_indices.count(detail::to_lower(gpu.pci_address))) {
+        return OffloadMethod::SwitcherooControl;
+    }
+    if (gpu.driver_family == DriverFamily::IntelMesa ||
+        gpu.driver_family == DriverFamily::AmdMesa ||
+        gpu.driver_family == DriverFamily::NouveauMesa) {
+        return OffloadMethod::MesaDriPrime;
+    }
+    if (gpu.driver_family == DriverFamily::NvidiaProprietary) {
+        return OffloadMethod::NvidiaPrimeOffload;
+    }
+    return OffloadMethod::Unsupported;
 }
 
 inline ProbeRunResult make_shell_probe_result(const std::string& raw) {
@@ -957,10 +1122,17 @@ inline LaunchPlan build_launch_plan(const AppGpuPreference& pref,
         auto it = switcheroo.gpu_indices.find(detail::to_lower(target->pci_address));
         if (switcheroo.service_available && !switcheroo.query_failed && it != switcheroo.gpu_indices.end()) {
             plan.allowed = true; plan.effective_method = OffloadMethod::SwitcherooControl;
+            plan.target_pci_address = target->pci_address;
             plan.exec_path = "switcherooctl";
             plan.args = {"launch", "--gpu", std::to_string(it->second), pref.exec_path};
             for (const auto& a : pref.args) plan.args.push_back(a);
-            plan.explanation = "Launching on the selected GPU through switcherooctl."; return plan;
+            for (const auto& sw_dev : switcheroo.devices) {
+                if (sw_dev.index == it->second) {
+                    plan.preview_env = sw_dev.env_vars;
+                    break;
+                }
+            }
+            plan.explanation = "Launching on GPU " + target->pci_address + " through switcherooctl."; return plan;
         }
         plan.allowed = false; plan.effective_method = OffloadMethod::Unsupported;
         plan.explanation = switcheroo.query_failed ? ("switcheroo-control query failed: " + switcheroo.error_message)
@@ -975,7 +1147,9 @@ inline LaunchPlan build_launch_plan(const AppGpuPreference& pref,
             return plan;
         }
         plan.allowed = true; plan.effective_method = OffloadMethod::MesaDriPrime;
+        plan.target_pci_address = target->pci_address;
         plan.env_overrides["DRI_PRIME"] = detail::pci_to_dri_prime_token(target->pci_address, pref.vulkan_restrict_device);
+        plan.preview_env = plan.env_overrides;
         plan.explanation = "Per-process Mesa DRI_PRIME using stable PCI identity " + target->pci_address + "."; return plan;
     }
     if (pref.method == OffloadMethod::NvidiaPrimeOffload) {
@@ -991,12 +1165,147 @@ inline LaunchPlan build_launch_plan(const AppGpuPreference& pref,
             return plan;
         }
         plan.allowed = true; plan.effective_method = OffloadMethod::NvidiaPrimeOffload;
+        plan.target_pci_address = target->pci_address;
         plan.env_overrides["__NV_PRIME_RENDER_OFFLOAD"] = "1";
         plan.env_overrides["__GLX_VENDOR_LIBRARY_NAME"] = "nvidia";
         plan.env_overrides["__VK_LAYER_NV_optimus"] = "NVIDIA_only";
+        plan.preview_env = plan.env_overrides;
         plan.explanation = "Per-process NVIDIA PRIME Render Offload enabled; the X server must expose a compatible PRIME offload provider."; return plan;
     }
     plan.allowed = false; plan.effective_method = OffloadMethod::Unsupported; plan.explanation = "Requested offload method is unsupported."; return plan;
+}
+
+inline LaunchPlan build_effective_launch_plan(
+    const std::optional<AppGpuPreference>& explicit_override,
+    bool desktop_prefers_discrete,
+    DefaultGpuPolicy default_policy,
+    const std::string& default_policy_pci,
+    const std::vector<GpuDevice>& gpus,
+    const SwitcherooStatus& switcheroo,
+    const std::string& exec_path,
+    const std::vector<std::string>& args,
+    bool allow_direct_fallback_when_sw_missing = true) {
+    LaunchPlan base;
+    base.exec_path = exec_path;
+    base.args = args;
+
+    const size_t usable_gpu_count = static_cast<size_t>(std::count_if(gpus.begin(), gpus.end(),
+        [](const GpuDevice& g) { return !g.bound_driver.empty() && g.has_render_node && g.render_node_accessible; }));
+    const std::string default_pci = find_default_gpu_pci(gpus, switcheroo);
+
+    auto make_for_gpu = [&](const GpuDevice& gpu, bool restrict_vk, const char* source) -> LaunchPlan {
+        if (!default_pci.empty() && detail::to_lower(gpu.pci_address) == default_pci) {
+            LaunchPlan keep = base;
+            keep.allowed = true;
+            keep.effective_method = OffloadMethod::SystemDefault;
+            keep.target_pci_address = gpu.pci_address;
+            keep.decision_source = std::string(source) + "_already_default";
+            keep.explanation = "Target GPU (" + gpu.pci_address + ") is already the system default; no offload variables injected.";
+            return keep;
+        }
+        AppGpuPreference p;
+        p.exec_path = exec_path;
+        p.args = args;
+        p.target_pci_address = gpu.pci_address;
+        p.vulkan_restrict_device = restrict_vk;
+        p.method = preferred_offload_method_for_gpu(gpu, switcheroo);
+        LaunchPlan out = build_launch_plan(p, gpus, switcheroo);
+        out.decision_source = source;
+        return out;
+    };
+
+    // 1. Explicit per-app override (including pinned System default).
+    if (explicit_override.has_value()) {
+        AppGpuPreference p = *explicit_override;
+        p.exec_path = exec_path;
+        p.args = args;
+        if (p.method == OffloadMethod::SystemDefault) {
+            base.allowed = true;
+            base.decision_source = "per_app_pinned_default";
+            base.explanation = "Application is explicitly pinned to System default.";
+            return base;
+        }
+        LaunchPlan out = build_launch_plan(p, gpus, switcheroo);
+        out.decision_source = "per_app_override";
+        if (!out.allowed && allow_direct_fallback_when_sw_missing &&
+            p.method == OffloadMethod::SwitcherooControl && usable_gpu_count >= 2 &&
+            (!switcheroo.service_available || switcheroo.query_failed)) {
+            for (const auto& g : gpus) {
+                if (detail::to_lower(g.pci_address) != detail::to_lower(p.target_pci_address)) continue;
+                OffloadMethod fb_method = OffloadMethod::Unsupported;
+                if (g.driver_family == DriverFamily::IntelMesa ||
+                    g.driver_family == DriverFamily::AmdMesa ||
+                    g.driver_family == DriverFamily::NouveauMesa) fb_method = OffloadMethod::MesaDriPrime;
+                else if (g.driver_family == DriverFamily::NvidiaProprietary) fb_method = OffloadMethod::NvidiaPrimeOffload;
+                if (fb_method != OffloadMethod::Unsupported) {
+                    p.method = fb_method;
+                    LaunchPlan fb = build_launch_plan(p, gpus, switcheroo);
+                    if (fb.allowed) {
+                        fb.decision_source = "per_app_override_direct_fallback";
+                        fb.explanation += " (switcheroo-control unavailable; used direct offload fallback.)";
+                        return fb;
+                    }
+                }
+                break;
+            }
+        }
+        return out;
+    }
+
+    if (usable_gpu_count < 2) {
+        base.allowed = true;
+        base.decision_source = "single_gpu";
+        base.explanation = "Fewer than two usable GPUs detected; using system default.";
+        return base;
+    }
+
+    // 2. .desktop discrete-GPU hint (only when a Discrete GPU is unambiguously identified).
+    if (desktop_prefers_discrete) {
+        if (const GpuDevice* dgpu = find_unambiguous_gpu_by_role(gpus, GpuRole::Discrete)) {
+            return make_for_gpu(*dgpu, false, "desktop_hint");
+        }
+        base.allowed = true;
+        base.decision_source = "desktop_hint_ambiguous";
+        base.explanation = "Desktop entry requested a non-default/discrete GPU, but no single discrete GPU could be unambiguously identified; using system default.";
+        return base;
+    }
+
+    // 3. Global default policy for launched applications (never exported into X/Picom/Xlight).
+    if (default_policy == DefaultGpuPolicy::PowerSaving) {
+        if (const GpuDevice* igpu = find_unambiguous_gpu_by_role(gpus, GpuRole::Integrated)) {
+            return make_for_gpu(*igpu, false, "default_policy");
+        }
+        base.allowed = true;
+        base.decision_source = "default_policy_ambiguous";
+        base.explanation = "Power-saving policy requested, but no single integrated GPU could be unambiguously identified; using system default.";
+        return base;
+    }
+    if (default_policy == DefaultGpuPolicy::HighPerformance) {
+        if (const GpuDevice* dgpu = find_unambiguous_gpu_by_role(gpus, GpuRole::Discrete)) {
+            return make_for_gpu(*dgpu, false, "default_policy");
+        }
+        base.allowed = true;
+        base.decision_source = "default_policy_ambiguous";
+        base.explanation = "High-performance policy requested, but no single discrete GPU could be unambiguously identified; using system default.";
+        return base;
+    }
+    if (default_policy == DefaultGpuPolicy::SpecificGpu && !default_policy_pci.empty()) {
+        for (const auto& g : gpus) {
+            if (detail::to_lower(g.pci_address) == detail::to_lower(default_policy_pci) &&
+                !g.bound_driver.empty() && g.has_render_node && g.render_node_accessible) {
+                return make_for_gpu(g, false, "default_policy");
+            }
+        }
+        base.allowed = true;
+        base.decision_source = "default_policy_unavailable";
+        base.explanation = "Configured default GPU (" + default_policy_pci + ") is missing or inaccessible; using system default.";
+        return base;
+    }
+
+    base.allowed = true;
+    base.decision_source = "system_default";
+    base.explanation = "Using system default GPU selection policy (no environment overrides injected).";
+    return base;
 }
 
 class AppPreferenceStore {
@@ -1009,6 +1318,8 @@ public:
     }
     bool load() {
         entries_.clear();
+        default_policy_ = DefaultGpuPolicy::SystemDefault;
+        default_policy_pci_.clear();
         if (path_.empty()) return false;
         const int fd = ::open(path_.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
         if (fd < 0) return false;
@@ -1042,15 +1353,34 @@ public:
         while (std::getline(ifs, line)) {
             std::string t = detail::trim(line);
             if (t.empty() || t[0] == '#') continue;
+            if (t.rfind("default_policy=", 0) == 0) {
+                default_policy_ = parse_default_gpu_policy(detail::to_lower(detail::trim(t.substr(15))));
+                continue;
+            }
+            if (t.rfind("default_policy_pci=", 0) == 0) {
+                const std::string pci = detail::to_lower(detail::trim(t.substr(19)));
+                if (detail::is_valid_pci_address(pci)) default_policy_pci_ = pci;
+                continue;
+            }
             std::vector<std::string> parts; std::istringstream ss(t); std::string tok;
             while (std::getline(ss, tok, '|')) parts.push_back(tok);
             if (parts.size() != 4 || parts[0].empty() || parts[0].find_first_of("\r\n|") != std::string::npos) continue;
             AppGpuPreference p; p.app_id = parts[0]; p.method = parse_method(parts[1]);
             p.target_pci_address = detail::to_lower(parts[2]);
             p.vulkan_restrict_device = (parts[3] == "1");
-            if (p.method == OffloadMethod::SystemDefault || p.method == OffloadMethod::Unsupported) continue;
+            if (p.method == OffloadMethod::Unsupported) continue;
+            if (p.method == OffloadMethod::SystemDefault) {
+                if (!p.target_pci_address.empty()) continue;
+                entries_[p.app_id] = std::move(p);
+                continue;
+            }
             if (!detail::is_valid_pci_address(p.target_pci_address)) continue;
             entries_[p.app_id] = std::move(p);
+        }
+        if (default_policy_ == DefaultGpuPolicy::SpecificGpu &&
+            !detail::is_valid_pci_address(default_policy_pci_)) {
+            default_policy_ = DefaultGpuPolicy::SystemDefault;
+            default_policy_pci_.clear();
         }
         return true;
     }
@@ -1071,8 +1401,14 @@ public:
 
         std::ostringstream serialized;
         serialized << "# Xlight per-application GPU preferences (no global env overrides)\n";
+        if (default_policy_ != DefaultGpuPolicy::SystemDefault) {
+            serialized << "default_policy=" << to_string(default_policy_) << "\n";
+            if (default_policy_ == DefaultGpuPolicy::SpecificGpu &&
+                detail::is_valid_pci_address(default_policy_pci_)) {
+                serialized << "default_policy_pci=" << default_policy_pci_ << "\n";
+            }
+        }
         for (const auto& kv : entries_) {
-            if (kv.second.method == OffloadMethod::SystemDefault) continue;
             serialized << kv.second.app_id << "|" << to_string(kv.second.method) << "|"
                        << kv.second.target_pci_address << "|" << (kv.second.vulkan_restrict_device ? "1" : "0") << "\n";
         }
@@ -1104,10 +1440,40 @@ public:
         if (!detail::is_valid_pci_address(pref.target_pci_address)) return;
         entries_[pref.app_id] = pref;
     }
+    void set_pinned_default(const std::string& app_id) {
+        if (app_id.empty() || app_id.find_first_of("\r\n|") != std::string::npos) return;
+        AppGpuPreference p;
+        p.app_id = app_id;
+        p.method = OffloadMethod::SystemDefault;
+        entries_[app_id] = std::move(p);
+    }
     void reset(const std::string& app_id) { entries_.erase(app_id); }
+    bool has_override(const std::string& app_id) const { return entries_.count(app_id) != 0; }
+    std::optional<AppGpuPreference> find(const std::string& app_id) const {
+        if (auto it = entries_.find(app_id); it != entries_.end()) return it->second;
+        return std::nullopt;
+    }
     AppGpuPreference get(const std::string& app_id) const {
         if (auto it = entries_.find(app_id); it != entries_.end()) return it->second;
         AppGpuPreference def; def.app_id = app_id; return def;
+    }
+    const std::map<std::string, AppGpuPreference>& entries() const { return entries_; }
+    DefaultGpuPolicy default_policy() const { return default_policy_; }
+    const std::string& default_policy_pci() const { return default_policy_pci_; }
+    void set_default_policy(DefaultGpuPolicy policy, const std::string& pci_addr = {}) {
+        if (policy == DefaultGpuPolicy::SpecificGpu) {
+            const std::string clean = detail::to_lower(detail::trim(pci_addr));
+            if (!detail::is_valid_pci_address(clean)) {
+                default_policy_ = DefaultGpuPolicy::SystemDefault;
+                default_policy_pci_.clear();
+                return;
+            }
+            default_policy_ = policy;
+            default_policy_pci_ = clean;
+            return;
+        }
+        default_policy_ = policy;
+        default_policy_pci_.clear();
     }
     size_t size() const { return entries_.size(); }
 private:
@@ -1120,6 +1486,8 @@ private:
     }
     std::filesystem::path path_;
     std::map<std::string, AppGpuPreference> entries_;
+    DefaultGpuPolicy default_policy_ = DefaultGpuPolicy::SystemDefault;
+    std::string default_policy_pci_;
 };
 
 inline std::string build_ui_summary(const GraphicsReport& report) {
@@ -1127,6 +1495,8 @@ inline std::string build_ui_summary(const GraphicsReport& report) {
     out << "Graphics Management Summary\nDetected GPUs: " << report.gpus.size() << "\n";
     for (const auto& g : report.gpus) {
         out << "- " << g.pci_address << " | " << g.model_name
+            << " | role: " << to_string(g.role) << " (" << g.role_source << ")"
+            << " | boot_vga: " << (g.is_boot_vga ? "yes" : "no")
             << " | driver: " << (g.bound_driver.empty() ? "unbound" : g.bound_driver)
             << " (" << to_string(g.driver_family) << ")"
             << " | connected display: " << (g.drives_display ? "yes" : "no")

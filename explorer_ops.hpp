@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "explorer_types.hpp"
+#include "gpu_launcher.hpp"
 #include "wm_types.hpp"
 
 namespace xfiles {
@@ -274,18 +275,23 @@ inline void spawn_detached(const std::string& cmd) {
 }
 inline void open_with_command(const std::string& exec_cmd, const std::string& path) {
     if (exec_cmd.empty()) return;
-    std::string cmd = exec_cmd + " " + sysutil::shell_quote(path) + " >/dev/null 2>&1 &";
+    const std::string inner = exec_cmd + " " + sysutil::shell_quote(path);
+    const std::string cmd =
+        xlight::graphics::launcher::wrap_shell_command_with_gpu_launcher(inner) + " >/dev/null 2>&1 &";
     spawn_detached(cmd);
 }
 
 inline void open_default(const std::string& path) {
-    std::string cmd = "xdg-open " + sysutil::shell_quote(path) + " >/dev/null 2>&1 &";
-    spawn_detached(cmd);
+    const std::string wrapped =
+        xlight::graphics::launcher::wrap_argv_with_gpu_launcher({"xdg-open", path});
+    spawn_detached(wrapped + " >/dev/null 2>&1 &");
 }
 
 inline void open_terminal_in(const std::string& dir) {
     std::string term = find_terminal_bin();
-    std::string cmd = "cd " + sysutil::shell_quote(dir) + " && " + term + " >/dev/null 2>&1 &";
+    const std::string wrapped =
+        xlight::graphics::launcher::wrap_argv_with_gpu_launcher({term});
+    std::string cmd = "cd " + sysutil::shell_quote(dir) + " && " + wrapped + " >/dev/null 2>&1 &";
     spawn_detached(cmd);
 }
 
