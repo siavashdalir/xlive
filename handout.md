@@ -45,10 +45,15 @@ This handout gives AI assistants sufficient project context to modify Xlight wit
 - SQLite-backed multilingual UI system
 - Settings interface for Appearance, taskbar, Time, Region & Language, shortcuts, devices/drivers, and WM reload
 - Phase B service modules for RandR display discovery/preview rollback, NetworkManager Wi-Fi with a D-Bus SecretAgent, and conservative polkit-agent handoff
+- Native Linux graphics-management integration: PCI/DRM inventory, per-session GLX/Vulkan/VA-API validation, switcheroo-control discovery, and per-application GPU launch preferences
 
 ### Architectural Constraints
 - C++17 + Xlib + Cairo + PangoCairo; optional `librsvg-2.0`, `dbus-1`, and `xrandr`; SQLite required
-- The core window manager does not depend on GTK, Qt, or Electron; host networking, Bluetooth, audio, compositor, and portal integrations use OS-managed services where available
+- The core window manager does not depend on GTK, Qt, or Electron; host networking, Bluetooth, audio, compositor, portal, and graphics integrations use OS-managed services where available
+- Graphics management integrates Linux DRM/KMS, Mesa/vendor drivers, PRIME, and switcheroo-control; it is not a replacement driver stack and adds no mandatory GPU-driver dependency
+- PCI display-connector ownership is not treated as proof of the active OpenGL renderer; GLX, Vulkan, and VA-API probes are reported as active-session capabilities unless a reliable per-device mapping exists
+- GPU offload is selected per application at launch: use an explicit switcherooctl GPU index when PCI mapping is available, Mesa DRI_PRIME for supported Mesa drivers, or NVIDIA PRIME Render Offload only for a verified modern proprietary driver and unambiguous target
+- Never install or switch GPU drivers automatically, mutate render-node ACLs/groups, force global GPU environment variables, or claim arbitrary JavaScript/DOM/layout work can be offloaded to the GPU
 - Single-threaded event loops using `poll()`
 - Idle CPU target: 0%; `poll(-1)` when no work is scheduled
 - Animation cadence: approximately 60 FPS (16.6 ms) only while active
@@ -91,6 +96,7 @@ C++17: `-O2 -std=c++17 -Wall -Wextra`
 | `dbus-1` / `libdbus-1-dev` | Optional; Makefile checks/ensures availability (`ensure-dbus`) | Explorer FileManager1 and NetworkManager SecretAgent (`HAVE_DBUS`) |
 | XRandR / `libxrandr-dev` | Optional; detected with `pkg-config` | Monitor discovery, modes, layout preview/rollback and software gamma (`HAVE_XRANDR`) |
 | `picom` | Makefile-managed | Compositor/animations |
+| Graphics management | No new required runtime/build dependency; graphics_manager.hpp is header-only | Reads kernel sysfs/DRM inventory and uses optional switcherooctl; glxinfo, vulkaninfo, and vainfo are optional session diagnostics, not mandatory build dependencies |
 | `7zip` (provides `7z`) | Required runtime utility; Makefile ensures availability (`ensure-7zip`) | Explorer archive listing, testing, compression and extraction |
 | `scrot`, `maim`, ImageMagick (`import`), Flameshot, Spectacle, GNOME Screenshot or Xfce Screenshooter | Required screenshot runtime; `ensure-screenshot` accepts any available backend and attempts to install `scrot`, then `maim`, then ImageMagick when none is present | Full-screen Print Screen capture; `scrot`, `maim` and Flameshot also support the area-capture fallback |
 | BlueZ (`bluez`; Arch also `bluez-utils`; Alpine also `bluez-openrc`) | Required runtime stack for the Bluetooth popup; Makefile ensures `bluetoothctl` and `bluetoothd` (`ensure-bluetooth`) and configures the service | Bluetooth discovery, pairing, connection and controller access |
@@ -110,6 +116,8 @@ Without `librsvg`, PNG loading and Cairo vector icon fallbacks remain available.
 - `make`: builds `./xlight` and `./xlight-files`; ensures X11/Cairo/PangoCairo build dependencies, Unicode fallback fonts (`ensure-fonts`), SQLite, 7-Zip (`7z`), a screenshot backend (`ensure-screenshot`; accepts scrot, maim, ImageMagick import, Flameshot, Spectacle, GNOME Screenshot or Xfce Screenshooter and tries multiple package candidates), BlueZ (`bluetoothctl` and `bluetoothd`), wired/IP and Wi-Fi providers, `iproute2` (`ip`), VPN engines and remote desktop clients (`ensure-connectivity`), desktop audio (`ensure-audio`), D-Bus, and picom; preserves an existing wired manager and independently detects Wi-Fi support; when a Wi-Fi adapter is present without NetworkManager, iwd, or ConnMan, installs and starts iwd without replacing systemd-networkd/Wicked/ifupdown; installs/configures NetworkManager with Wi-Fi support only when no wired manager exists; enables/starts required services when the host init system supports it; detects optional XRandR; generates `languages.sqlite3`; installs user configuration, desktop/MIME defaults, and FileManager1 service registration
 - Install `libxrandr-dev` (or the distribution equivalent) to enable display controls; without it the display provider returns `Unsupported` rather than presenting working controls
 - `sudo make install`: installs binaries under `/usr/local/bin`, desktop entry under `/usr/local/share/applications`, D-Bus service, and picom configuration under `/etc/xdg/picom.conf`
+- make graphics-status: runs the read-only PCI/DRM, switcheroo-control, optional diagnostic-tool, and compositor status script; it never installs packages or changes drivers/permissions
+- make test-graphics: compiles and runs the isolated graphics-management regression tests
 - `make clean`: cleans build outputs
 
 ### Dependency Change Detection & Maintenance (Mandatory)
@@ -506,19 +514,30 @@ Shared utilities:
 The taskbar consumes `theme::active_tokens()` at draw time. The shared `theme::notify_changed()` canvas invalidation path refreshes the taskbar, Start Menu, Settings and open taskbar tooltips without restarting Xlight. Run `apply_taskbar_theme.py /path/to/taskbar.hpp` once to migrate remaining taskbar hard-coded dark colors; the script creates a `.before-theme.bak` backup and is idempotent.
 
 ### Devices & Drivers
-`settings_drivers.hpp` implements `DevicesPanel`:
-- Asynchronous PCI scanning via `lspci -vmm -nn -k`
-- USB discovery via `/sys/bus/usb/devices/*`
-- System & GPU performance component detection (`SYS` entries): checks CPU microcode (`intel-microcode`/`amd64-microcode`), `linux-firmware`, Intel `thermald`, Intel VA-API drivers (`i965-va-driver-shaders` for Gen 4–7.5 or `intel-media-va-driver-non-free`/`intel-media-va-driver` for Gen 8+), Mesa VA-API/VDPAU/DRI (`mesa-va-drivers`, `mesa-vdpau-drivers`, `libgl1-mesa-dri`), `vainfo`, `gstreamer1.0-vaapi`, and `switcheroo-control` on multi-GPU systems
-- Kernel driver analysis via `modinfo`
-- Package ownership via `dpkg-query`/`pacman`/`rpm`
-- Recommended drivers via `ubuntu-drivers`
-- Update checks via `apt`/`pacman`/`dnf`/`zypper`
-- All/Issues/PCI/USB/Components filters and `fw::InputBox` search
+settings_drivers.hpp implements DevicesPanel:
+- Asynchronous PCI scanning via lspci -vmm -nn -k
+- USB discovery via /sys/bus/usb/devices/*
+- System & GPU performance component detection (SYS entries): checks CPU microcode, linux-firmware, thermald, Intel VA-API drivers, Mesa VA-API/VDPAU/DRI, vainfo, gstreamer1.0-vaapi, and switcheroo-control on multi-GPU systems
+- Kernel driver analysis via modinfo
+- Package ownership via dpkg-query/pacman/rpm
+- Recommended drivers via ubuntu-drivers
+- Update checks via apt/pacman/dnf/zypper
+- All/Issues/PCI/USB/Components filters and fw::InputBox search
 - Scan, Check Updates, Install/Update/Load, Install Missing, Update All
 - Animated busy indicator
-- Privileged actions through Xlive's native `AuthModal` (`sudo -S` / `su`) elevation boundary and asynchronous execution, keeping the Settings window open during and after authentication
+- Privileged actions through Xlive's native AuthModal elevation boundary and asynchronous execution
 
+**Graphics management (graphics_manager.hpp):**
+- PCI GPU inventory is read from /sys/bus/pci/devices; DRM card/render nodes and connected connectors are correlated through /sys/class/drm by PCI address.
+- Connected display ownership is recorded separately from the active GLX renderer; it is never used to infer the default rendering GPU.
+- Active-session GLX, Vulkan, and VA-API checks run asynchronously through wm().async with short timeout wrappers. Missing utilities and failed probes are reported as unvalidated/failed capabilities, not as proof that a driver is missing.
+- switcherooctl list is parsed into PCI-to-device-index mappings; per-app launch uses switcherooctl launch --gpu N when the selected device can be mapped.
+- Mesa per-app offload uses PCI-based DRI_PRIME. Proprietary NVIDIA offload is offered only for a verified modern driver and a single unambiguous NVIDIA target, with the X-server PRIME-provider requirement stated.
+- The Start Menu supports right-clicking an application to launch it on System Default or a supported GPU. Preferences are stored per desktop-file identity in $XDG_CONFIG_HOME/xlight/gpu-preferences.conf or ~/.config/xlight/gpu-preferences.conf with mode 0600.
+- Invalid/stale saved GPU preferences are not silently applied; the user is shown why the requested target cannot be used.
+- Picom backend status is evaluated separately from application rendering; no compositor backend is changed automatically.
+- No driver installation, module switching, ACL/group mutation, or global GPU environment override is performed by the graphics manager.
+- make graphics-status is read-only; make test-graphics runs the hardware-independent regression matrix
 ### Native File Explorer
 
 **Binary:** `xlight-files`
