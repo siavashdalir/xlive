@@ -779,7 +779,7 @@ inline LaunchPlan build_launch_plan(const AppGpuPreference& pref,
         if (!pref.target_pci_address.empty() && detail::to_lower(g.pci_address) == detail::to_lower(pref.target_pci_address)) { target = &g; break; }
     }
     if (!target) { plan.allowed = false; plan.effective_method = OffloadMethod::Unsupported; plan.explanation = "Requested target GPU (" + pref.target_pci_address + ") was not found in current inventory."; return plan; }
-    if (target->has_render_node && !target->render_node_accessible) { plan.allowed = false; plan.effective_method = OffloadMethod::Unsupported; plan.explanation = "Target GPU render node is not accessible by the current session."; return plan; }
+    if (!target->has_render_node || !target->render_node_accessible) { plan.allowed = false; plan.effective_method = OffloadMethod::Unsupported; plan.explanation = !target->has_render_node ? "Target GPU has no DRM render node." : "Target GPU render node is not accessible by the current session."; return plan; }
     if (pref.method == OffloadMethod::SwitcherooControl) {
         auto it = switcheroo.gpu_indices.find(detail::to_lower(target->pci_address));
         if (switcheroo.service_available && !switcheroo.query_failed && it != switcheroo.gpu_indices.end()) {
