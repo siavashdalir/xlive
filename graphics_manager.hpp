@@ -497,64 +497,127 @@ inline ProbeRunResult run_probe_bounded(const std::vector<std::string>& argv,
                                         size_t max_output_bytes = 65536,
                                         const std::map<std::string, std::string>& env_overrides = {}) {
     ProbeRunResult res;
-    if (argv.empty() || argv[0].empty()) {
-        res.status = ProbeStatus::Failed; res.error_message = "Empty probe command"; return res;
+    if (argv.empty() || argv[0].empty() || timeout_ms <= 0) {
+        res.status = ProbeStatus::Failed;
+        res.error_message = argv.empty() || argv[0].empty() ? "Empty probe command" : "Invalid probe timeout";
+        return res;
     }
+
     int pipefd[2]{-1, -1};
     if (::pipe(pipefd) != 0) {
         res.status = ProbeStatus::Failed; res.error_message = "pipe() failed"; return res;
     }
+    for (int fd : pipefd) {
+        const int descriptor_flags = ::fcntl(fd, F_GETFD, 0);
+        if (descriptor_flags < 0 || ::fcntl(fd, F_SETFD, descriptor_flags | FD_CLOEXEC) < 0) {
+            ::close(pipefd[0]); ::close(pipefd[1]);
+            res.status = ProbeStatus::Failed; res.error_message = "fcntl(FD_CLOEXEC) failed"; return res;
+        }
+    }
+    const int read_flags = ::fcntl(pipefd[0], F_GETFL, 0);
+    if (read_flags < 0 || ::fcntl(pipefd[0], F_SETFL, read_flags | O_NONBLOCK) < 0) {
+        ::close(pipefd[0]); ::close(pipefd[1]);
+        res.status = ProbeStatus::Failed; res.error_message = "fcntl(O_NONBLOCK) failed"; return res;
+    }
+
+    std::vector<char*> cargv;
+    cargv.reserve(argv.size() + 1);
+    for (const auto& arg : argv) cargv.push_back(const_cast<char*>(arg.c_str()));
+    cargv.push_back(nullptr);
+
     pid_t pid = ::fork();
     if (pid < 0) {
         ::close(pipefd[0]); ::close(pipefd[1]);
         res.status = ProbeStatus::Failed; res.error_message = "fork() failed"; return res;
     }
     if (pid == 0) {
-        ::setpgid(0, 0);
+        if (::setpgid(0, 0) != 0) _exit(126);
         ::close(pipefd[0]);
-        ::dup2(pipefd[1], STDOUT_FILENO);
-        ::dup2(pipefd[1], STDERR_FILENO);
+        if (::dup2(pipefd[1], STDOUT_FILENO) < 0 || ::dup2(pipefd[1], STDERR_FILENO) < 0) _exit(126);
         ::close(pipefd[1]);
-        for (const auto& kv : env_overrides) ::setenv(kv.first.c_str(), kv.second.c_str(), 1);
-        std::vector<char*> cargv;
-        cargv.reserve(argv.size() + 1);
-        for (const auto& a : argv) cargv.push_back(const_cast<char*>(a.c_str()));
-        cargv.push_back(nullptr);
+        for (const auto& kv : env_overrides) {
+            if (::setenv(kv.first.c_str(), kv.second.c_str(), 1) != 0) _exit(126);
+        }
         ::execvp(cargv[0], cargv.data());
         _exit(errno == ENOENT ? 127 : 126);
     }
+
     ::setpgid(pid, pid);
     ::close(pipefd[1]);
-    int flags = ::fcntl(pipefd[0], F_GETFL, 0);
-    if (flags >= 0) ::fcntl(pipefd[0], F_SETFL, flags | O_NONBLOCK);
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
-    bool pipe_open = true, timed_out = false, child_exited = false;
+    bool pipe_open = true, timed_out = false, child_exited = false, wait_failed = false, io_failed = false;
     int wait_status = 0;
     std::array<char, 4096> buf{};
     while (pipe_open || !child_exited) {
-        int remaining_ms = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(
+        const int remaining_ms = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(
             deadline - std::chrono::steady_clock::now()).count());
-        if (remaining_ms <= 0) { timed_out = true; ::kill(-pid, SIGKILL); break; }
+        if (remaining_ms <= 0) {
+            timed_out = true;
+            ::kill(-pid, SIGKILL);
+            break;
+        }
         if (pipe_open) {
             struct pollfd pfd{pipefd[0], POLLIN | POLLHUP | POLLERR, 0};
-            if (::poll(&pfd, 1, std::min(remaining_ms, 100)) > 0) {
+            const int poll_rc = ::poll(&pfd, 1, std::min(remaining_ms, 100));
+            if (poll_rc > 0) {
                 while (true) {
-                    ssize_t n = ::read(pipefd[0], buf.data(), buf.size());
+                    const ssize_t n = ::read(pipefd[0], buf.data(), buf.size());
                     if (n > 0) {
-                        size_t avail = res.output.size() < max_output_bytes ? max_output_bytes - res.output.size() : 0;
+                        const size_t avail = res.output.size() < max_output_bytes
+                            ? max_output_bytes - res.output.size() : 0;
                         if (avail > 0) res.output.append(buf.data(), std::min(avail, static_cast<size_t>(n)));
-                    } else if (n == 0) { pipe_open = false; break; }
-                    else { if (errno == EAGAIN || errno == EWOULDBLOCK) break; pipe_open = false; break; }
+                    } else if (n == 0) {
+                        pipe_open = false;
+                        break;
+                    } else if (errno == EINTR) {
+                        continue;
+                    } else if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                        break;
+                    } else {
+                        pipe_open = false;
+                        io_failed = true;
+                        break;
+                    }
                 }
+            } else if (poll_rc < 0 && errno != EINTR) {
+                pipe_open = false;
+                io_failed = true;
             }
         }
-        if (!child_exited && ::waitpid(pid, &wait_status, WNOHANG) == pid) child_exited = true;
+
+        if (!child_exited) {
+            const pid_t waited = ::waitpid(pid, &wait_status, WNOHANG);
+            if (waited == pid) child_exited = true;
+            else if (waited < 0 && errno != EINTR) {
+                wait_failed = true;
+                child_exited = true;
+                ::kill(-pid, SIGKILL);
+            }
+        }
+        if (!pipe_open && !child_exited) {
+            (void)::poll(nullptr, 0, std::min(remaining_ms, 50));
+        }
     }
+
     ::close(pipefd[0]);
-    if (!child_exited) ::waitpid(pid, &wait_status, 0);
+    if (!child_exited) {
+        while (true) {
+            const pid_t waited = ::waitpid(pid, &wait_status, 0);
+            if (waited == pid) { child_exited = true; break; }
+            if (waited < 0 && errno == EINTR) continue;
+            wait_failed = true;
+            break;
+        }
+    }
     if (timed_out) {
         res.status = ProbeStatus::TimedOut;
         res.error_message = "Probe exceeded timeout (" + std::to_string(timeout_ms) + " ms) and was terminated.";
+        return res;
+    }
+    if (wait_failed || io_failed) {
+        res.status = ProbeStatus::Inconclusive;
+        res.error_message = wait_failed ? "Could not collect the probe process exit status."
+                                        : "Could not reliably read the probe output pipe.";
         return res;
     }
     if (WIFEXITED(wait_status)) {
