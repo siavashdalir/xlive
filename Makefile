@@ -506,8 +506,9 @@ $(PICOM_GENERATED): $(PICOM_TEMPLATE) ensure-picom
 		HAS_RENDER=0; ls /dev/dri/renderD* >/dev/null 2>&1 && HAS_RENDER=1; \
 		if [ "$$HAS_RENDER" -eq 0 ]; then BACKEND="xrender"; REASON="no /dev/dri/renderD* node"; \
 		elif [ -n "$${DISPLAY:-}" ] && command -v glxinfo >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then \
-			GLX_OUT="$$(timeout 3s glxinfo -B 2>/dev/null || true)"; \
-			if echo "$$GLX_OUT" | grep -qiE "llvmpipe|softpipe|swrast|lavapipe|swiftshader"; then BACKEND="xrender"; REASON="glxinfo reported software renderer"; \
+			GLX_OUT="$$(timeout 3s glxinfo -B 2>/dev/null)"; GLX_RC=$$?; \
+			if [ "$$GLX_RC" -ne 0 ]; then BACKEND="xrender"; REASON="glxinfo failed or timed out"; \
+			elif echo "$$GLX_OUT" | grep -qiE "llvmpipe|softpipe|swrast|lavapipe|swiftshader"; then BACKEND="xrender"; REASON="glxinfo reported software renderer"; \
 			elif echo "$$GLX_OUT" | grep -qi "direct rendering:[[:space:]]*yes" && echo "$$GLX_OUT" | grep -qi "OpenGL renderer string:[[:space:]]*[^[:space:]]"; then BACKEND="glx"; REASON="validated hardware direct GLX on active DISPLAY"; \
 			else BACKEND="xrender"; REASON="glxinfo did not confirm direct hardware GLX"; fi; \
 		else BACKEND="xrender"; REASON="active DISPLAY, glxinfo, or timeout unavailable; GLX runtime unvalidated"; fi; \
