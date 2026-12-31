@@ -824,7 +824,7 @@ inline SwitcherooStatus parse_switcherooctl_probe_result(const ProbeRunResult& r
     }
     if (run.status != ProbeStatus::Succeeded) {
         SwitcherooStatus st;
-        st.binary_present = run.status != ProbeStatus::Inconclusive;
+        st.binary_present = run.status != ProbeStatus::Inconclusive || run.exit_code == 125;
         st.service_queried = run.status != ProbeStatus::Inconclusive;
         st.query_failed = true;
         st.state = run.status == ProbeStatus::Inconclusive ? CapabilityState::Unknown : CapabilityState::Failed;
