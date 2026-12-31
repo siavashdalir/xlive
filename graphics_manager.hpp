@@ -446,7 +446,9 @@ inline std::vector<GpuDevice> discover_gpus(const InventoryOptions& opts = {}) {
         }
     }
 
-    const bool multi_gpu = gpus.size() >= 2;
+    const size_t usable_gpu_count = static_cast<size_t>(std::count_if(gpus.begin(), gpus.end(),
+        [](const GpuDevice& g) { return !g.bound_driver.empty() && g.has_render_node && g.render_node_accessible; }));
+    const bool multi_gpu = usable_gpu_count >= 2;
     for (auto& g : gpus) {
         g.supported_offload_methods.clear();
         if (g.bound_driver.empty()) {
@@ -859,8 +861,12 @@ inline LaunchPlan build_launch_plan(const AppGpuPreference& pref,
     if (pref.method == OffloadMethod::SystemDefault) {
         plan.allowed = true; plan.explanation = "Using system default GPU selection policy (no environment overrides injected)."; return plan;
     }
-    if (gpus.size() < 2) {
-        plan.allowed = false; plan.explanation = "Single GPU system detected; offload preference is not applicable. Launch uses system default."; return plan;
+    const size_t usable_gpu_count = static_cast<size_t>(std::count_if(gpus.begin(), gpus.end(),
+        [](const GpuDevice& gpu) { return !gpu.bound_driver.empty() && gpu.has_render_node && gpu.render_node_accessible; }));
+    if (usable_gpu_count < 2) {
+        plan.allowed = false;
+        plan.explanation = "Fewer than two GPUs have accessible DRM render nodes; offload preference is not applicable. Launch uses system default.";
+        return plan;
     }
     const GpuDevice* target = nullptr;
     for (const auto& g : gpus) {
