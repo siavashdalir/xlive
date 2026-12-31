@@ -925,7 +925,36 @@ public:
         return {};
     }
     bool load() {
-        entries_.clear(); std::ifstream ifs(path_); if (!ifs) return false;
+        entries_.clear();
+        if (path_.empty()) return false;
+        const int fd = ::open(path_.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+        if (fd < 0) return false;
+        struct stat st{};
+        if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != ::geteuid()) {
+            ::close(fd); return false;
+        }
+        if ((st.st_mode & 0077) != 0 && ::fchmod(fd, 0600) != 0) {
+            ::close(fd); return false;
+        }
+        std::string contents;
+        std::array<char, 4096> buffer{};
+        bool read_ok = true;
+        while (true) {
+            const ssize_t n = ::read(fd, buffer.data(), buffer.size());
+            if (n == 0) break;
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                read_ok = false; break;
+            }
+            if (contents.size() + static_cast<size_t>(n) > 1024 * 1024) {
+                read_ok = false; break;
+            }
+            contents.append(buffer.data(), static_cast<size_t>(n));
+        }
+        if (::close(fd) != 0) read_ok = false;
+        if (!read_ok) return false;
+
+        std::istringstream ifs(contents);
         std::string line;
         while (std::getline(ifs, line)) {
             std::string t = detail::trim(line);
@@ -947,22 +976,43 @@ public:
         std::error_code ec;
         if (path_.has_parent_path()) std::filesystem::create_directories(path_.parent_path(), ec);
         if (ec) return false;
-        const auto tmp = path_.string() + ".tmp." + std::to_string(static_cast<long long>(::getpid()));
-        {
-            std::ofstream ofs(tmp, std::ios::trunc); if (!ofs) return false;
-            ofs << "# Xlight per-application GPU preferences (no global env overrides)\n";
-            for (const auto& kv : entries_) {
-                if (kv.second.method == OffloadMethod::SystemDefault) continue;
-                ofs << kv.second.app_id << "|" << to_string(kv.second.method) << "|"
-                    << kv.second.target_pci_address << "|" << (kv.second.vulkan_restrict_device ? "1" : "0") << "\n";
-            }
-            if (!ofs.good()) { ofs.close(); std::filesystem::remove(tmp, ec); return false; }
+
+        std::string temp_pattern = path_.string() + ".tmp.XXXXXX";
+        std::vector<char> temp_name(temp_pattern.begin(), temp_pattern.end());
+        temp_name.push_back('\0');
+        const int fd = ::mkstemp(temp_name.data());
+        if (fd < 0) return false;
+        const std::string tmp(temp_name.data());
+        auto discard_temp = [&]() { ::close(fd); ::unlink(tmp.c_str()); };
+        if (::fchmod(fd, 0600) != 0) { discard_temp(); return false; }
+
+        std::ostringstream serialized;
+        serialized << "# Xlight per-application GPU preferences (no global env overrides)\n";
+        for (const auto& kv : entries_) {
+            if (kv.second.method == OffloadMethod::SystemDefault) continue;
+            serialized << kv.second.app_id << "|" << to_string(kv.second.method) << "|"
+                       << kv.second.target_pci_address << "|" << (kv.second.vulkan_restrict_device ? "1" : "0") << "\n";
         }
-        ::chmod(tmp.c_str(), 0600);
-        std::filesystem::rename(tmp, path_, ec);
-        const bool renamed = !ec;
-        if (!renamed) { std::error_code cleanup_ec; std::filesystem::remove(tmp, cleanup_ec); }
-        return renamed;
+        const std::string contents = serialized.str();
+        size_t offset = 0;
+        while (offset < contents.size()) {
+            const ssize_t n = ::write(fd, contents.data() + offset, contents.size() - offset);
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                discard_temp(); return false;
+            }
+            if (n == 0) { discard_temp(); return false; }
+            offset += static_cast<size_t>(n);
+        }
+        if (::fsync(fd) != 0) { discard_temp(); return false; }
+        if (::close(fd) != 0) { ::unlink(tmp.c_str()); return false; }
+        if (::rename(tmp.c_str(), path_.c_str()) != 0) { ::unlink(tmp.c_str()); return false; }
+
+        if (path_.has_parent_path()) {
+            const int dirfd = ::open(path_.parent_path().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+            if (dirfd >= 0) { (void)::fsync(dirfd); ::close(dirfd); }
+        }
+        return true;
     }
     void set(const AppGpuPreference& pref) {
         if (pref.app_id.empty() || pref.app_id.find_first_of("\r\n|") != std::string::npos) return;
