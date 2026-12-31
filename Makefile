@@ -108,7 +108,7 @@ ensure-build-deps:
 	    echo "ERROR: unsupported package manager. Install a C/C++ toolchain, pkg-config, Cairo, PangoCairo and X11 development packages manually." >&2; exit 1; \
 	  fi; \
 	fi; \
-	command -v $(CXX) >/dev/null 2>&1 && command -v $(CC) >/dev/null 2>&1 && command -v pkg-config >/dev/null 2>&1 && pkg-config --exists x11 cairo pangocairo || { echo "ERROR: core build dependencies are still unavailable after installation." >&2; exit 1; }
+	command -v $(CXX) >/dev/null 2>&1 && command -v $(CC) >/dev/null 2>&1 && command -v pkg-config >/dev/null 2>&1 && command -v pgrep >/dev/null 2>&1 && pkg-config --exists x11 cairo pangocairo || { echo "ERROR: core build dependencies (including procps/pgrep) are still unavailable after installation." >&2; exit 1; }
 
 
 # 7-Zip powers Explorer archive listing, testing, compression and extraction.
