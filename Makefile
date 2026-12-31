@@ -507,11 +507,11 @@ ensure-picom:
 	fi
 
 $(PICOM_GENERATED): $(PICOM_TEMPLATE) scripts/select-picom-backend.sh ensure-picom
-	@BACKEND="$(sh scripts/select-picom-backend.sh --print --verbose)"; \
-	PICOM_MAJOR=$(picom --version 2>/dev/null | sed -nE 's/.*v?([0-9]+)\..*/\1/p' | head -n1); PICOM_MAJOR=${PICOM_MAJOR:-0}; \
-	echo "Selected picom backend: $BACKEND (picom major version: $PICOM_MAJOR)"; \
-	if [ "$PICOM_MAJOR" -ge 12 ]; then sed -E "s|^backend[[:space:]]*=.*|backend = \"$BACKEND\";|" $(PICOM_TEMPLATE) > $@; \
-	else echo "Note: picom < 12 detected; stripping v12+ minimize/restore animations."; sed -E -e "s|^backend[[:space:]]*=.*|backend = \"$BACKEND\";|" -e "/^#@ANIM_BEGIN/,/^#@ANIM_END/d" $(PICOM_TEMPLATE) > $@; fi
+	@BACKEND="$$(sh scripts/select-picom-backend.sh --print --verbose)"; \
+	PICOM_MAJOR=$$(picom --version 2>/dev/null | sed -nE 's/.*v?([0-9]+)\\..*/\\1/p' | head -n1); PICOM_MAJOR=$${PICOM_MAJOR:-0}; \
+	echo "Selected picom backend: $$BACKEND (picom major version: $$PICOM_MAJOR)"; \
+	if [ "$$PICOM_MAJOR" -ge 12 ]; then sed -E "s|^backend[[:space:]]*=.*|backend = \"$$BACKEND\";|" $(PICOM_TEMPLATE) > $@; \
+	else echo "Note: picom < 12 detected; stripping v12+ minimize/restore animations."; sed -E -e "s|^backend[[:space:]]*=.*|backend = \"$$BACKEND\";|" -e "/^#@ANIM_BEGIN/,/^#@ANIM_END/d" $(PICOM_TEMPLATE) > $@; fi
 
 install-picom-user-conf: $(PICOM_GENERATED)
 	@if [ "$$(id -u)" -eq 0 ]; then \
