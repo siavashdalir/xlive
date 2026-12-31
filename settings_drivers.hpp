@@ -413,7 +413,7 @@ private:
                 else config_path = user_path;
             }
         }
-        const bool glx_probe_known = graphics_report.active_glx.state != xlight::graphics::CapabilityState::NotTested;
+        const bool glx_probe_known = graphics_report.active_glx.state == xlight::graphics::CapabilityState::Validated || graphics_report.active_glx.state == xlight::graphics::CapabilityState::Failed;
         const bool glx_ok = graphics_report.active_glx.state == xlight::graphics::CapabilityState::Validated && !graphics_report.active_glx.is_software;
         graphics_report.compositor = xlight::graphics::evaluate_picom_config(config.str(), config_path, picom_running, glx_ok, picom_version, picom_process_args, glx_probe_known);
         graphics_report.compositor.config_exists = config_exists;
