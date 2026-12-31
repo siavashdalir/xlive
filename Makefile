@@ -492,27 +492,36 @@ ensure-picom:
 	fi
 
 $(PICOM_GENERATED): $(PICOM_TEMPLATE) ensure-picom
-	@BACKEND="glx"; \
-	if ! ls /dev/dri/renderD* >/dev/null 2>&1; then \
-		BACKEND="xrender"; \
-	elif [ -n "$$DISPLAY" ] && command -v glxinfo >/dev/null 2>&1 && \
-	     glxinfo -B 2>/dev/null | grep -qiE "llvmpipe|softpipe|swrast"; then \
-		BACKEND="xrender"; \
-	elif grep -qi "0x10de" /sys/class/drm/card*/device/vendor 2>/dev/null; then \
-		BACKEND="glx"; \
-	elif picom --help 2>&1 | grep -qw "egl"; then \
-		BACKEND="egl"; \
+	@BACKEND="xrender"; REASON="safe fallback"; \
+	REQ_BACKEND="$${XLIGHT_PICOM_BACKEND:-}"; \
+	if [ -n "$$REQ_BACKEND" ]; then \
+		case "$$REQ_BACKEND" in \
+			xrender|glx) BACKEND="$$REQ_BACKEND"; REASON="XLIGHT_PICOM_BACKEND override" ;; \
+			egl) if picom --help 2>&1 | grep -qw "egl"; then BACKEND="egl"; REASON="XLIGHT_PICOM_BACKEND override"; else echo "WARNING: installed picom does not advertise EGL; falling back to xrender." >&2; BACKEND="xrender"; REASON="EGL not advertised by installed picom"; fi ;; \
+			*) echo "WARNING: ignoring unknown XLIGHT_PICOM_BACKEND='$$REQ_BACKEND'; continuing auto-detection." >&2; REQ_BACKEND="" ;; \
+		esac; \
 	fi; \
-	PICOM_MAJOR=$$(picom --version 2>/dev/null | sed -nE 's/.*v?([0-9]+)\..*/\1/p' | head -n1); \
-	PICOM_MAJOR=$${PICOM_MAJOR:-0}; \
-	echo "Detected picom backend: $$BACKEND (picom major version: $$PICOM_MAJOR)"; \
-	if [ "$$PICOM_MAJOR" -ge 12 ]; then \
-		sed -E "s|^backend[[:space:]]*=.*|backend = \"$$BACKEND\";|" $(PICOM_TEMPLATE) > $@; \
-	else \
-		echo "Note: picom < 12 detected; stripping v12+ minimize/restore animations."; \
-		sed -E -e "s|^backend[[:space:]]*=.*|backend = \"$$BACKEND\";|" \
-		       -e "/^#@ANIM_BEGIN/,/^#@ANIM_END/d" $(PICOM_TEMPLATE) > $@; \
-	fi
+	if [ -z "$$REQ_BACKEND" ]; then \
+		HAS_RENDER=0; ls /dev/dri/renderD* >/dev/null 2>&1 && HAS_RENDER=1; CONN_DRV=""; ANY_DRV=""; \
+		for card in /sys/class/drm/card[0-9]*; do \
+			[ -d "$$card" ] || continue; case "$$card" in *-*) continue ;; esac; drv=""; \
+			if [ -L "$$card/device/driver" ]; then drv="$$(basename "$$(readlink "$$card/device/driver" 2>/dev/null)")"; fi; \
+			[ -n "$$drv" ] && ANY_DRV="$$ANY_DRV $$drv"; \
+			for conn in "$$card"/"$$(basename "$$card")"-*; do [ -r "$$conn/status" ] || continue; if [ "$$(cat "$$conn/status" 2>/dev/null)" = "connected" ]; then [ -n "$$drv" ] && CONN_DRV="$$CONN_DRV $$drv"; fi; done; \
+		done; TARGET_DRV="$${CONN_DRV:-$$ANY_DRV}"; HAS_NV_PROP=0; case " $$TARGET_DRV " in *" nvidia "*|*" nvidia-drm "*) HAS_NV_PROP=1 ;; esac; \
+		if [ "$$HAS_RENDER" -eq 0 ]; then BACKEND="xrender"; REASON="no /dev/dri/renderD* node"; \
+		elif [ -n "$${DISPLAY:-} ] && command -v glxinfo >/dev/null 2>&1; then \
+			GLX_OUT="$$(timeout 3s glxinfo -B 2>/dev/null || true)"; \
+			if echo "$$GLX_OUT" | grep -qiE "llvmpipe|softpipe|swrast|lavapipe|swiftshader"; then BACKEND="xrender"; REASON="glxinfo reported software renderer"; \
+			elif echo "$$GLX_OUT" | grep -qi "direct rendering:[[:space:]]*yes" && echo "$$GLX_OUT" | grep -qi "OpenGL renderer string:[[:space:]]*[^[:space:]]"; then BACKEND="glx"; REASON="validated hardware direct GLX on active DISPLAY"; \
+			else BACKEND="xrender"; REASON="glxinfo did not confirm direct hardware GLX"; fi; \
+		elif [ "$$HAS_NV_PROP" -eq 1 ]; then BACKEND="glx"; REASON="proprietary nvidia driver bound (DISPLAY/glxinfo unavailable; runtime unvalidated)"; \
+		else BACKEND="xrender"; REASON="DISPLAY or glxinfo unavailable (safe fallback; re-run in X11 or set XLIGHT_PICOM_BACKEND)"; fi; \
+	fi; \
+	PICOM_MAJOR=$$(picom --version 2>/dev/null | sed -nE 's/.*v?([0-9]+)\..*/\1/p' | head -n1); PICOM_MAJOR=$${PICOM_MAJOR:-0}; \
+	echo "Selected picom backend: $$BACKEND ($$REASON; picom major version: $$PICOM_MAJOR)"; \
+	if [ "$$PICOM_MAJOR" -ge 12 ]; then sed -E "s|^backend[[:space:]]*=.*|backend = \"$$BACKEND\";|" $(PICOM_TEMPLATE) > $@; \
+	else echo "Note: picom < 12 detected; stripping v12+ minimize/restore animations."; sed -E -e "s|^backend[[:space:]]*=.*|backend = \"$$BACKEND\";|" -e "/^#@ANIM_BEGIN/,/^#@ANIM_END/d" $(PICOM_TEMPLATE) > $@; fi
 
 install-picom-user-conf: $(PICOM_GENERATED)
 	@if [ "$$(id -u)" -eq 0 ]; then \
