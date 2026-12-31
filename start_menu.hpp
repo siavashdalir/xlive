@@ -549,6 +549,14 @@ private:
         if (!app_id.empty()) {
             auto pref = gpu_preferences.get(app_id);
             if (pref.method != xlight::graphics::OffloadMethod::SystemDefault) {
+                if (pref.method == xlight::graphics::OffloadMethod::SwitcherooControl &&
+                    switcheroo_status.state == xlight::graphics::CapabilityState::Unknown &&
+                    !switcheroo_status.service_queried && !switcheroo_status.query_failed) {
+                    launch_notice = "GPU availability is still being checked. Try launching this application again in a moment.";
+                    gpu_menu_open = false;
+                    if (cv) cv->invalidate_all();
+                    return;
+                }
                 pref.exec_path = "/bin/sh";
                 pref.args = {"-c", app.exec};
                 const auto plan = xlight::graphics::build_launch_plan(pref, gpu_devices, switcheroo_status);
