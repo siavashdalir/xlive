@@ -68,6 +68,7 @@ public:
         row_primary_.clear();
         row_delete_.clear();
         status_.clear();
+        vpn_log_.clear();
         busy_ = false;
     }
 
@@ -239,6 +240,7 @@ private:
     bool protocol_menu_open_ = false;
     std::vector<ui::Rect> protocol_option_rects_;
     std::string status_;
+    std::vector<std::string> vpn_log_;
     fw::InputBox vpn_name_, vpn_gateway_, vpn_user_, vpn_file_;
     fw::InputBox remote_name_, remote_host_, remote_port_, remote_user_;
     ui::controls::Checkbox remember_vpn_{"Remember these settings"};
@@ -558,16 +560,47 @@ private:
         }
         draw_button(c, add_rect_, "Add VPN", hover_ == 2, true);
         draw_button(c, refresh_rect_, "Refresh", hover_ == 3);
-        list_rect_ = {16, list_y_, w - 32, std::max(70, h - list_y_ - 10)};
+        const int log_top = std::max(list_y_ + 64, h - 118);
+        list_rect_ = {16, list_y_, w - 32, std::max(44, log_top - list_y_ - 4)};
         draw_vpn_rows(c, w, h);
+        draw_vpn_log(c, w, h);
         if (protocol_menu_open_) draw_protocol_menu(c, w);
+    }
+
+    void log_vpn(const std::string& message) {
+        if (message.empty()) return;
+        std::string line = message;
+        std::replace(line.begin(), line.end(), '\r', ' ');
+        std::replace(line.begin(), line.end(), '\n', ' ');
+        if (line.size() > 220) line.resize(220);
+        vpn_log_.push_back(std::move(line));
+        if (vpn_log_.size() > 32) vpn_log_.erase(vpn_log_.begin(), vpn_log_.begin() + 8);
+    }
+
+    void draw_vpn_log(fw::Cairo& c, int w, int h) {
+        const auto& t = theme::active_tokens();
+        const int top = std::max(list_y_ + 64, h - 118);
+        const ui::Rect box{16, top, w - 32, std::max(74, h - top - 8)};
+        c.fill_stroke_rounded_rect(box.x, box.y, box.w, box.h, 7, t.surface_card, t.border, 1);
+        c.text(box.x + 10, box.y + 18, "Connection log", 11.5, t.text_primary, true);
+        cairo_save(c.raw());
+        cairo_rectangle(c.raw(), box.x + 8, box.y + 25, box.w - 16, box.h - 29);
+        cairo_clip(c.raw());
+        if (vpn_log_.empty()) c.text(box.x + 10, box.y + 42, "Connect or disconnect to see progress here.", 10.5, t.text_muted);
+        else {
+            const int rows = std::max(1, (box.h - 32) / 14);
+            const int first = std::max(0, (int)vpn_log_.size() - rows);
+            for (int i = first; i < (int)vpn_log_.size(); ++i)
+                c.text(box.x + 10, box.y + 41 + (i - first) * 14, vpn_log_[(size_t)i], 10.0, t.text_secondary);
+        }
+        cairo_restore(c.raw());
     }
 
     void draw_vpn_rows(fw::Cairo& c, int w, int h) {
         const auto& t = theme::active_tokens();
         row_primary_.clear(); row_delete_.clear();
         const int y0 = list_y_ + 6, row_h = 36;
-        visible_rows_ = std::max(1, std::min(5, (h - y0 - 8) / 38));
+        visible_rows_ = std::max(1, std::min(5, (list_rect_.h - 8) / 38));
         for (int r = 0; r < visible_rows_; ++r) {
             const int i = list_scroll_ + r;
             if (i >= (int)vpn_profiles_.size()) break;
@@ -699,16 +732,16 @@ private:
     void run_command(const std::vector<std::string>& args,
                      std::function<void(bool, const std::string&)> completion) {
         if (args.empty()) { if (completion) completion(false, "No command was supplied."); return; }
-        const std::string command = join_args(args) +
+        const std::string command = "timeout --signal=TERM 30s " + join_args(args) +
             " 2>&1; rc=$?; printf '\\n__XLIVE_RC=%d__\\n' \"$rc\"";
         wm().async.run(command, [completion = std::move(completion)](const std::string& output) {
             const std::string marker = "__XLIVE_RC=";
             size_t p = output.rfind(marker);
-            if (p == std::string::npos) { if (completion) completion(false, output); return; }
+            if (p == std::string::npos) { if (completion) completion(false, output.empty() ? "Command timed out or did not return a result." : output); return; }
             int rc = std::atoi(output.c_str() + p + marker.size());
             std::string detail = output.substr(0, p);
             while (!detail.empty() && (detail.back() == '\n' || detail.back() == '\r')) detail.pop_back();
-            if (completion) completion(rc == 0, detail);
+            if (completion) completion(rc == 0, rc == 124 ? "NetworkManager did not respond before the 30 second timeout." : detail);
         });
     }
 
@@ -733,10 +766,12 @@ private:
             return;
         }
         busy_ = true; status_ = "Reading saved VPN profiles..."; redraw();
+        log_vpn("Reading saved VPN profiles from NetworkManager.");
         run_command({nm, "--terse", "--escape", "yes", "--fields", "NAME,UUID,TYPE", "connection", "show"},
             [this, nm, final_status](bool ok, const std::string& output) {
                 busy_ = false;
-                if (!ok) { status_ = output.empty() ? "Could not read NetworkManager profiles." : output; redraw(); return; }
+                if (!ok) { status_ = output.empty() ? "Could not read NetworkManager profiles." : output;
+                    log_vpn("Profile read failed: " + status_); redraw(); return; }
                 vpn_profiles_.clear();
                 std::istringstream lines(output);
                 std::string line;
@@ -761,6 +796,7 @@ private:
                                 ? "No saved VPN profiles. Choose a protocol above to create or import one."
                                 : std::to_string(vpn_profiles_.size()) + " saved VPN profile(s) found.");
                         list_scroll_ = 0; redraw();
+                        log_vpn(status_);
                     });
             });
     }
@@ -813,14 +849,16 @@ private:
             }
         }
         busy_ = true; status_ = "Creating VPN profile..."; redraw();
+        log_vpn("Creating " + std::string(vpn_protocol_name(vpn_protocol_)) + " profile.");
         run_command(args, [this](bool ok, const std::string& detail) {
             busy_ = false;
             status_ = ok ? "VPN profile created. Activate it from the saved connections list." :
                            (detail.empty() ? "Could not create the VPN profile." : detail);
             if (ok) {
+                log_vpn("VPN profile created.");
                 vpn_name_.clear(false); vpn_gateway_.clear(false); vpn_user_.clear(false); vpn_file_.clear(false);
                 refresh_vpn("VPN profile created.");
-            } else redraw();
+            } else { log_vpn("Profile creation failed: " + status_); redraw(); }
         });
     }
 
@@ -828,6 +866,7 @@ private:
         const std::string nm = nmcli_path();
         if (nm.empty()) return;
         busy_ = true; status_ = "Connecting VPN..."; redraw();
+        log_vpn("Starting VPN connection. NetworkManager may request credentials in the secure network prompt.");
         run_command({nm, "--wait", "45", "connection", "up", "uuid", uuid},
             [this](bool ok, const std::string& detail) {
                 busy_ = false;
@@ -843,6 +882,7 @@ private:
                     } else status_ = detail.empty()
                         ? "VPN connection failed. Check the VPN plugin and server settings." : detail;
                 }
+                log_vpn(status_);
                 refresh_vpn(status_);
             });
     }
@@ -1015,3 +1055,4 @@ private:
         redraw();
     }
 };
+
