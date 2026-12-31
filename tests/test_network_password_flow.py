@@ -26,7 +26,7 @@ class NetworkPasswordFlowTests(unittest.TestCase):
         self.assertIn('"GetSecrets"', NETWORK)
         self.assertIn("AllowInteraction", NETWORK)
         self.assertIn('setting != "802-11-wireless-security"', NETWORK)
-        self.assertIn("send_secret_reply(pending->call, setting, stored)", NETWORK)
+        self.assertIn("send_secret_reply(pending->call, setting, secret_name, stored)", NETWORK)
 
     def test_secret_agent_and_process_fds_are_polled_by_the_x11_loop(self):
         self.assertIn("void append_pollfds(std::vector<pollfd>& pfds) const", POPUP)
