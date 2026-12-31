@@ -30,6 +30,7 @@ static GpuDevice make_gpu(const std::string& pci, const std::string& vendor,
 
 int main() {
     assert(detail::is_valid_pci_address("0000:01:00.0"));
+    assert(detail::read_small_file("/sys/bus/pci/devices",0).empty());
     assert(!detail::is_valid_pci_address("01:00.0"));
     assert(detail::pci_to_dri_prime_token("0000:01:00.0")=="pci-0000_01_00_0");
     assert(detail::pci_to_dri_prime_token("0000:01:00.0",true)=="pci-0000_01_00_0!");
