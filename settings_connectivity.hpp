@@ -732,7 +732,7 @@ private:
     void run_command(const std::vector<std::string>& args,
                      std::function<void(bool, const std::string&)> completion) {
         if (args.empty()) { if (completion) completion(false, "No command was supplied."); return; }
-        const std::string command = "timeout --signal=TERM 30s " + join_args(args) +
+        const std::string command = "timeout --signal=TERM 60s " + join_args(args) +
             " 2>&1; rc=$?; printf '\\n__XLIVE_RC=%d__\\n' \"$rc\"";
         wm().async.run(command, [completion = std::move(completion)](const std::string& output) {
             const std::string marker = "__XLIVE_RC=";
@@ -741,7 +741,7 @@ private:
             int rc = std::atoi(output.c_str() + p + marker.size());
             std::string detail = output.substr(0, p);
             while (!detail.empty() && (detail.back() == '\n' || detail.back() == '\r')) detail.pop_back();
-            if (completion) completion(rc == 0, rc == 124 ? "NetworkManager did not respond before the 30 second timeout." : detail);
+            if (completion) completion(rc == 0, rc == 124 ? "NetworkManager did not respond before the 60 second timeout." : detail);
         });
     }
 
