@@ -127,7 +127,7 @@ public:
         launch_notice.clear();
         std::weak_ptr<int> alive = lifetime;
         wm().async.run(
-            "if command -v switcherooctl >/dev/null 2>&1; then timeout 2s switcherooctl list 2>&1; else (exit 127); fi; printf '\\n__XL_EXIT__:%d\\n' $?",
+            "if command -v switcherooctl >/dev/null 2>&1; then if command -v timeout >/dev/null 2>&1; then timeout 2s switcherooctl list 2>&1; else (exit 125); fi; else (exit 127); fi; printf '\\n__XL_EXIT__:%d\\n' $?",
             [this, alive](const std::string& output) {
                 if (alive.expired()) return;
                 switcheroo_status = xlight::graphics::parse_switcherooctl_probe_result(
