@@ -44,10 +44,10 @@ class NetworkingBootstrapTests(unittest.TestCase):
         for marker in (
             "/sys/class/net/*",
             "wifi_hw=0",
-            '[ -d "$d/wireless" ]',
+            '[ -d "$$d/wireless" ]',
             "wifi_provider=none",
             "need_iwd=0",
-            '[ "$need_iwd" -eq 0 ] || need_install=1',
+            '[ "$$need_iwd" -eq 0 ] || need_install=1',
             "$packages iwd",
             "systemctl enable iwd.service",
             "systemctl start iwd.service",
