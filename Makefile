@@ -173,7 +173,8 @@ ensure-fonts:
 # hard requirement: some distributions/repositories omit it, while maim or
 # ImageMagick's import can provide the same full-screen capture capability.
 .PHONY: ensure-screenshot
-ensure-screenshot:
+# Serialize these two package bootstraps: both may invoke apt/dpkg when run under make -j.
+ensure-screenshot: ensure-fonts
 	@has_capture() { command -v flameshot >/dev/null 2>&1 || command -v spectacle >/dev/null 2>&1 || command -v gnome-screenshot >/dev/null 2>&1 || command -v xfce4-screenshooter >/dev/null 2>&1 || command -v scrot >/dev/null 2>&1 || command -v maim >/dev/null 2>&1 || command -v import >/dev/null 2>&1; }; \
 	if ! has_capture; then \
 		echo "No supported screenshot utility found; trying scrot, maim and ImageMagick..."; \
