@@ -97,6 +97,12 @@ int main() {
     p.output="direct rendering: Yes\nOpenGL renderer string: llvmpipe (LLVM)\n";
     auto glx=parse_glxinfo_output(p);
     assert(glx.state==CapabilityState::Validated && glx.is_software);
+    p.output="OpenGL renderer string: AMD Radeon RX 6800\n";
+    auto glx_unknown=parse_glxinfo_output(p);
+    assert(glx_unknown.state==CapabilityState::Unknown && glx_unknown.evidence.status==ProbeStatus::Inconclusive);
+    p.output="direct rendering: No\nOpenGL renderer string: AMD Radeon RX 6800\n";
+    auto glx_indirect=parse_glxinfo_output(p);
+    assert(glx_indirect.state==CapabilityState::Failed);
     p.output="deviceName = AMD Radeon RX 6800\n";
     auto vk=parse_vulkaninfo_output(p);
     assert(vk.state==CapabilityState::Validated && vk.items.size()==1);

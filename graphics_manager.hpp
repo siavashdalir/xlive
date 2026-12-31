@@ -665,6 +665,7 @@ inline CapabilityRecord parse_glxinfo_output(const ProbeRunResult& run, const st
     rec.is_software = detail::is_software_renderer_string(detail::to_lower(renderer));
     if (rec.is_software) { rec.state = CapabilityState::Validated; rec.detail = "Software rendering active on X display (" + renderer + ")."; }
     else if (direct_rendering == "no") { rec.state = CapabilityState::Failed; rec.detail = "Indirect rendering only (" + renderer + ")."; }
+    else if (direct_rendering != "yes") { rec.state = CapabilityState::Unknown; rec.evidence.status = ProbeStatus::Inconclusive; rec.detail = "glxinfo did not confirm direct rendering; hardware GLX remains unvalidated."; }
     else { rec.state = CapabilityState::Validated; rec.detail = "Hardware GLX context on active X display: " + renderer + " (validates active display context, not every installed GPU)."; }
     return rec;
 }
