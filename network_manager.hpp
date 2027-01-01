@@ -79,7 +79,12 @@ public:
         if (!message) { stop(); return {NetworkStatus::Failed, "Could not create the NetworkManager registration request."}; }
         DBusMessageIter args; dbus_message_iter_init_append(message, &args);
         const char* id = "org.meraat.Xlight";
-        dbus_uint32_t capabilities = 0;
+        // VPN_HINTS is required for NetworkManager's interactive VPN
+        // authentication path: it forwards plugin secret names (for example
+        // "password" and "ipsec-psk") to GetSecrets. Without it, NM may fall
+        // back to legacy VPN Connect and the Xlight prompt cannot identify
+        // which L2TP credential the plugin is requesting.
+        dbus_uint32_t capabilities = 1u; // NM_SECRET_AGENT_CAPABILITY_VPN_HINTS
         dbus_message_iter_append_basic(&args, DBUS_TYPE_STRING, &id);
         dbus_message_iter_append_basic(&args, DBUS_TYPE_UINT32, &capabilities);
         DBusPendingCall* pending = nullptr;
