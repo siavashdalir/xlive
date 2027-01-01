@@ -1,3 +1,4 @@
+import re
 import subprocess
 import unittest
 from pathlib import Path
@@ -8,9 +9,13 @@ POPUP = (ROOT / "popup_network.hpp").read_text(encoding="utf-8")
 
 
 def networking_target():
-    start = MAKEFILE.index("\nensure-networking:\n") + 1
-    end = MAKEFILE.index("\n\nensure-sqlite:", start)
-    return MAKEFILE[start:end]
+    declaration = re.search(r"(?m)^ensure-networking:[^\\n]*\\n", MAKEFILE)
+    if declaration is None:
+        raise ValueError("Makefile target not found: ensure-networking")
+    body_start = declaration.end()
+    following = re.search(r"(?m)^[A-Za-z0-9_.-]+:", MAKEFILE[body_start:])
+    end = body_start + following.start() if following else len(MAKEFILE)
+    return MAKEFILE[body_start:end]
 
 
 class NetworkingBootstrapTests(unittest.TestCase):
