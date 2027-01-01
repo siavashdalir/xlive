@@ -106,5 +106,14 @@ class ConnectivityBootstrapTests(unittest.TestCase):
         self.assertEqual(shell_check.returncode, 0, result.stdout)
 
 
+    def test_sbin_is_in_path_before_validating_installed_connectivity_commands(self):
+        target = connectivity_target()
+        path_setup = 'PATH="/usr/sbin:/sbin:$PATH"; export PATH;'
+        self.assertIn(path_setup, target)
+        self.assertLess(target.index(path_setup), target.index('for tool in nmcli openvpn wg-quick openconnect remmina; do'))
+        self.assertIn('checked PATH: $PATH', target)
+
+
+
 if __name__ == "__main__":
     unittest.main()
