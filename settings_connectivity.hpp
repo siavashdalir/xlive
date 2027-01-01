@@ -701,12 +701,13 @@ private:
             c.text(row.x + 10, row.y + 23, p.name + "  (" + p.type + ")",
                    12.5, t.text_primary, p.active);
             cairo_restore(c.raw());
-            ui::Rect primary{row.x + row.w - 154, row.y + 3, 78, 26};
-            ui::Rect del{row.x + row.w - 68, row.y + 3, 58, 26};
+            const bool direct = p.uuid == "xlight-standalone";
+            ui::Rect primary{row.x + row.w - (direct ? 92 : 154), row.y + 3, direct ? 82 : 78, 26};
+            ui::Rect del = direct ? ui::Rect{} : ui::Rect{row.x + row.w - 68, row.y + 3, 58, 26};
             row_primary_.push_back(primary); row_delete_.push_back(del);
             draw_button(c, primary, p.active ? "Disconnect" : "Connect", hover_ == 10 + r,
                         !p.active);
-            draw_button(c, del, "Remove", hover_ == 100 + r);
+            if (!direct) draw_button(c, del, "Remove", hover_ == 100 + r);
         }
         if (vpn_profiles_.empty()) {
             cairo_save(c.raw());
@@ -849,7 +850,10 @@ private:
         const std::string nm = nmcli_path();
         if (nm.empty()) {
             vpn_profiles_.clear();
-            status_ = "NetworkManager (nmcli) is not installed. Xlight will not replace your current network provider.";
+            if (standalone_active_)
+                vpn_profiles_.push_back({"Standalone L2TP/IPsec", "xlight-standalone", "direct", true});
+            status_ = standalone_active_ ? "Standalone L2TP/IPsec connected." :
+                "NetworkManager is unavailable. Use Connect direct for standalone L2TP/IPsec.";
             redraw();
             return;
         }
