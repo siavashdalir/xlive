@@ -170,4 +170,28 @@ case "$PICOM_OUTPUT" in
     *) printf 'Xlight did not start after Picom initialization:\n%s\n' "$PICOM_OUTPUT" >&2; exit 1 ;;
 esac
 
-printf '%s\n' "session launcher regression test passed"
+
+# The development launcher must resolve its own source tree when invoked
+# by its bare command name through PATH from an unrelated working directory.
+mkdir -p "$TMP/source-tree" "$TMP/elsewhere"
+cat > "$TMP/source-tree/xlight-session-common.sh" <<'EOF'
+xlight_session_run() {
+    printf 'RESOLVED_BINARY=%s\n' "$1"
+}
+EOF
+cat > "$TMP/source-tree/xlight" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+chmod +x "$TMP/source-tree/xlight"
+cp "$ROOT/xlight-session-dev" "$TMP/source-tree/xlight-session-dev"
+PATH_TEST_OUTPUT=$(cd "$TMP/elsewhere" && env \
+    PATH="$TMP/source-tree:/usr/bin:/bin" \
+    HOME="$TMP/home" \
+    sh -c 'xlight-session-dev')
+case "$PATH_TEST_OUTPUT" in
+    "RESOLVED_BINARY=$TMP/source-tree/xlight") ;;
+    *) printf 'PATH-invoked development launcher resolved the wrong binary:\n%s\n' "$PATH_TEST_OUTPUT" >&2; exit 1 ;;
+esac
+
+printf '%s\\n' "session launcher regression test passed"
