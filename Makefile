@@ -421,14 +421,14 @@ ensure-connectivity: ensure-sqlite
 		elif command -v zypper >/dev/null 2>&1; then \
 			$(SUDO) zypper install -y NetworkManager NetworkManager-l2tp NetworkManager-openvpn NetworkManager-openconnect NetworkManager-strongswan openvpn wireguard-tools xl2tpd ppp openconnect strongswan polkit remmina remmina-plugin-rdp remmina-plugin-vnc remmina-plugin-spice tigervnc; \
 		elif command -v apk >/dev/null 2>&1; then \
-			$(SUDO) apk add networkmanager networkmanager-cli openvpn wireguard-tools xl2tpd ppp openconnect remmina tigervnc || { echo "ERROR: required VPN/remote-desktop dependencies are unavailable in the configured Alpine repositories." >&2; exit 1; }; \
+			$(SUDO) apk add networkmanager networkmanager-cli openvpn wireguard-tools xl2tpd ppp openconnect polkit remmina tigervnc || { echo "ERROR: required VPN/remote-desktop dependencies are unavailable in the configured Alpine repositories." >&2; exit 1; }; \
 		else \
 			echo "ERROR: unsupported package manager. Install the declared VPN/remote-desktop dependencies manually." >&2; exit 1; \
 		fi; \
 		# Debian installs some administrative networking executables under /usr/sbin. \
 		# Non-login user PATH values may omit sbin even though the package installed correctly. \
 		PATH="/usr/sbin:/sbin:$$PATH"; export PATH; \
-		for tool in nmcli openvpn wg-quick openconnect remmina swanctl xl2tpd pkexec; do \
+		for tool in nmcli openvpn wg-quick openconnect remmina swanctl xl2tpd xl2tpd-control pkexec; do \
 			command -v "$$tool" >/dev/null 2>&1 || { echo "ERROR: required connectivity command '$$tool' is missing after dependency installation (checked PATH: $$PATH)." >&2; exit 1; }; \
 		done; \
 		echo "VPN and remote-desktop dependencies are installed."; \
