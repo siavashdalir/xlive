@@ -63,6 +63,35 @@ _xlight_start_picom() {
     return 0
 }
 
+_xlight_start_polkit_agent() {
+    [ "${XLIGHT_POLKIT_AGENT_AUTOSTART:-1}" = "0" ] && return 0
+    [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] || return 0
+    command -v pgrep >/dev/null 2>&1 || return 0
+
+    _xlight_polkit_uid=$(id -u 2>/dev/null || printf 0)
+    for _xlight_agent_name in polkit-gnome-authentication-agent-1 lxqt-policykit-agent xfce-polkit polkit-kde-authentication-agent-1; do
+        if pgrep -u "$_xlight_polkit_uid" -x "$_xlight_agent_name" >/dev/null 2>&1; then
+            return 0
+        fi
+    done
+
+    for _xlight_agent in \
+        /usr/bin/lxqt-policykit-agent \
+        /usr/libexec/lxqt-policykit-agent \
+        /usr/bin/polkit-gnome-authentication-agent-1 \
+        /usr/libexec/polkit-gnome-authentication-agent-1 \
+        /usr/bin/xfce-polkit \
+        /usr/libexec/xfce-polkit \
+        /usr/libexec/polkit-kde-authentication-agent-1; do
+        if [ -x "$_xlight_agent" ]; then
+            nohup "$_xlight_agent" >/dev/null 2>&1 </dev/null &
+            return 0
+        fi
+    done
+    printf '%s\\n' "No supported PolicyKit session agent is installed; privileged desktop actions may not show an authentication dialog." >&2
+    return 0
+}
+
 _xlight_start_audio_session() {
     [ "${XLIGHT_DISABLE_AUDIO_AUTOSTART:-0}" = "1" ] && return 0
     _xlight_audio_uid=$(id -u 2>/dev/null || printf 0)
@@ -370,6 +399,7 @@ xlight_session_run() {
     _xlight_start_picom
 
     _xlight_start_audio_session
+    _xlight_start_polkit_agent
     _xlight_restore_audio_output
 
     # Synchronize the user's global session GPU policy into environment.d,
