@@ -415,13 +415,13 @@ ensure-connectivity: ensure-sqlite
 			fi; \
 			command -v nmcli >/dev/null 2>&1 || { echo "ERROR: network-manager was requested but nmcli is still unavailable; verify the installed package contents." >&2; exit 1; }; \
 		elif command -v pacman >/dev/null 2>&1; then \
-			$(SUDO) pacman -S --needed --noconfirm networkmanager networkmanager-l2tp networkmanager-openvpn networkmanager-openconnect networkmanager-strongswan openvpn wireguard-tools xl2tpd ppp openconnect strongswan polkit remmina tigervnc; \
+			$(SUDO) pacman -S --needed --noconfirm networkmanager networkmanager-l2tp networkmanager-openvpn networkmanager-openconnect networkmanager-strongswan openvpn wireguard-tools xl2tpd ppp openconnect strongswan polkit lxqt-policykit remmina tigervnc; \
 		elif command -v dnf >/dev/null 2>&1; then \
 			$(SUDO) dnf install -y NetworkManager NetworkManager-l2tp NetworkManager-openvpn NetworkManager-openconnect NetworkManager-strongswan openvpn wireguard-tools xl2tpd ppp openconnect strongswan polkit remmina remmina-plugins-rdp remmina-plugins-vnc remmina-plugins-spice tigervnc; \
 		elif command -v zypper >/dev/null 2>&1; then \
 			$(SUDO) zypper install -y NetworkManager NetworkManager-l2tp NetworkManager-openvpn NetworkManager-openconnect NetworkManager-strongswan openvpn wireguard-tools xl2tpd ppp openconnect strongswan polkit remmina remmina-plugin-rdp remmina-plugin-vnc remmina-plugin-spice tigervnc; \
 		elif command -v apk >/dev/null 2>&1; then \
-			$(SUDO) apk add networkmanager networkmanager-cli openvpn wireguard-tools xl2tpd ppp openconnect polkit remmina tigervnc || { echo "ERROR: required VPN/remote-desktop dependencies are unavailable in the configured Alpine repositories." >&2; exit 1; }; \
+			$(SUDO) apk add networkmanager networkmanager-cli openvpn wireguard-tools xl2tpd ppp openconnect polkit lxqt-policykit remmina tigervnc || { echo "ERROR: required VPN/remote-desktop dependencies are unavailable in the configured Alpine repositories." >&2; exit 1; }; \
 		else \
 			echo "ERROR: unsupported package manager. Install the declared VPN/remote-desktop dependencies manually." >&2; exit 1; \
 		fi; \
