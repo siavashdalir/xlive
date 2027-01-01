@@ -7,6 +7,8 @@ SETTINGS = (ROOT / "settings_ui.hpp").read_text(encoding="utf-8")
 APP = (ROOT / "settings_app.hpp").read_text(encoding="utf-8")
 MAKEFILE = (ROOT / "Makefile").read_text(encoding="utf-8")
 HANDOUT = (ROOT / "handout.md").read_text(encoding="utf-8")
+NETWORK_MANAGER = (ROOT / "network_manager.hpp").read_text(encoding="utf-8")
+POPUP_NETWORK = (ROOT / "popup_network.hpp").read_text(encoding="utf-8")
 
 
 class ConnectivitySettingsTests(unittest.TestCase):
@@ -76,19 +78,21 @@ class ConnectivitySettingsTests(unittest.TestCase):
             with self.subTest(operation=operation):
                 self.assertIn(operation, CONNECTIVITY)
 
-    def test_vpn_activation_selects_an_active_base_device(self):
-        # nmcli's ifname option supplies the active base connection for VPNs;
-        # relying only on NetworkManager's primary connection fails on hosts
-        # whose default route is provided outside NetworkManager (e.g. a TUN).
-        self.assertIn('"--fields", "UUID,TYPE,DEVICE", "connection", "show", "--active"', CONNECTIVITY)
-        self.assertIn('"connection", "up", "uuid", uuid, "ifname", device', CONNECTIVITY)
-        self.assertIn('device == "--"', CONNECTIVITY)
-        self.assertIn('device.rfind("p2p-dev-", 0) == 0', CONNECTIVITY)
-        self.assertIn('type == "wifi-p2p"', CONNECTIVITY)
-        self.assertIn('type == "tun"', CONNECTIVITY)
-        self.assertIn("vpn_up_try_device(uuid, devices, 0)", CONNECTIVITY)
-        self.assertIn("no active base connection attached to a physical interface", CONNECTIVITY)
-        self.assertIn('connected (externally)', CONNECTIVITY)
+    def test_vpn_activation_uses_networkmanager_default_route_and_interactive_secrets(self):
+        # Do not pin a VPN to a device inferred from device status: an
+        # externally configured interface may have no active NM base profile.
+        self.assertIn('"--ask", "--wait", "45", "connection", "up", "uuid", uuid', CONNECTIVITY)
+        self.assertNotIn('"connection", "up", "uuid", uuid, "ifname", device', CONNECTIVITY)
+        self.assertNotIn('"UUID,TYPE,DEVICE", "connection", "show", "--active"', CONNECTIVITY)
+        self.assertIn("default route selection", CONNECTIVITY)
+        self.assertIn("session SecretAgent", CONNECTIVITY)
+
+    def test_vpn_secret_agent_supports_l2tp_password_and_ipsec_psk_prompts(self):
+        self.assertIn('hints.front()', NETWORK_MANAGER)
+        self.assertIn('? "password" : hints.front()', NETWORK_MANAGER)
+        self.assertIn('"VPN IPsec pre-shared key"', POPUP_NETWORK)
+        self.assertIn('"VPN password"', POPUP_NETWORK)
+        self.assertIn('setting == "vpn"', NETWORK_MANAGER)
 
     def test_import_and_profile_activation_do_not_put_secrets_in_argv(self):
         self.assertIn("password-flags=2", CONNECTIVITY)
