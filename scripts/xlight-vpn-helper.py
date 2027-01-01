@@ -274,26 +274,16 @@ def _vici_success(command, response):
 
 
 def ensure_daemon():
+    unit = service_name()
+    active = run(["/usr/bin/systemctl", "is-active", "--quiet", unit], check=False)
+    if active.returncode != 0:
+        run(["/usr/bin/systemctl", "start", unit], timeout=30)
     for _ in range(30):
         try:
             vici_request("stats", {}, timeout=2)
             return
         except Exception:
             time.sleep(0.25)
-    raise RuntimeError("strongSwan started but its VICI control socket did not become ready.")
-
-
-
-    unit = service_name()
-    active = run(["/usr/bin/systemctl", "is-active", "--quiet", unit], check=False)
-    if active.returncode != 0:
-        run(["/usr/bin/systemctl", "start", unit], timeout=30)
-    # VICI must be ready before swanctl can load the per-session configuration.
-    for _ in range(30):
-        p = run(["/usr/sbin/swanctl", "--stats"], check=False)
-        if p.returncode == 0:
-            return
-        time.sleep(0.25)
     raise RuntimeError("strongSwan started but its VICI control socket did not become ready.")
 
 
