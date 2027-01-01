@@ -95,11 +95,13 @@ public:
         std::string child_input = stdin_data;
         int pfd[2], input_fd[2];
         if (pipe(pfd) != 0) {
+            std::fill(child_input.begin(), child_input.end(), '\0');
             if (cb) cb("Could not create subprocess output pipe.");
             return;
         }
         if (pipe(input_fd) != 0) {
             close(pfd[0]); close(pfd[1]);
+            std::fill(child_input.begin(), child_input.end(), '\0');
             if (cb) cb("Could not create subprocess input pipe.");
             return;
         }
