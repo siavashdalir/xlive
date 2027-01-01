@@ -108,6 +108,9 @@ class ConnectivitySettingsTests(unittest.TestCase):
         self.assertIn("right-click to copy full log", CONNECTIVITY)
         self.assertIn("copy_text_on_right_click", CONNECTIVITY)
         self.assertIn("for (const auto& entry : vpn_log_)", CONNECTIVITY)
+        self.assertIn("pending_log_line", CONNECTIVITY)
+        self.assertIn("AsyncRunner delivers stdout/stderr while the helper is running", CONNECTIVITY)
+        self.assertIn("redraw();", CONNECTIVITY[CONNECTIVITY.index("AsyncRunner delivers stdout/stderr"):CONNECTIVITY.index("void delete_vpn")])
 
     def test_vpn_helper_emits_secret_safe_stage_diagnostics(self):
         helper = (ROOT / "scripts/xlight-vpn-helper.py").read_text(encoding="utf-8")
