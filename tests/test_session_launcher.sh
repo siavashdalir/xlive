@@ -194,4 +194,4 @@ case "$PATH_TEST_OUTPUT" in
     *) printf 'PATH-invoked development launcher resolved the wrong binary:\n%s\n' "$PATH_TEST_OUTPUT" >&2; exit 1 ;;
 esac
 
-printf '%s\\n' "session launcher regression test passed"
+printf '%s\n' "session launcher regression test passed"
