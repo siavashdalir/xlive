@@ -2,6 +2,67 @@
 # Shared session setup for the installed and source-tree Xlight launchers.
 # This file is sourced by xlight-session and xlight-session-dev.
 
+# Start Picom before the window manager. Picom's --daemon option returns only
+# after compositor initialization, so Xlight's first frame is composited.
+_xlight_start_picom() {
+    [ "\${XLIGHT_PICOM_AUTOSTART:-1}" = "0" ] && return 0
+    if ! command -v picom >/dev/null 2>&1; then
+        printf '%s\n' "Picom is not installed; continuing without a compositor." >&2
+        return 0
+    fi
+
+    _xlight_picom_uid=$(id -u 2>/dev/null || printf 0)
+    _xlight_picom_state_home=\${XDG_STATE_HOME:-"\${HOME:-/tmp}/.local/state"}
+    _xlight_picom_dir="$_xlight_picom_state_home/xlight"
+    if mkdir -p "$_xlight_picom_dir" 2>/dev/null; then
+        _xlight_picom_log="$_xlight_picom_dir/picom-startup.log"
+    else
+        _xlight_picom_log=/dev/null
+    fi
+
+    # Reuse a compositor already started by the display manager/session.
+    if command -v pgrep >/dev/null 2>&1 &&
+       pgrep -u "$_xlight_picom_uid" -x picom >/dev/null 2>&1; then
+        printf '%s\n' "Picom is already running; reusing the existing compositor." >> "$_xlight_picom_log" 2>&1
+        return 0
+    fi
+
+    _xlight_picom_config=""
+    for _xlight_candidate in \
+        "\${XDG_CONFIG_HOME:-\${HOME:-/tmp}/.config}/picom/picom.conf" \
+        "/etc/xdg/picom.conf" \
+        "/usr/local/share/xlight/picom.conf"; do
+        if [ -r "$_xlight_candidate" ]; then
+            _xlight_picom_config=$_xlight_candidate
+            break
+        fi
+    done
+
+    printf '%s\n' "Starting Picom before Xlight." >> "$_xlight_picom_log" 2>&1
+    if [ -n "$_xlight_picom_config" ]; then
+        if picom --config "$_xlight_picom_config" --daemon >> "$_xlight_picom_log" 2>&1; then
+            printf 'Picom initialized with config: %s\n' "$_xlight_picom_config" >> "$_xlight_picom_log" 2>&1
+        else
+            _xlight_picom_status=$?
+            printf 'WARNING: Picom failed to initialize (status %s); continuing with Xlight.\n' \
+                "$_xlight_picom_status" >> "$_xlight_picom_log" 2>&1
+            printf 'xlight-session: Picom failed to initialize (status %s); see %s\n' \
+                "$_xlight_picom_status" "$_xlight_picom_log" >&2
+        fi
+    else
+        if picom --daemon >> "$_xlight_picom_log" 2>&1; then
+            printf '%s\n' "Picom initialized with its default configuration." >> "$_xlight_picom_log" 2>&1
+        else
+            _xlight_picom_status=$?
+            printf 'WARNING: Picom failed to initialize (status %s); continuing with Xlight.\n' \
+                "$_xlight_picom_status" >> "$_xlight_picom_log" 2>&1
+            printf 'xlight-session: Picom failed to initialize (status %s); see %s\n' \
+                "$_xlight_picom_status" "$_xlight_picom_log" >&2
+        fi
+    fi
+    return 0
+}
+
 _xlight_start_audio_session() {
     [ "${XLIGHT_DISABLE_AUDIO_AUTOSTART:-0}" = "1" ] && return 0
     _xlight_audio_uid=$(id -u 2>/dev/null || printf 0)
