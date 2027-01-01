@@ -506,7 +506,8 @@ xlight_session_run() {
     printf 'xlight-session: session log is not writable under %s; launching without a log.\n' \
         "$_xlight_log_dir" >&2
     if [ "$_xlight_private_bus" -eq 1 ]; then
-        exec dbus-run-session -- "$_xlight_binary" "$@"
+        _xlight_run_private_session "$@"
+        return $?
     fi
     exec "$_xlight_binary" "$@"
 }
