@@ -34,6 +34,8 @@ class BluetoothBootstrapTests(unittest.TestCase):
     def test_uses_supported_distribution_package_names(self):
         target = bluetooth_target()
         self.assertIn("apt-get install -y bluez", target)
+        self.assertIn('apt-get update || echo "WARNING: apt metadata refresh failed; attempting BlueZ installation with available package indexes."', target)
+        self.assertIn('apt-get install -y bluez || { echo "ERROR: failed to install the required BlueZ package."', target)
         self.assertIn("pacman -S --needed --noconfirm bluez bluez-utils", target)
         self.assertIn("dnf install -y bluez", target)
         self.assertIn("zypper install -y bluez", target)
