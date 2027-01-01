@@ -34,31 +34,39 @@ class StandaloneVpnHelperTests(unittest.TestCase):
             HELPER.validate(payload)
 
     def test_generated_configs_use_transport_mode_and_session_credentials(self):
-        swan, ppp, xl2tp = HELPER.config_text(self.payload())
-        self.assertIn("version = 1", swan)
-        self.assertIn("mode = transport", swan)
-        self.assertIn("dynamic[udp/l2tp]", swan)
-        self.assertIn("ike-xlight-host", swan)
-        self.assertIn("id = @vpn.example.net", swan)
-        self.assertNotIn("  ike-xlight {", swan)
-        self.assertIn('secret = "ike \"secret\"\\\\value"', swan)
+        connection, ppp, xl2tp = HELPER.config_text(self.payload())
+        profile = connection["xlight-l2tp"]
+        self.assertEqual(profile["version"], "1")
+        self.assertEqual(profile["remote_addrs"], "vpn.example.net")
+        self.assertEqual(profile["children"]["l2tp"]["mode"], "transport")
+        self.assertEqual(profile["children"]["l2tp"]["local_ts"], "dynamic[udp/l2tp]")
+        self.assertNotIn("secret", repr(connection))
         self.assertIn('user "alice"', ppp)
         self.assertIn('password "user secret"', ppp)
         self.assertIn("replacedefaultroute", ppp)
         self.assertIn("lns = vpn.example.net", xl2tp)
         self.assertNotIn("password", xl2tp)
 
-    def test_gateway_hostname_and_resolved_ip_are_the_only_psk_identities(self):
+    def test_vici_shared_key_is_scoped_to_gateway_identities(self):
         payload = self.payload()
         payload["gateway_name"] = "vpn.example.net"
         payload["gateway"] = "198.51.100.8"
-        swan, _, _ = HELPER.config_text(payload)
-        self.assertIn("id = @vpn.example.net", swan)
-        self.assertIn("id = 198.51.100.8", swan)
-        host_section = swan[swan.index("ike-xlight-host"):swan.index("ike-xlight-ip")]
-        ip_section = swan[swan.index("ike-xlight-ip"):]
-        self.assertIn("secret = ", host_section)
-        self.assertIn("secret = ", ip_section)
+        shared = HELPER.shared_key_message(payload, "xlight-session-123")
+        self.assertEqual(shared["id"], "xlight-session-123")
+        self.assertEqual(shared["type"], "IKE")
+        self.assertEqual(shared["data"], payload["psk"].encode("utf-8"))
+        self.assertEqual(shared["owners"], ["@vpn.example.net", "198.51.100.8"])
+
+    def test_vici_message_encoder_round_trips_sections_and_lists(self):
+        message = {
+            "xlight-l2tp": {
+                "version": "1",
+                "local": {"auth": "psk"},
+                "owners": ["@vpn.example.net", "198.51.100.8"],
+            }
+        }
+        encoded = HELPER.vici_encode_message(message)
+        self.assertEqual(HELPER.vici_decode_message(encoded), message)
 
     def test_secrets_are_never_passed_to_process_arguments(self):
         source = (ROOT / "scripts/xlight-vpn-helper.py").read_text(encoding="utf-8")
