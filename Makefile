@@ -222,7 +222,13 @@ ensure-screenshot: ensure-7zip
 ensure-bluetooth: ensure-screenshot
 	@missing=0; \
 	command -v bluetoothctl >/dev/null 2>&1 || missing=1; \
-	command -v bluetoothd >/dev/null 2>&1 || missing=1; \
+	bluetoothd_bin="$(command -v bluetoothd 2>/dev/null || true)"; \
+	if [ -z "$bluetoothd_bin" ]; then \
+		for candidate in /usr/libexec/bluetooth/bluetoothd /usr/lib/bluetooth/bluetoothd /usr/sbin/bluetoothd /sbin/bluetoothd; do \
+			if [ -x "$candidate" ]; then bluetoothd_bin="$candidate"; break; fi; \
+		done; \
+	fi; \
+	[ -n "$bluetoothd_bin" ] && [ -x "$bluetoothd_bin" ] || missing=1; \
 	if [ "$$missing" -eq 1 ]; then \
 		echo "BlueZ Bluetooth client/daemon not found; installing..."; \
 		if command -v apt-get >/dev/null 2>&1; then \
@@ -239,7 +245,7 @@ ensure-bluetooth: ensure-screenshot
 			echo "ERROR: unsupported package manager. Install BlueZ (bluetoothctl and bluetoothd) manually." >&2; exit 1; \
 		fi; \
 	fi; \
-	command -v bluetoothctl >/dev/null 2>&1 && command -v bluetoothd >/dev/null 2>&1 || { echo "ERROR: BlueZ client/daemon are still unavailable after installation." >&2; exit 1; }; \
+	command -v bluetoothctl >/dev/null 2>&1 && [ -n "$bluetoothd_bin" ] && [ -x "$bluetoothd_bin" ] || { echo "ERROR: BlueZ client/daemon are still unavailable after installation (bluetoothd was also checked in standard library and sbin locations)." >&2; exit 1; }; \
 	if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then \
 		$(SUDO) systemctl enable bluetooth.service >/dev/null 2>&1 || echo "WARNING: could not enable bluetooth.service for startup."; \
 		$(SUDO) systemctl start bluetooth.service >/dev/null 2>&1 || echo "WARNING: could not start bluetooth.service in this session."; \
