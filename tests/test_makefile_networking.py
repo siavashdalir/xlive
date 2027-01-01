@@ -9,7 +9,7 @@ POPUP = (ROOT / "popup_network.hpp").read_text(encoding="utf-8")
 
 
 def networking_target():
-    declaration = re.search(r"(?m)^ensure-networking:[^\\n]*\\n", MAKEFILE)
+    declaration = re.search(r"(?m)^ensure-networking:[^\n]*\n", MAKEFILE)
     if declaration is None:
         raise ValueError("Makefile target not found: ensure-networking")
     body_start = declaration.end()
