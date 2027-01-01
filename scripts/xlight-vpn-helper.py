@@ -474,7 +474,6 @@ def start_locked(payload):
                  "/usr/sbin/xl2tpd-control"):
         if not os.access(tool, os.X_OK):
             raise RuntimeError("Required VPN component is missing: " + os.path.basename(tool))
-    ensure_daemon()
     try:
         addresses = socket.getaddrinfo(payload["gateway"], None, socket.AF_INET, socket.SOCK_DGRAM)
     except socket.gaierror as exc:
@@ -484,6 +483,7 @@ def start_locked(payload):
     payload["gateway_name"] = payload["gateway"].strip()
     payload["gateway"] = addresses[0][4][0]
     route = route_snapshot(payload["gateway"])
+    ensure_daemon()
     shared_id = "xlight-" + uuid.uuid4().hex
     state = {"xl2tpd_pid": 0, "control": RUNDIR + "/l2tp-control", "route": route,
              "shared_id": shared_id, "connection_name": "xlight-l2tp",
