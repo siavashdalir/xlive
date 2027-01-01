@@ -861,7 +861,9 @@ private:
                 status_ = "Username contains unsupported characters."; redraw(); return;
             }
             if (vpn_protocol_ == 0) {
-                data = "gateway=" + gateway + ",ipsec-enabled=yes,ipsec-psk-flags=2,password-flags=2";
+                data = "gateway=" + gateway +
+                       ",ipsec-enabled=yes,machine-auth-type=psk,user-auth-type=password," 
+                       "ipsec-psk-flags=2,password-flags=2";
                 if (!user.empty()) data += ",user=" + user;
             } else if (vpn_protocol_ == 3) {
                 data = "address=" + gateway + ",method=eap,virtual=yes,password-flags=2";
