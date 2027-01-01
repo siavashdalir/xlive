@@ -12,6 +12,7 @@
 #include <fcntl.h>
 #include <fstream>
 #include <functional>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <sys/stat.h>
@@ -1241,16 +1242,15 @@ private:
         busy_ = true;
         log_vpn(status_);
         redraw();
+        auto pending_log_line = std::make_shared<std::string>();
         wm().async.run("/usr/bin/pkexec /usr/local/libexec/xlight-vpn-helper", payload,
-            [this](const std::string& output) {
+            [this, pending_log_line](const std::string& output) {
+                // Flush a final line that did not end with a newline.
+                const std::string final_line = sysutil::trim(*pending_log_line);
+                if (!final_line.empty()) log_vpn(final_line);
+                pending_log_line->clear();
                 busy_ = false;
                 const std::string detail = sysutil::trim(output);
-                std::istringstream progress_lines(detail);
-                std::string progress_line;
-                while (std::getline(progress_lines, progress_line)) {
-                    progress_line = sysutil::trim(progress_line);
-                    if (!progress_line.empty()) log_vpn(progress_line);
-                }
                 if (detail.find("Standalone L2TP/IPsec connected.") != std::string::npos) {
                     standalone_active_ = true;
                     status_ = "Standalone L2TP/IPsec connected.";
@@ -1266,6 +1266,18 @@ private:
                 vpn_psk_.clear(false);
                 log_vpn(status_);
                 refresh_vpn(status_);
+            },
+            [this, pending_log_line](const std::string& chunk) {
+                // AsyncRunner delivers stdout/stderr while the helper is running.
+                // Publish complete lines immediately so a stalled VPN stage is visible.
+                pending_log_line->append(chunk);
+                size_t newline = 0;
+                while ((newline = pending_log_line->find('\\n')) != std::string::npos) {
+                    const std::string line = sysutil::trim(pending_log_line->substr(0, newline));
+                    pending_log_line->erase(0, newline + 1);
+                    if (!line.empty()) log_vpn(line);
+                }
+                redraw();
             });
         std::fill(payload.begin(), payload.end(), '\0');
         vpn_password_.clear(false);
