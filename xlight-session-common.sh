@@ -5,14 +5,14 @@
 # Start Picom before the window manager. Picom's --daemon option returns only
 # after compositor initialization, so Xlight's first frame is composited.
 _xlight_start_picom() {
-    [ "\${XLIGHT_PICOM_AUTOSTART:-1}" = "0" ] && return 0
+    [ "${XLIGHT_PICOM_AUTOSTART:-1}" = "0" ] && return 0
     if ! command -v picom >/dev/null 2>&1; then
         printf '%s\n' "Picom is not installed; continuing without a compositor." >&2
         return 0
     fi
 
     _xlight_picom_uid=$(id -u 2>/dev/null || printf 0)
-    _xlight_picom_state_home=\${XDG_STATE_HOME:-"\${HOME:-/tmp}/.local/state"}
+    _xlight_picom_state_home=${XDG_STATE_HOME:-"${HOME:-/tmp}/.local/state"}
     _xlight_picom_dir="$_xlight_picom_state_home/xlight"
     if mkdir -p "$_xlight_picom_dir" 2>/dev/null; then
         _xlight_picom_log="$_xlight_picom_dir/picom-startup.log"
@@ -29,7 +29,7 @@ _xlight_start_picom() {
 
     _xlight_picom_config=""
     for _xlight_candidate in \
-        "\${XDG_CONFIG_HOME:-\${HOME:-/tmp}/.config}/picom/picom.conf" \
+        "${XDG_CONFIG_HOME:-${HOME:-/tmp}/.config}/picom/picom.conf" \
         "/etc/xdg/picom.conf" \
         "/usr/local/share/xlight/picom.conf"; do
         if [ -r "$_xlight_candidate" ]; then
