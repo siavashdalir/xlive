@@ -948,12 +948,17 @@ private:
         if (nm.empty()) return;
         busy_ = true; status_ = "Finding an active network connection for the VPN..."; redraw();
         log_vpn("Starting VPN connection. Selecting an active NetworkManager base connection.");
-        run_command({nm, "--terse", "--escape", "yes", "--fields", "DEVICE,TYPE,STATE", "device", "status"},
+        // For VPN activation, nmcli's "ifname" must identify a device that
+        // already has an NMActiveConnection. Device status alone is not enough:
+        // "connected (externally)" can describe a configured interface with no
+        // active NetworkManager connection, which makes "connection up ... ifname"
+        // fail with "no active connection on device".
+        run_command({nm, "--terse", "--escape", "yes", "--fields", "UUID,TYPE,DEVICE", "connection", "show", "--active"},
             [this, nm, uuid](bool ok, const std::string& output) {
                 if (!ok) {
-                    // Preserve the normal NetworkManager selection path if device
-                    // enumeration is unavailable on an older NetworkManager build.
-                    log_vpn("Could not enumerate NetworkManager devices; using its default VPN source selection.");
+                    // Preserve NetworkManager's own source-connection selection
+                    // if active-connection enumeration is unavailable.
+                    log_vpn("Could not enumerate active NetworkManager connections; using its default VPN source selection.");
                     run_command({nm, "--wait", "45", "connection", "up", "uuid", uuid},
                         [this](bool activated, const std::string& detail) {
                             finish_vpn_activation(activated, detail);
@@ -966,32 +971,27 @@ private:
                 while (std::getline(lines, line)) {
                     const auto fields = split_escaped(line);
                     if (fields.size() < 3) continue;
-                    std::string device = sysutil::trim(fields[0]);
-                    std::string type = fields[1], state = fields[2];
+                    std::string type = fields[1], device = sysutil::trim(fields[2]);
                     std::transform(type.begin(), type.end(), type.begin(),
                                    [](unsigned char c) { return (char)std::tolower(c); });
-                    std::transform(state.begin(), state.end(), state.begin(),
-                                   [](unsigned char c) { return (char)std::tolower(c); });
-                    // NetworkManager versions may render device state as either
-                    // "connected (externally)" or "100 (connected)".
-                    // Match the state token rather than requiring a fixed prefix.
-                    if (device.empty() || device == "lo" ||
-                        state.find("connected") == std::string::npos)
+                    // The active-connections listing is authoritative here:
+                    // every candidate must have an actual active profile/device
+                    // association, not merely a "connected" device state.
+                    if (device.empty() || device == "--" || device == "lo" ||
+                        device.rfind("p2p-dev-", 0) == 0)
                         continue;
-                    // Tunnel, loopback, and Wi-Fi Direct P2P devices are not
-                    // ordinary underlay links. NetworkManager may report the
-                    // latter as connected even though they have no active
-                    // connection usable as a VPN source (p2p-dev-wlp*).
-                    if (device.rfind("p2p-dev-", 0) == 0 ||
-                        type == "loopback" || type == "tun" || type == "vpn" ||
+                    // VPNs and virtual/tunnel links must not be selected as the
+                    // physical underlay for another VPN.
+                    if (type == "loopback" || type == "tun" || type == "vpn" ||
                         type == "dummy" || type == "wireguard" || type == "wifi-p2p")
                         continue;
                     devices.push_back(std::move(device));
                 }
                 if (devices.empty()) {
                     finish_vpn_activation(false,
-                        "No connected NetworkManager-managed Ethernet, Wi-Fi, or other base interface was found. "
-                        "A VPN needs an active base connection; connect a network interface managed by NetworkManager first.");
+                        "NetworkManager has no active base connection attached to a physical interface. "
+                        "A device can show as connected (externally) without an active NetworkManager connection; "
+                        "activate its NetworkManager connection profile before starting this VPN.");
                     return;
                 }
                 vpn_up_try_device(uuid, devices, 0);
