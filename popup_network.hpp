@@ -687,9 +687,18 @@ private:
         }
         if (pending_secret_completion_) cancel_secret_prompt(false);
         const bool vpn_secret = request.setting_name == "vpn";
-        secret_prompt_title = vpn_secret
-            ? (request.secret_name.empty() ? "VPN credential" : "VPN " + request.secret_name)
-            : (request.setting_name == "802-1x" ? "Enterprise Wi-Fi password" : "Wi-Fi password");
+        if (vpn_secret) {
+            if (request.secret_name == "ipsec-psk")
+                secret_prompt_title = "VPN IPsec pre-shared key";
+            else if (request.secret_name == "password")
+                secret_prompt_title = "VPN password";
+            else
+                secret_prompt_title = request.secret_name.empty()
+                    ? "VPN credential" : "VPN " + request.secret_name;
+        } else {
+            secret_prompt_title = request.setting_name == "802-1x"
+                ? "Enterprise Wi-Fi password" : "Wi-Fi password";
+        }
         target_ssid = request.ssid.empty() ? "VPN connection" : request.ssid;
         pending_secret_completion_ = std::move(completion);
         pw_box.clear(false);
