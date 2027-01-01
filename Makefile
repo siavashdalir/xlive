@@ -10,7 +10,7 @@ SUDO := $(shell if [ "$$(id -u)" -eq 0 ]; then printf ''; else printf 'sudo'; fi
 CONNECTIVITY_DEB_DEPENDS := network-manager \
   network-manager-l2tp network-manager-openvpn network-manager-openconnect network-manager-strongswan \
   openvpn wireguard-tools xl2tpd ppp openconnect strongswan \
-  remmina remmina-plugin-rdp remmina-plugin-vnc remmina-plugin-spice tigervnc-viewer
+  remmina remmina-plugin-rdp remmina-plugin-vnc tigervnc-viewer
 
 PKG_LIBS := x11 cairo pangocairo
 SQLITE_LIBS := -lsqlite3
@@ -390,6 +390,11 @@ ensure-connectivity: ensure-sqlite
 				if command -v add-apt-repository >/dev/null 2>&1; then $(SUDO) add-apt-repository -y universe && $(SUDO) apt-get update || echo "WARNING: Ubuntu Universe could not be refreshed; mandatory plugin installation will report any missing packages." >&2; fi; \
 			fi; \
 			$(SUDO) apt-get install -y $(CONNECTIVITY_DEB_DEPENDS) || { echo "ERROR: failed to install the required VPN/remote-desktop dependency set." >&2; exit 1; }; \
+			if apt-cache show remmina-plugin-spice >/dev/null 2>&1; then \
+				$(SUDO) apt-get install -y remmina-plugin-spice || echo "WARNING: optional Remmina SPICE plugin could not be installed; RDP/VNC and other connectivity features remain available." >&2; \
+			else \
+				echo "Optional Remmina SPICE plugin is not available in these APT repositories; skipping it."; \
+			fi; \
 			command -v nmcli >/dev/null 2>&1 || { echo "ERROR: network-manager was requested but nmcli is still unavailable; verify the installed package contents." >&2; exit 1; }; \
 		elif command -v pacman >/dev/null 2>&1; then \
 			$(SUDO) pacman -S --needed --noconfirm networkmanager networkmanager-l2tp networkmanager-openvpn networkmanager-openconnect networkmanager-strongswan openvpn wireguard-tools xl2tpd ppp openconnect strongswan remmina tigervnc; \
