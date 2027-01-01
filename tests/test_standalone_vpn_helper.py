@@ -72,8 +72,10 @@ class StandaloneVpnHelperTests(unittest.TestCase):
         source = (ROOT / "scripts/xlight-vpn-helper.py").read_text(encoding="utf-8")
         self.assertIn("json.loads(raw)", source)
         self.assertIn("stdin=subprocess.DEVNULL", source)
-        self.assertIn("os.chmod(path, 0o600)", source)
+        self.assertIn("os.fchmod(fd, 0o600)", source)
         self.assertNotIn("payload[\"password\"]", source[source.index("def run("):source.index("def quote(")])
+        self.assertIn('vici_request("unload-shared"', source)
+        self.assertNotIn('swanctl", "--load-creds', source)
 
     def test_non_start_operations_need_no_credentials(self):
         self.assertEqual(HELPER.validate({"operation": "stop"})["operation"], "stop")
