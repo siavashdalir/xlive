@@ -334,7 +334,7 @@ def start_locked(payload):
             new_ppp = current_ppp - baseline_ppp
             if new_ppp:
                 defaults = run(["/usr/sbin/ip", "-4", "route", "show", "default"], check=False).stdout
-                if any(re.search(r"\\bdev\\s+" + re.escape(name) + r"\\b", defaults) for name in new_ppp):
+                if any(re.search(r"\bdev\s+" + re.escape(name) + r"\b", defaults) for name in new_ppp):
                     return "Standalone L2TP/IPsec connected."
             if proc.poll() is not None:
                 raise RuntimeError("xl2tpd exited during PPP negotiation.")
