@@ -10,7 +10,7 @@ HANDOUT = (ROOT / "handout.md").read_text(encoding="utf-8")
 
 def make_target(name):
     # Bootstrap targets may declare prerequisites on the same line.
-    declaration = re.search(rf"(?m)^{re.escape(name)}:[^\\n]*\\n", MAKEFILE)
+    declaration = re.search(rf"(?m)^{re.escape(name)}:[^\n]*\n", MAKEFILE)
     if declaration is None:
         raise ValueError(f"Makefile target not found: {name}")
     body_start = declaration.end()
@@ -81,7 +81,7 @@ class ConnectivityBootstrapTests(unittest.TestCase):
         self.assertIn("Remmina", HANDOUT)
 
     def test_networking_recipe_escapes_shell_variables_for_make(self):
-        declaration = re.search(r"(?m)^ensure-networking:[^\\n]*\\n", MAKEFILE)
+        declaration = re.search(r"(?m)^ensure-networking:[^\n]*\n", MAKEFILE)
         self.assertIsNotNone(declaration, "ensure-networking target must exist")
         following = re.search(r"(?m)^[A-Za-z0-9_.-]+:", MAKEFILE[declaration.end():])
         end = declaration.end() + following.start() if following else len(MAKEFILE)
