@@ -624,7 +624,7 @@ private:
         cairo_restore(c.raw());
     }
 
-    void draw_vpn_rows(fw::Cairo& c, int w, int h) {
+    void draw_vpn_rows(fw::Cairo& c, int w, int /*h*/) {
         const auto& t = theme::active_tokens();
         row_primary_.clear(); row_delete_.clear();
         const int y0 = list_y_ + 6, row_h = 36;
