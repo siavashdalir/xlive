@@ -34,8 +34,9 @@ class ConnectivityBootstrapTests(unittest.TestCase):
 
     def test_standalone_vpn_and_remote_desktop_packages_are_declared(self):
         dependencies = MAKEFILE.split("CONNECTIVITY_DEB_DEPENDS :=", 1)[1].split("\n\n", 1)[0]
-        for package in ("openvpn", "wireguard-tools", "strongswan", "xl2tpd",
-                        "openconnect", "remmina", "remmina-plugin-rdp",
+        for package in ("openvpn", "wireguard-tools", "strongswan", "charon-systemd",
+                        "strongswan-swanctl", "xl2tpd", "pkexec", "polkitd",
+                        "lxqt-policykit", "openconnect", "remmina", "remmina-plugin-rdp",
                         "remmina-plugin-vnc", "tigervnc-viewer"):
             with self.subTest(package=package):
                 self.assertIn(package, dependencies)
@@ -110,7 +111,7 @@ class ConnectivityBootstrapTests(unittest.TestCase):
         target = connectivity_target()
         path_setup = 'PATH="/usr/sbin:/sbin:$PATH"; export PATH;'
         self.assertIn(path_setup, target)
-        self.assertLess(target.index(path_setup), target.index('for tool in nmcli openvpn wg-quick openconnect remmina; do'))
+        self.assertLess(target.index(path_setup), target.index('for tool in nmcli openvpn wg-quick openconnect remmina swanctl xl2tpd xl2tpd-control pkexec; do'))
         self.assertIn('checked PATH: $PATH', target)
 
 
