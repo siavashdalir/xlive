@@ -208,6 +208,14 @@ def write_config(payload):
     atomic_private(RUNDIR + "/xl2tpd.conf", xl2tp)
 
 
+def process_is_xl2tpd(pid):
+    try:
+        with open("/proc/{}/cmdline".format(pid), "rb") as f:
+            return b"/usr/sbin/xl2tpd" in f.read(4096)
+    except OSError:
+        return False
+
+
 def stop_locked():
     state_path = RUNDIR + "/state.json"
     try:
@@ -219,22 +227,21 @@ def stop_locked():
     if os.path.exists(control) and os.access("/usr/sbin/xl2tpd-control", os.X_OK):
         run(["/usr/sbin/xl2tpd-control", "-c", control, "disconnect-lac", "xlight"], check=False)
     pid = int(state.get("xl2tpd_pid", 0))
-    if pid > 1:
+    if pid > 1 and process_is_xl2tpd(pid):
         try:
             os.kill(pid, signal.SIGTERM)
         except ProcessLookupError:
             pass
         for _ in range(30):
-            try:
-                os.kill(pid, 0)
-                time.sleep(0.1)
-            except ProcessLookupError:
+            if not process_is_xl2tpd(pid):
                 break
+            time.sleep(0.1)
         else:
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            if process_is_xl2tpd(pid):
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
     run(["/usr/sbin/swanctl", "--terminate", "--ike", "xlight-l2tp"], check=False)
     if state.get("route"):
         restore_gateway(state["route"])
