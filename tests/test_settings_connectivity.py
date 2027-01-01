@@ -9,6 +9,8 @@ MAKEFILE = (ROOT / "Makefile").read_text(encoding="utf-8")
 HANDOUT = (ROOT / "handout.md").read_text(encoding="utf-8")
 NETWORK_MANAGER = (ROOT / "network_manager.hpp").read_text(encoding="utf-8")
 POPUP_NETWORK = (ROOT / "popup_network.hpp").read_text(encoding="utf-8")
+SESSION_STARTUP = (ROOT / "xlight-session-common.sh").read_text(encoding="utf-8")
+VPN_POLICY = (ROOT / "polkit/org.xlight.vpn.policy").read_text(encoding="utf-8")
 
 
 class ConnectivitySettingsTests(unittest.TestCase):
@@ -87,6 +89,17 @@ class ConnectivitySettingsTests(unittest.TestCase):
         self.assertIn("xl2tpd-control", helper)
         self.assertIn("replacedefaultroute", helper)
         self.assertIn("restore_gateway", helper)
+
+    def test_standalone_vpn_has_scoped_policykit_and_session_agent(self):
+        self.assertIn("org.xlight.vpn.manage", VPN_POLICY)
+        self.assertIn("org.freedesktop.policykit.exec.path", VPN_POLICY)
+        self.assertIn("/usr/local/libexec/xlight-vpn-helper", VPN_POLICY)
+        self.assertIn("auth_admin_keep", VPN_POLICY)
+        self.assertIn("lxqt-policykit", MAKEFILE)
+        self.assertIn("pkexec", MAKEFILE)
+        self.assertIn("_xlight_start_polkit_agent", SESSION_STARTUP)
+        self.assertIn("_xlight_run_private_session", SESSION_STARTUP)
+        self.assertIn("XLIGHT_POLKIT_AGENT_AUTOSTART", SESSION_STARTUP)
 
     def test_vpn_protocols_and_networkmanager_operations_are_wired(self):
         for protocol in ("l2tp", "openvpn", "wireguard", "strongswan", "openconnect"):
