@@ -497,7 +497,7 @@ def start_locked(payload):
     shared_id = "xlight-" + uuid.uuid4().hex
     state = {"xl2tpd_pid": 0, "control": RUNDIR + "/l2tp-control", "route": route,
              "shared_id": shared_id, "connection_name": "xlight-l2tp",
-             "connection_loaded": True, "shared_loaded": True, "ike_started": True}
+             "connection_loaded": False, "shared_loaded": False, "ike_started": False}
     atomic_private(RUNDIR + "/state.json", json.dumps(state))
     proc = None
     try:
@@ -506,9 +506,15 @@ def start_locked(payload):
         write_config(payload)
         atomic_private(RUNDIR + "/state.json", json.dumps(state))
         _vici_success("load-conn", vici_request("load-conn", connection_config(payload), timeout=15))
+        state["connection_loaded"] = True
+        atomic_private(RUNDIR + "/state.json", json.dumps(state))
         _vici_success("load-shared", vici_request("load-shared", shared_key_message(payload, shared_id), timeout=15))
+        state["shared_loaded"] = True
+        atomic_private(RUNDIR + "/state.json", json.dumps(state))
         _vici_success("initiate", vici_request("initiate",
             {"ike": "xlight-l2tp", "child": "l2tp", "timeout": "45000"}, timeout=50))
+        state["ike_started"] = True
+        atomic_private(RUNDIR + "/state.json", json.dumps(state))
         control = RUNDIR + "/l2tp-control"
         try:
             os.unlink(control)
@@ -559,11 +565,14 @@ def start_locked(payload):
             except subprocess.TimeoutExpired:
                 proc.kill()
         cleanup_errors = []
-        for command, args in (
-            ("terminate", {"ike": "xlight-l2tp", "timeout": "5000"}),
-            ("unload-shared", {"id": shared_id}),
-            ("unload-conn", {"name": "xlight-l2tp"}),
-        ):
+        cleanup_commands = []
+        if state.get("ike_started"):
+            cleanup_commands.append(("terminate", {"ike": "xlight-l2tp", "timeout": "5000"}))
+        if state.get("shared_loaded"):
+            cleanup_commands.append(("unload-shared", {"id": shared_id}))
+        if state.get("connection_loaded"):
+            cleanup_commands.append(("unload-conn", {"name": "xlight-l2tp"}))
+        for command, args in cleanup_commands:
             try:
                 _vici_success(command, vici_request(command, args, timeout=8))
             except Exception as cleanup_exc:
