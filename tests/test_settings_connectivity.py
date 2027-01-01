@@ -90,6 +90,7 @@ class ConnectivitySettingsTests(unittest.TestCase):
     def test_vpn_secret_agent_supports_l2tp_password_and_ipsec_psk_prompts(self):
         self.assertIn("dbus_uint32_t capabilities = 1u", NETWORK_MANAGER)
         self.assertIn("NM_SECRET_AGENT_CAPABILITY_VPN_HINTS", NETWORK_MANAGER)
+        self.assertIn("flags & (AllowInteraction | RequestNew)", NETWORK_MANAGER)
         self.assertIn("pending->missing_secrets", NETWORK_MANAGER)
         self.assertIn("prompt_pending_secret(pending)", NETWORK_MANAGER)
         self.assertIn("send_secret_reply(pending->call, pending->setting_name, pending->collected_secrets)", NETWORK_MANAGER)
@@ -100,6 +101,8 @@ class ConnectivitySettingsTests(unittest.TestCase):
     def test_import_and_profile_activation_do_not_put_secrets_in_argv(self):
         self.assertIn("password-flags=2", CONNECTIVITY)
         self.assertIn("ipsec-psk-flags=2", CONNECTIVITY)
+        self.assertIn("machine-auth-type=psk", CONNECTIVITY)
+        self.assertIn("user-auth-type=password", CONNECTIVITY)
         self.assertNotIn('"vpn.secrets"', CONNECTIVITY)
         self.assertNotIn('"--password"', CONNECTIVITY)
         self.assertIn("sysutil::shell_quote", CONNECTIVITY)
