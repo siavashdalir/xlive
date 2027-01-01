@@ -200,9 +200,11 @@ def vici_decode_message(data):
                     raise RuntimeError("Unexpected VICI section terminator.")
                 return result
             if kind == 1:  # SECTION_START
-                result[read_name()] = section(True)
+                name = read_name()
+                result[name] = section(True)
             elif kind == 3:  # KEY_VALUE
-                result[read_name()] = read_value()
+                name = read_name()
+                result[name] = read_value()
             elif kind == 4:  # LIST_START
                 name = read_name()
                 items = []
