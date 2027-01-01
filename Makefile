@@ -420,7 +420,7 @@ ensure-connectivity: ensure-sqlite
 		fi; \
 		# Debian installs some administrative networking executables under /usr/sbin. \
 		# Non-login user PATH values may omit sbin even though the package installed correctly. \
-		PATH="/usr/sbin:/sbin :$$PATH"; export PATH; \
+		PATH="/usr/sbin:/sbin:$PATH"; export PATH; \
 		for tool in nmcli openvpn wg-quick openconnect remmina; do \
 			command -v "$$tool" >/dev/null 2>&1 || { echo "ERROR: required connectivity command '$tool' is missing after dependency installation (checked PATH: $PATH)." >&2; exit 1; }; \
 		done; \
