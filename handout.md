@@ -151,6 +151,7 @@ Before declaring a change complete, compare source-level includes, linker refere
 
 - Version ≥12: retain minimize/restore/hide/show scale and fade animation rules
 - Version <12: strip the `#@ANIM_BEGIN` to `#@ANIM_END` configuration block
+- The Picom show/hide animation exclusion matches `window_type != 'normal'`. Every Xlight override-redirect UI surface must set `_NET_WM_WINDOW_TYPE` before mapping: taskbar dock, popup/dropdown menus, tooltips, and the Alt-Tab dialog. EWMH treats an override-redirect window with no type as `normal`, so it would otherwise receive the normal-window show/hide animation. Regression coverage: `tests/test_popup_window_types.py`.
 
 ### Persistent Configuration
 
@@ -319,12 +320,12 @@ Keyboard shortcuts are grabbed and matched by physical X11 `KeyCode`, not the ac
 The language-switch binding does not grab Ctrl while Shift is held. This preserves ordinary Ctrl+Shift application shortcuts such as text selection. Shortcut recording must call `wm().set_shortcut_recording(true)` to release conflicting root grabs.
 
 ### Popups
-All WM popups extend `PopupBase` with `override_redirect=True`.
+All WM popups extend `PopupBase` with `override_redirect=True`. Before mapping, each surface sets its EWMH `_NET_WM_WINDOW_TYPE` through `set_ewmh_window_type()`: context menus use `POPUP_MENU`, taskbar controls and the app-group list use `DROPDOWN_MENU`, tooltips use `TOOLTIP`, the taskbar uses `DOCK`, and the Alt-Tab switcher uses `DIALOG`. This is required for compositors such as Picom to apply menu/tooltip-specific rules and avoid treating these override-redirect surfaces as normal windows.
 
 `wm().open_popup(popup, take_kbd_focus)`:
 - Closes existing popup
 - Raises replacement
-- Grabs pointer using `OwnerEvents=True` so owned windows route normally and external clicks report out-of-bounds coordinates to trigger dismissal
+- Grabs pointer using `OwnerEvents=False` so pointer events are routed to the popup, including outside clicks with out-of-bounds coordinates for dismissal
 - Optionally assigns keyboard focus
 - Routes recording and selection events as required
 
