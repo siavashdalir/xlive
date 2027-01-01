@@ -67,5 +67,29 @@ class SettingsWindowLifecycleTests(unittest.TestCase):
         self.assertNotIn("grab_buttons(f)", WM[focus_start:focus_end])
 
 
+    def test_resize_hit_regions_are_outside_the_frame(self):
+        start = WM.index("static void sync_resize_handles(Frame* f)")
+        end = WM.index("static void destroy_resize_handles(Frame* f)", start)
+        resize = WM[start:end]
+
+        expected_outer_rects = (
+            "{f->x - hit, f->y + hit, hit, side_h}",
+            "{f->x + f->w, f->y + hit, hit, side_h}",
+            "{f->x + hit, f->y - hit, side_w, hit}",
+            "{f->x + hit, f->y + f->h, side_w, hit}",
+            "{f->x - hit, f->y - hit, hit, hit}",
+            "{f->x + f->w, f->y - hit, hit, hit}",
+            "{f->x - hit, f->y + f->h, hit, hit}",
+            "{f->x + f->w, f->y + f->h, hit, hit}",
+        )
+        for rect in expected_outer_rects:
+            with self.subTest(rect=rect):
+                self.assertIn(rect, resize)
+
+        self.assertIn("RESIZE_HIT_PX = 8; // invisible resize target outside the window edge", WM)
+        self.assertNotIn("{f->x, f->y + hit, hit, side_h}", resize)
+        self.assertNotIn("{f->x + hit, f->y, side_w, hit}", resize)
+
+
 if __name__ == "__main__":
     unittest.main()
