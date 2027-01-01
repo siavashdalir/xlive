@@ -12,6 +12,15 @@ SESSION_DEV = (ROOT / "xlight-session-dev").read_text(encoding="utf-8")
 
 
 class GraphicsMakefileTests(unittest.TestCase):
+    def test_language_database_generation_avoids_filesystem_rename_and_checks_integrity(self):
+        start = MAKEFILE.index("\\nlanguages.sqlite3: language_seed.sql")
+        end = MAKEFILE.index("\\n\\n\\nensure-dbus:", start)
+        recipe = MAKEFILE[start:end]
+        self.assertIn('sqlite3 -bail "$@" < "$<"', recipe)
+        self.assertIn('PRAGMA quick_check;', recipe)
+        self.assertNotIn("mv ", recipe)
+        self.assertNotIn("languages.sqlite3.tmp", recipe)
+
     def test_picom_auto_selection_requires_active_hardware_glx_validation(self):
         start = MAKEFILE.index("\n$(PICOM_GENERATED):")
         end = MAKEFILE.index("\ninstall-picom-user-conf:", start)
