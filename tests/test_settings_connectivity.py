@@ -82,7 +82,7 @@ class ConnectivitySettingsTests(unittest.TestCase):
         # whose default route is provided outside NetworkManager (e.g. a TUN).
         self.assertIn('"--fields", "DEVICE,TYPE,STATE", "device", "status"', CONNECTIVITY)
         self.assertIn('"connection", "up", "uuid", uuid, "ifname", device', CONNECTIVITY)
-        self.assertIn('state.rfind("connected", 0) != 0', CONNECTIVITY)
+        self.assertIn('state.find("connected") == std::string::npos', CONNECTIVITY)
         self.assertIn('type == "tun"', CONNECTIVITY)
         self.assertIn("vpn_up_try_device(uuid, devices, 0)", CONNECTIVITY)
         self.assertIn("No connected NetworkManager-managed", CONNECTIVITY)
