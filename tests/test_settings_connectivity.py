@@ -80,14 +80,15 @@ class ConnectivitySettingsTests(unittest.TestCase):
         # nmcli's ifname option supplies the active base connection for VPNs;
         # relying only on NetworkManager's primary connection fails on hosts
         # whose default route is provided outside NetworkManager (e.g. a TUN).
-        self.assertIn('"--fields", "DEVICE,TYPE,STATE", "device", "status"', CONNECTIVITY)
+        self.assertIn('"--fields", "UUID,TYPE,DEVICE", "connection", "show", "--active"', CONNECTIVITY)
         self.assertIn('"connection", "up", "uuid", uuid, "ifname", device', CONNECTIVITY)
-        self.assertIn('state.find("connected") == std::string::npos', CONNECTIVITY)
+        self.assertIn('device == "--"', CONNECTIVITY)
         self.assertIn('device.rfind("p2p-dev-", 0) == 0', CONNECTIVITY)
         self.assertIn('type == "wifi-p2p"', CONNECTIVITY)
         self.assertIn('type == "tun"', CONNECTIVITY)
         self.assertIn("vpn_up_try_device(uuid, devices, 0)", CONNECTIVITY)
-        self.assertIn("No connected NetworkManager-managed", CONNECTIVITY)
+        self.assertIn("no active base connection attached to a physical interface", CONNECTIVITY)
+        self.assertIn('connected (externally)', CONNECTIVITY)
 
     def test_import_and_profile_activation_do_not_put_secrets_in_argv(self):
         self.assertIn("password-flags=2", CONNECTIVITY)
