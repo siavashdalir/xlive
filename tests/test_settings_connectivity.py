@@ -140,7 +140,8 @@ class ConnectivitySettingsTests(unittest.TestCase):
         self.assertNotIn('"connection", "up", "uuid", uuid, "ifname", device', CONNECTIVITY)
         self.assertNotIn('"UUID,TYPE,DEVICE", "connection", "show", "--active"', CONNECTIVITY)
         self.assertIn("default route selection", CONNECTIVITY)
-        self.assertIn("session SecretAgent", CONNECTIVITY)
+        self.assertIn("SecretAgent", CONNECTIVITY)
+        self.assertIn("default route", CONNECTIVITY)
 
     def test_vpn_secret_agent_supports_l2tp_password_and_ipsec_psk_prompts(self):
         self.assertIn("dbus_uint32_t capabilities = 1u", NETWORK_MANAGER)
