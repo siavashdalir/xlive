@@ -1065,8 +1065,8 @@ private:
             const std::string gateway = sysutil::trim(vpn_gateway_.text());
             const std::string username = vpn_user_.text();
             if (!safe_profile_text(gateway, 253) || !safe_profile_text(username, 128) ||
-                !safe_profile_text(vpn_password_.text(), 1024) ||
-                !safe_profile_text(vpn_psk_.text(), 1024)) {
+                !safe_profile_text(vpn_password_.text(), 768) ||
+                !safe_profile_text(vpn_psk_.text(), 768)) {
                 status_ = "Enter the VPN gateway, username, password and IPsec pre-shared key.";
                 redraw();
                 return;
