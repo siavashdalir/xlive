@@ -73,6 +73,21 @@ class ConnectivitySettingsTests(unittest.TestCase):
         ])
         self.assertNotIn("remote_password_", CONNECTIVITY)
 
+    def test_standalone_l2tp_direct_action_uses_policykit_and_pipe_stdin(self):
+        self.assertIn("Connect direct", CONNECTIVITY)
+        self.assertIn("Disconnect direct", CONNECTIVITY)
+        self.assertIn('"/run/xlight-vpn-active"', CONNECTIVITY)
+        self.assertIn('"/usr/bin/pkexec /usr/local/libexec/xlight-vpn-helper"', CONNECTIVITY)
+        self.assertIn("wm().async.run", CONNECTIVITY)
+        self.assertIn("vpn_password_.clear(false)", CONNECTIVITY)
+        self.assertIn("vpn_psk_.clear(false)", CONNECTIVITY)
+        self.assertIn("run(const std::string& cmd, const std::string& stdin_data", (ROOT / "wm_types.hpp").read_text(encoding="utf-8"))
+        helper = (ROOT / "scripts/xlight-vpn-helper.py").read_text(encoding="utf-8")
+        self.assertIn("swanctl", helper)
+        self.assertIn("xl2tpd-control", helper)
+        self.assertIn("replacedefaultroute", helper)
+        self.assertIn("restore_gateway", helper)
+
     def test_vpn_protocols_and_networkmanager_operations_are_wired(self):
         for protocol in ("l2tp", "openvpn", "wireguard", "strongswan", "openconnect"):
             with self.subTest(protocol=protocol):
