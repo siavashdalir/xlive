@@ -82,21 +82,47 @@ class AsyncRunner {
 public:
     void run(const std::string& cmd, std::function<void(const std::string&)> cb,
              std::function<void(const std::string&)> on_chunk = {}) {
-        int pfd[2];
-        if (pipe(pfd) != 0) { if (cb) cb(""); return; }
+        run(cmd, std::string{}, std::move(cb), std::move(on_chunk));
+    }
+
+    // The bounded stdin overload is used for privileged operations that must
+    // receive secrets without placing them in argv, shell text or environment.
+    void run(const std::string& cmd, const std::string& stdin_data,
+             std::function<void(const std::string&)> cb,
+             std::function<void(const std::string&)> on_chunk = {}) {
+        if (stdin_data.size() > 4095) { if (cb) cb("Input payload exceeds the secure pipe limit."); return; }
+        int pfd[2], input_fd[2];
+        if (pipe(pfd) != 0 || pipe(input_fd) != 0) {
+            if (cb) cb("Could not create subprocess pipes.");
+            return;
+        }
         pid_t pid = fork();
         if (pid == 0) {
             close(pfd[0]);
             dup2(pfd[1], STDOUT_FILENO);
             dup2(pfd[1], STDERR_FILENO);
             close(pfd[1]);
-            int devnull = open("/dev/null", O_RDONLY);
-            if (devnull >= 0) { dup2(devnull, STDIN_FILENO); close(devnull); }
+            close(input_fd[0]);
+            size_t offset = 0;
+            while (offset < stdin_data.size()) {
+                ssize_t n = write(input_fd[1], stdin_data.data() + offset, stdin_data.size() - offset);
+                if (n < 0) { if (errno == EINTR) continue; _exit(125); }
+                offset += static_cast<size_t>(n);
+            }
+            close(input_fd[1]);
+            dup2(input_fd[0], STDIN_FILENO);
+            close(input_fd[0]);
             execlp("sh", "sh", "-c", cmd.c_str(), (char*)nullptr);
             _exit(127);
         }
         close(pfd[1]);
-        if (pid < 0) { close(pfd[0]); if (cb) cb(""); return; }
+        close(input_fd[0]);
+        close(input_fd[1]);
+        if (pid < 0) {
+            close(pfd[0]);
+            if (cb) cb("Could not start the subprocess.");
+            return;
+        }
         fcntl(pfd[0], F_SETFL, fcntl(pfd[0], F_GETFL, 0) | O_NONBLOCK);
         tasks.push_back({pfd[0], pid, "", std::move(cb), std::move(on_chunk)});
     }
