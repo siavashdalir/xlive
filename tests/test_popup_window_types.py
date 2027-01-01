@@ -13,6 +13,11 @@ class PopupWindowTypeTests(unittest.TestCase):
         self.assertIn('"_NET_WM_WINDOW_TYPE"', source)
         self.assertIn("XChangeProperty(dpy, window, property, XA_ATOM, 32, PropModeReplace", source)
 
+    def test_picom_disables_animations_for_non_normal_window_types(self):
+        source = self.source("picom.conf")
+        self.assertIn('match = "window_type != \'normal\'";', source)
+        self.assertIn('{ triggers = ["open", "close", "show", "hide"]; duration = 0; }', source)
+
     def assert_window_type_before_map(self, path, variable, display, window_type):
         source = self.source(path)
         create = source.find(f"{variable} = XCreateWindow(")
