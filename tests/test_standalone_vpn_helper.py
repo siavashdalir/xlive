@@ -41,7 +41,7 @@ class StandaloneVpnHelperTests(unittest.TestCase):
         self.assertIn("ike-xlight-host", swan)
         self.assertIn("id = @vpn.example.net", swan)
         self.assertNotIn("  ike-xlight {", swan)
-        self.assertIn('secret = "ike \"secret\"\\\\\\\\value"', swan)
+        self.assertIn('secret = "ike \"secret\"\\\\value"', swan)
         self.assertIn('user "alice"', ppp)
         self.assertIn('password "user secret"', ppp)
         self.assertIn("replacedefaultroute", ppp)
@@ -55,7 +55,10 @@ class StandaloneVpnHelperTests(unittest.TestCase):
         swan, _, _ = HELPER.config_text(payload)
         self.assertIn("id = @vpn.example.net", swan)
         self.assertIn("id = 198.51.100.8", swan)
-        self.assertNotIn("secret = ", swan[swan.index("ike-xlight-host"):swan.index("ike-xlight-ip")])
+        host_section = swan[swan.index("ike-xlight-host"):swan.index("ike-xlight-ip")]
+        ip_section = swan[swan.index("ike-xlight-ip"):]
+        self.assertIn("secret = ", host_section)
+        self.assertIn("secret = ", ip_section)
 
     def test_secrets_are_never_passed_to_process_arguments(self):
         source = (ROOT / "scripts/xlight-vpn-helper.py").read_text(encoding="utf-8")
