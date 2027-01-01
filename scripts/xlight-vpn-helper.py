@@ -8,9 +8,7 @@ import fcntl
 import json
 import os
 import re
-import shutil
 import signal
-import stat
 import socket
 import subprocess
 import sys
@@ -99,10 +97,17 @@ def set_active_marker(active):
 
 
 def service_name():
+    for legacy in ("strongswan-starter.service", "ipsec.service"):
+        active = run(["/usr/bin/systemctl", "is-active", "--quiet", legacy], check=False)
+        if active.returncode == 0:
+            raise RuntimeError("A legacy strongSwan starter is active. Stop/migrate it before using the standalone backend.")
     for unit in UNIT_CANDIDATES:
         p = run(["/usr/bin/systemctl", "cat", unit], check=False)
         if p.returncode == 0:
-            return unit
+            details = run(["/usr/bin/systemctl", "show", "-p", "ExecStart", "--value", unit], check=False)
+            if "charon-systemd" in details.stdout:
+                return unit
+            raise RuntimeError("strongswan.service is not using the charon-systemd backend.")
     raise RuntimeError("No supported strongSwan systemd service was found. Install charon-systemd.")
 
 
