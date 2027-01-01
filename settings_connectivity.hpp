@@ -918,13 +918,13 @@ private:
         status_ = "Requesting VPN activation and credentials from NetworkManager...";
         redraw();
         log_vpn("Starting VPN through NetworkManager's default route selection.");
-        log_vpn("Interactive authentication is enabled; Xlight's session SecretAgent will request the VPN password and IPsec pre-shared key when required.");
+        log_vpn("Interactive authentication is enabled through Xlight's registered NetworkManager SecretAgent; VPN credentials will be requested in the Network popup.");
         // Do not force an ifname. A device may be externally configured and
         // visible to NetworkManager without an active NM base connection. The
         // VPN plugin must choose the current default route itself; if NM has no
         // usable base connection it will return its native source-connection
         // error instead of Xlight guessing an interface.
-        run_command({nm, "--ask", "--wait", "45", "connection", "up", "uuid", uuid},
+        run_command({nm, "--wait", "45", "connection", "up", "uuid", uuid},
             [this](bool ok, const std::string& detail) {
                 if (ok) {
                     finish_vpn_activation(true, {});
