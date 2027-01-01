@@ -36,7 +36,7 @@ class ConnectivityBootstrapTests(unittest.TestCase):
         dependencies = MAKEFILE.split("CONNECTIVITY_DEB_DEPENDS :=", 1)[1].split("\n\n", 1)[0]
         for package in ("openvpn", "wireguard-tools", "strongswan", "xl2tpd",
                         "openconnect", "remmina", "remmina-plugin-rdp",
-                        "remmina-plugin-vnc", "remmina-plugin-spice", "tigervnc-viewer"):
+                        "remmina-plugin-vnc", "tigervnc-viewer"):
             with self.subTest(package=package):
                 self.assertIn(package, dependencies)
 
@@ -48,7 +48,7 @@ class ConnectivityBootstrapTests(unittest.TestCase):
                         "network-manager-strongswan", "openvpn", "wireguard-tools",
                         "xl2tpd", "ppp", "openconnect", "strongswan", "remmina",
                         "remmina-plugin-rdp", "remmina-plugin-vnc",
-                        "remmina-plugin-spice", "tigervnc-viewer"):
+                        "tigervnc-viewer"):
             with self.subTest(package=package):
                 self.assertIn(package, dependency_block)
         self.assertIn('apt-get install -y $(CONNECTIVITY_DEB_DEPENDS)', target)
@@ -58,10 +58,12 @@ class ConnectivityBootstrapTests(unittest.TestCase):
 
     def test_remote_desktop_protocol_plugins_are_declared(self):
         dependencies = MAKEFILE.split("CONNECTIVITY_DEB_DEPENDS :=", 1)[1].split("\n\n", 1)[0]
-        for package in ("remmina-plugin-rdp", "remmina-plugin-vnc",
-                        "remmina-plugin-spice", "tigervnc-viewer"):
+        for package in ("remmina-plugin-rdp", "remmina-plugin-vnc", "tigervnc-viewer"):
             with self.subTest(package=package):
                 self.assertIn(package, dependencies)
+        target = connectivity_target()
+        self.assertIn("apt-cache show remmina-plugin-spice", target)
+        self.assertIn("optional Remmina SPICE plugin", target)
 
     def test_nmcli_is_installed_as_a_required_networkmanager_dependency(self):
         target = connectivity_target()
