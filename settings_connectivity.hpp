@@ -972,7 +972,11 @@ private:
                                    [](unsigned char c) { return (char)std::tolower(c); });
                     std::transform(state.begin(), state.end(), state.begin(),
                                    [](unsigned char c) { return (char)std::tolower(c); });
-                    if (device.empty() || device == "lo" || state.rfind("connected", 0) != 0)
+                    // NetworkManager versions may render device state as either
+                    // "connected (externally)" or "100 (connected)".
+                    // Match the state token rather than requiring a fixed prefix.
+                    if (device.empty() || device == "lo" ||
+                        state.find("connected") == std::string::npos)
                         continue;
                     // Tunnel and loopback devices are not suitable underlay links.
                     if (type == "loopback" || type == "tun" || type == "vpn" ||
