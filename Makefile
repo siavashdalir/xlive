@@ -9,7 +9,7 @@ SUDO := $(shell if [ "$$(id -u)" -eq 0 ]; then printf ''; else printf 'sudo'; fi
 # centralized here so they can be reused in a future debian/control Depends field.
 CONNECTIVITY_DEB_DEPENDS := network-manager \
   network-manager-l2tp network-manager-openvpn network-manager-openconnect network-manager-strongswan \
-  openvpn wireguard-tools xl2tpd ppp openconnect strongswan charon-systemd strongswan-swanctl policykit-1 \
+  openvpn wireguard-tools xl2tpd ppp openconnect strongswan charon-systemd strongswan-swanctl pkexec polkitd \
   remmina remmina-plugin-rdp remmina-plugin-vnc tigervnc-viewer
 
 PKG_LIBS := x11 cairo pangocairo
@@ -415,11 +415,11 @@ ensure-connectivity: ensure-sqlite
 			fi; \
 			command -v nmcli >/dev/null 2>&1 || { echo "ERROR: network-manager was requested but nmcli is still unavailable; verify the installed package contents." >&2; exit 1; }; \
 		elif command -v pacman >/dev/null 2>&1; then \
-			$(SUDO) pacman -S --needed --noconfirm networkmanager networkmanager-l2tp networkmanager-openvpn networkmanager-openconnect networkmanager-strongswan openvpn wireguard-tools xl2tpd ppp openconnect strongswan remmina tigervnc; \
+			$(SUDO) pacman -S --needed --noconfirm networkmanager networkmanager-l2tp networkmanager-openvpn networkmanager-openconnect networkmanager-strongswan openvpn wireguard-tools xl2tpd ppp openconnect strongswan polkit remmina tigervnc; \
 		elif command -v dnf >/dev/null 2>&1; then \
-			$(SUDO) dnf install -y NetworkManager NetworkManager-l2tp NetworkManager-openvpn NetworkManager-openconnect NetworkManager-strongswan openvpn wireguard-tools xl2tpd ppp openconnect strongswan remmina remmina-plugins-rdp remmina-plugins-vnc remmina-plugins-spice tigervnc; \
+			$(SUDO) dnf install -y NetworkManager NetworkManager-l2tp NetworkManager-openvpn NetworkManager-openconnect NetworkManager-strongswan openvpn wireguard-tools xl2tpd ppp openconnect strongswan polkit remmina remmina-plugins-rdp remmina-plugins-vnc remmina-plugins-spice tigervnc; \
 		elif command -v zypper >/dev/null 2>&1; then \
-			$(SUDO) zypper install -y NetworkManager NetworkManager-l2tp NetworkManager-openvpn NetworkManager-openconnect NetworkManager-strongswan openvpn wireguard-tools xl2tpd ppp openconnect strongswan remmina remmina-plugin-rdp remmina-plugin-vnc remmina-plugin-spice tigervnc; \
+			$(SUDO) zypper install -y NetworkManager NetworkManager-l2tp NetworkManager-openvpn NetworkManager-openconnect NetworkManager-strongswan openvpn wireguard-tools xl2tpd ppp openconnect strongswan polkit remmina remmina-plugin-rdp remmina-plugin-vnc remmina-plugin-spice tigervnc; \
 		elif command -v apk >/dev/null 2>&1; then \
 			$(SUDO) apk add networkmanager networkmanager-cli openvpn wireguard-tools xl2tpd ppp openconnect remmina tigervnc || { echo "ERROR: required VPN/remote-desktop dependencies are unavailable in the configured Alpine repositories." >&2; exit 1; }; \
 		else \
@@ -428,7 +428,7 @@ ensure-connectivity: ensure-sqlite
 		# Debian installs some administrative networking executables under /usr/sbin. \
 		# Non-login user PATH values may omit sbin even though the package installed correctly. \
 		PATH="/usr/sbin:/sbin:$$PATH"; export PATH; \
-		for tool in nmcli openvpn wg-quick openconnect remmina swanctl xl2tpd; do \
+		for tool in nmcli openvpn wg-quick openconnect remmina swanctl xl2tpd pkexec; do \
 			command -v "$$tool" >/dev/null 2>&1 || { echo "ERROR: required connectivity command '$$tool' is missing after dependency installation (checked PATH: $$PATH)." >&2; exit 1; }; \
 		done; \
 		echo "VPN and remote-desktop dependencies are installed."; \
