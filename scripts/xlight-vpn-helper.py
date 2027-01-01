@@ -218,6 +218,33 @@ replacedefaultroute
 user %s
 password %s
 """ % (username, password)
+    gateway_name = payload.get("gateway_name", payload["gateway"]).strip()
+    if re.fullmatch(r"[0-9.]+", gateway_name):
+        remote_identity = gateway_name
+        secret_sections = """  ike-xlight-ip {
+    id = %s
+    secret = %s
+  }
+""" % (remote_identity, psk)
+    else:
+        remote_identity = "@" + gateway_name.lower()
+        secret_sections = """  ike-xlight-host {
+    id = %s
+    secret = %s
+  }
+""" % (remote_identity, psk)
+        if gateway_name.lower() != payload["gateway"].lower():
+            secret_sections += """  ike-xlight-ip {
+    id = %s
+    secret = %s
+  }
+""" % (payload["gateway"], psk)
+    swan = swan.replace("""secrets {
+  ike-xlight {
+    secret = %s
+  }
+}
+""" % psk, "secrets {\\n" + secret_sections + "}\\n")
     xl2tp = """[global]
 port = 1701
 access control = no
@@ -306,6 +333,7 @@ def start_locked(payload):
         raise RuntimeError("Could not resolve an IPv4 address for the VPN gateway: " + str(exc))
     if not addresses:
         raise RuntimeError("The VPN gateway has no usable IPv4 address; xl2tpd requires IPv4.")
+    payload["gateway_name"] = payload["gateway"].strip()
     payload["gateway"] = addresses[0][4][0]
     route = route_snapshot(payload["gateway"])
     atomic_private(RUNDIR + "/state.json",
