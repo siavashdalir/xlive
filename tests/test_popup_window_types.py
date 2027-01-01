@@ -45,6 +45,8 @@ class PopupWindowTypeTests(unittest.TestCase):
         source = self.source("popup_explorer_ctx.hpp")
         self.assertIn('set_ewmh_window_type(wm().dpy, win_, "_NET_WM_WINDOW_TYPE_POPUP_MENU");', source)
         self.assertIn('set_ewmh_window_type(wm().dpy, sub_win_, "_NET_WM_WINDOW_TYPE_POPUP_MENU");', source)
+        self.assertEqual(source.count('set_ewmh_window_type(wm().dpy, win_, "_NET_WM_WINDOW_TYPE_POPUP_MENU");'), 1)
+        self.assertEqual(source.count('set_ewmh_window_type(wm().dpy, sub_win_, "_NET_WM_WINDOW_TYPE_POPUP_MENU");'), 1)
 
 
 if __name__ == "__main__":
