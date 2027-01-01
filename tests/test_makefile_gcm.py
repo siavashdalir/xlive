@@ -13,8 +13,8 @@ SESSION_DEV = (ROOT / "xlight-session-dev").read_text(encoding="utf-8")
 
 class GraphicsMakefileTests(unittest.TestCase):
     def test_language_database_generation_avoids_filesystem_rename_and_checks_integrity(self):
-        start = MAKEFILE.index("\\nlanguages.sqlite3: language_seed.sql")
-        end = MAKEFILE.index("\\n\\n\\nensure-dbus:", start)
+        start = MAKEFILE.index("\nlanguages.sqlite3: language_seed.sql")
+        end = MAKEFILE.index("\n\n\nensure-dbus:", start)
         recipe = MAKEFILE[start:end]
         self.assertIn('sqlite3 -bail "$@" < "$<"', recipe)
         self.assertIn('PRAGMA quick_check;', recipe)
