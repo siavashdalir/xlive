@@ -118,6 +118,11 @@ def service_name():
         if p.returncode == 0:
             details = run(["/usr/bin/systemctl", "show", "-p", "ExecStart", "--value", unit], check=False)
             if "charon-systemd" in details.stdout:
+                active = run(["/usr/bin/systemctl", "is-active", "--quiet", unit], check=False)
+                if active.returncode != 0 and os.access("/usr/bin/pgrep", os.X_OK):
+                    unmanaged = run(["/usr/bin/pgrep", "-x", "charon-systemd"], check=False)
+                    if unmanaged.returncode == 0:
+                        raise RuntimeError("An unmanaged charon-systemd process is already running; stop it before using Xlight VPN.")
                 return unit
             raise RuntimeError("strongswan.service is not using the charon-systemd backend.")
     raise RuntimeError("No supported strongSwan systemd service was found. Install charon-systemd.")
