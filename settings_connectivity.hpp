@@ -30,7 +30,7 @@ public:
 
     ConnectivityPanel() {
         vpn_name_.set_placeholder("Connection name");
-        vpn_gateway_.set_placeholder("VPN server / gateway");
+        vpn_gateway_.set_placeholder("VPN gateway (IPv4 or hostname)");
         vpn_user_.set_placeholder("Username (optional)");
         vpn_password_.set_placeholder("VPN password");
         vpn_password_.set_password_mode(true);
