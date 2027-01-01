@@ -119,9 +119,9 @@ ensure-7zip: ensure-connectivity
 		echo "7-Zip command (7z) not found, installing..."; \
 		if command -v apt-get >/dev/null 2>&1; then \
 			$(SUDO) apt-get update || { echo "ERROR: could not refresh APT package indexes for 7-Zip." >&2; exit 1; }; \
-			if apt-cache policy 7zip 2>/dev/null | grep -qE 'Candidate: (?!\(none\))' 2>/dev/null; then \
+			if apt-cache policy 7zip 2>/dev/null | awk '/Candidate:/ { if ($2 != "(none)") found=1 } END { exit !found }'; then \
 				$(SUDO) apt-get install -y 7zip; \
-			elif apt-cache policy p7zip-full 2>/dev/null | grep -qE 'Candidate: (?!\(none\))' 2>/dev/null; then \
+			elif apt-cache policy p7zip-full 2>/dev/null | awk '/Candidate:/ { if ($2 != "(none)") found=1 } END { exit !found }'; then \
 				echo "The 7zip package is unavailable; installing Debian's p7zip-full compatibility package."; \
 				$(SUDO) apt-get install -y p7zip-full; \
 			else \
