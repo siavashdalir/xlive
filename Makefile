@@ -9,7 +9,7 @@ SUDO := $(shell if [ "$$(id -u)" -eq 0 ]; then printf ''; else printf 'sudo'; fi
 # centralized here so they can be reused in a future debian/control Depends field.
 CONNECTIVITY_DEB_DEPENDS := network-manager \
   network-manager-l2tp network-manager-openvpn network-manager-openconnect network-manager-strongswan \
-  openvpn wireguard-tools xl2tpd ppp openconnect strongswan charon-systemd strongswan-swanctl pkexec polkitd lxqt-policykit lxqt-policykit \
+  openvpn wireguard-tools xl2tpd ppp openconnect strongswan charon-systemd strongswan-swanctl pkexec polkitd lxqt-policykit \
   remmina remmina-plugin-rdp remmina-plugin-vnc tigervnc-viewer
 
 PKG_LIBS := x11 cairo pangocairo
