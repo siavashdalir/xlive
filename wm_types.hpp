@@ -92,6 +92,7 @@ public:
              std::function<void(const std::string&)> cb,
              std::function<void(const std::string&)> on_chunk = {}) {
         if (stdin_data.size() > 4095) { if (cb) cb("Input payload exceeds the secure pipe limit."); return; }
+        std::string child_input = stdin_data;
         int pfd[2], input_fd[2];
         if (pipe(pfd) != 0) {
             if (cb) cb("Could not create subprocess output pipe.");
@@ -109,14 +110,14 @@ public:
             dup2(pfd[1], STDERR_FILENO);
             close(pfd[1]);
             size_t offset = 0;
-            while (offset < stdin_data.size()) {
-                ssize_t n = write(input_fd[1], stdin_data.data() + offset, stdin_data.size() - offset);
+            while (offset < child_input.size()) {
+                ssize_t n = write(input_fd[1], child_input.data() + offset, child_input.size() - offset);
                 if (n < 0) { if (errno == EINTR) continue; _exit(125); }
                 if (n == 0) _exit(125);
                 offset += static_cast<size_t>(n);
             }
-            char* wipe = const_cast<char*>(stdin_data.data());
-            for (size_t i = 0; i < stdin_data.size(); ++i) wipe[i] = '\0';
+            char* wipe = child_input.data();
+            for (size_t i = 0; i < child_input.size(); ++i) wipe[i] = '\0';
             close(input_fd[1]);
             dup2(input_fd[0], STDIN_FILENO);
             close(input_fd[0]);
@@ -126,6 +127,7 @@ public:
         close(pfd[1]);
         close(input_fd[0]);
         close(input_fd[1]);
+        std::fill(child_input.begin(), child_input.end(), '\0');
         if (pid < 0) {
             close(pfd[0]);
             if (cb) cb("Could not start the subprocess.");
