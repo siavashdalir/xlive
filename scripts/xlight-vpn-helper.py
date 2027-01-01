@@ -81,6 +81,23 @@ def ensure_runtime():
     os.makedirs("/run/lock", mode=0o755, exist_ok=True)
 
 
+def set_active_marker(active):
+    marker = "/run/xlight-vpn-active"
+    if active:
+        fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
+        try:
+            os.write(fd, b"active\\n")
+            os.fchmod(fd, 0o644)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    else:
+        try:
+            os.unlink(marker)
+        except FileNotFoundError:
+            pass
+
+
 def service_name():
     for unit in UNIT_CANDIDATES:
         p = run(["/usr/bin/systemctl", "cat", unit], check=False)
@@ -221,6 +238,7 @@ def stop_locked():
         with open(state_path, encoding="utf-8") as f:
             state = json.load(f)
     except FileNotFoundError:
+        set_active_marker(False)
         return "No standalone Xlight VPN session is active."
     control = state.get("control", RUNDIR + "/l2tp-control")
     if os.path.exists(control) and os.access("/usr/sbin/xl2tpd-control", os.X_OK):
@@ -249,6 +267,7 @@ def stop_locked():
             os.unlink(RUNDIR + "/" + name)
         except FileNotFoundError:
             pass
+    set_active_marker(False)
     return "Standalone L2TP/IPsec disconnected."
 
 
@@ -268,9 +287,12 @@ def start_locked(payload):
         raise RuntimeError("The VPN gateway has no usable IPv4 address; xl2tpd requires IPv4.")
     payload["gateway"] = addresses[0][4][0]
     route = route_snapshot(payload["gateway"])
-    pin_gateway(route)
+    atomic_private(RUNDIR + "/state.json",
+                   json.dumps({"xl2tpd_pid": 0, "control": RUNDIR + "/l2tp-control", "route": route}))
+    set_active_marker(True)
     proc = None
     try:
+        pin_gateway(route)
         write_config(payload)
         run(["/usr/sbin/swanctl", "--load-conns", "--file", RUNDIR + "/swanctl.conf"], timeout=20)
         run(["/usr/sbin/swanctl", "--load-creds", "--file", RUNDIR + "/swanctl.conf"], timeout=20)
@@ -327,6 +349,7 @@ def start_locked(payload):
                 os.unlink(RUNDIR + "/" + name)
             except FileNotFoundError:
                 pass
+        set_active_marker(False)
         raise
 
 
