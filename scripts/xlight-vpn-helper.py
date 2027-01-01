@@ -1,0 +1,336 @@
+#!/usr/bin/python3
+"""Privileged, narrowly-scoped standalone L2TP/IPsec controller for Xlight.
+
+Credentials arrive as JSON on stdin (never argv/environment/logs). Runtime state
+and configuration live under /run/xlight-vpn and are root-only.
+"""
+import fcntl
+import json
+import os
+import re
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+RUNDIR = "/run/xlight-vpn"
+LOCK = "/run/lock/xlight-vpn.lock"
+UNIT_CANDIDATES = ("strongswan.service", "charon-systemd.service")
+MAX_SECRET = 1024
+
+
+def run(args, timeout=15, check=True, input_text=None):
+    p = subprocess.run(args, input=input_text, text=True, stdout=subprocess.PIPE,
+                       stderr=subprocess.STDOUT, timeout=timeout, check=False,
+                       env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"})
+    if check and p.returncode:
+        raise RuntimeError("{} failed ({}): {}".format(os.path.basename(args[0]),
+                                                       p.returncode, p.stdout[-1200:].strip()))
+    return p
+
+
+def quote(value):
+    if not isinstance(value, str) or not value or len(value) > MAX_SECRET:
+        raise ValueError("A required VPN field is empty or too long.")
+    if any(ord(c) < 32 or ord(c) == 127 for c in value):
+        raise ValueError("VPN fields must not contain control characters.")
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def validate(payload):
+    if not isinstance(payload, dict) or payload.get("operation") not in ("start", "stop", "status"):
+        raise ValueError("Unsupported VPN operation.")
+    if payload["operation"] != "start":
+        return payload
+    gateway = payload.get("gateway", "").strip()
+    if not gateway or len(gateway) > 253 or re.search(r"[\s,;/]", gateway):
+        raise ValueError("Enter a valid VPN gateway hostname or IP address.")
+    # Keep hostname/IP syntax narrow; DNS names, IPv4 and IPv6 literals are accepted.
+    if not re.fullmatch(r"[A-Za-z0-9_.:-]+", gateway):
+        raise ValueError("The VPN gateway contains unsupported characters.")
+    for key in ("username", "password", "psk"):
+        quote(payload.get(key, ""))
+    return payload
+
+
+def atomic_private(path, data):
+    fd, tmp = tempfile.mkstemp(prefix=".xlight-", dir=RUNDIR)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+        os.chmod(path, 0o600)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def ensure_runtime():
+    os.makedirs(RUNDIR, mode=0o700, exist_ok=True)
+    os.chmod(RUNDIR, 0o700)
+    os.makedirs("/run/lock", mode=0o755, exist_ok=True)
+
+
+def service_name():
+    for unit in UNIT_CANDIDATES:
+        p = run(["/usr/bin/systemctl", "cat", unit], check=False)
+        if p.returncode == 0:
+            return unit
+    raise RuntimeError("No supported strongSwan systemd service was found. Install charon-systemd.")
+
+
+def ensure_daemon():
+    unit = service_name()
+    active = run(["/usr/bin/systemctl", "is-active", "--quiet", unit], check=False)
+    if active.returncode != 0:
+        run(["/usr/bin/systemctl", "start", unit], timeout=30)
+    # VICI must be ready before swanctl can load the per-session configuration.
+    for _ in range(30):
+        p = run(["/usr/sbin/swanctl", "--stats"], check=False)
+        if p.returncode == 0:
+            return
+        time.sleep(0.25)
+    raise RuntimeError("strongSwan started but its VICI control socket did not become ready.")
+
+
+def route_snapshot(gateway):
+    route = run(["/usr/sbin/ip", "-4", "route", "get", gateway], check=False)
+    if route.returncode:
+        route = run(["/usr/sbin/ip", "-6", "route", "get", gateway])
+    line = route.stdout.splitlines()[0].split()
+    if "dev" not in line:
+        raise RuntimeError("Could not determine the existing route to the VPN gateway.")
+    dev = line[line.index("dev") + 1]
+    via = line[line.index("via") + 1] if "via" in line else ""
+    src = line[line.index("src") + 1] if "src" in line else ""
+    family = "-6" if ":" in gateway else "-4"
+    existing = run(["/usr/sbin/ip", family, "route", "show", "exact", gateway + ("/128" if family == "-6" else "/32")], check=False)
+    return {"family": family, "gateway": gateway, "dev": dev, "via": via,
+            "src": src, "previous": existing.stdout.strip()}
+
+
+def pin_gateway(route):
+    args = ["/usr/sbin/ip", route["family"], "route", "replace",
+            route["gateway"] + ("/128" if route["family"] == "-6" else "/32")]
+    if route["via"]:
+        args += ["via", route["via"]]
+    args += ["dev", route["dev"]]
+    if route["src"]:
+        args += ["src", route["src"]]
+    run(args)
+
+
+def restore_gateway(route):
+    target = route["gateway"] + ("/128" if route["family"] == "-6" else "/32")
+    if route.get("previous"):
+        run(["/usr/sbin/ip", route["family"], "route", "replace"] +
+            route["previous"].split(), check=False)
+    else:
+        run(["/usr/sbin/ip", route["family"], "route", "del", target], check=False)
+
+
+def config_text(payload):
+    gateway = quote(payload["gateway"].strip())
+    psk = quote(payload["psk"])
+    username = quote(payload["username"])
+    password = quote(payload["password"])
+    swan = """connections {
+  xlight-l2tp {
+    version = 1
+    remote_addrs = %s
+    proposals = aes256-sha1-modp1024,aes128-sha1-modp1024,aes256-sha256-modp2048,aes128-sha256-modp2048
+    dpd_delay = 30s
+    keyingtries = 1
+    local { auth = psk }
+    remote { auth = psk }
+    children {
+      l2tp {
+        mode = transport
+        local_ts = dynamic[udp/l2tp]
+        remote_ts = dynamic[udp/l2tp]
+        esp_proposals = aes256-sha1,aes128-sha1,aes256-sha256,aes128-sha256
+        start_action = none
+      }
+    }
+  }
+}
+secrets {
+  ike-xlight {
+    secret = %s
+  }
+}
+""" % (gateway, psk)
+    ppp = """noauth
+noipdefault
+ipcp-accept-local
+ipcp-accept-remote
+refuse-eap
+refuse-pap
+refuse-chap
+require-mschap-v2
+noccp
+mtu 1400
+mru 1400
+usepeerdns
+defaultroute
+replacedefaultroute
+persist
+maxfail 0
+user %s
+password %s
+""" % (username, password)
+    xl2tp = """[global]
+port = 1701
+access control = no
+
+[lac xlight]
+lns = %s
+pppoptfile = %s/ppp-options
+length bit = yes
+redial = no
+""" % (payload["gateway"].strip(), RUNDIR)
+    return swan, ppp, xl2tp
+
+
+def write_config(payload):
+    swan, ppp, xl2tp = config_text(payload)
+    atomic_private(RUNDIR + "/swanctl.conf", swan)
+    atomic_private(RUNDIR + "/ppp-options", ppp)
+    atomic_private(RUNDIR + "/xl2tpd.conf", xl2tp)
+
+
+def stop_locked():
+    state_path = RUNDIR + "/state.json"
+    try:
+        with open(state_path, encoding="utf-8") as f:
+            state = json.load(f)
+    except FileNotFoundError:
+        return "No standalone Xlight VPN session is active."
+    control = state.get("control", RUNDIR + "/l2tp-control")
+    if os.path.exists(control):
+        try:
+            with open(control, "w", encoding="ascii", timeout=1) as f:
+                f.write("d xlight\n")
+        except (OSError, TypeError):
+            pass
+    pid = int(state.get("xl2tpd_pid", 0))
+    if pid > 1:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        for _ in range(30):
+            try:
+                os.kill(pid, 0)
+                time.sleep(0.1)
+            except ProcessLookupError:
+                break
+        else:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+    run(["/usr/sbin/swanctl", "--terminate", "--ike", "xlight-l2tp"], check=False)
+    if state.get("route"):
+        restore_gateway(state["route"])
+    for name in ("state.json", "swanctl.conf", "ppp-options", "xl2tpd.conf", "xl2tpd.pid", "l2tp-control"):
+        try:
+            os.unlink(RUNDIR + "/" + name)
+        except FileNotFoundError:
+            pass
+    return "Standalone L2TP/IPsec disconnected."
+
+
+def start_locked(payload):
+    if os.path.exists(RUNDIR + "/state.json"):
+        raise RuntimeError("An Xlight standalone VPN session already exists. Disconnect it first.")
+    for tool in ("/usr/sbin/ip", "/usr/sbin/swanctl", "/usr/sbin/xl2tpd"):
+        if not os.access(tool, os.X_OK):
+            raise RuntimeError("Required VPN component is missing: " + os.path.basename(tool))
+    ensure_daemon()
+    route = route_snapshot(payload["gateway"])
+    pin_gateway(route)
+    proc = None
+    try:
+        write_config(payload)
+        run(["/usr/sbin/swanctl", "--load-conns", "--file", RUNDIR + "/swanctl.conf"], timeout=20)
+        run(["/usr/sbin/swanctl", "--load-creds", "--file", RUNDIR + "/swanctl.conf"], timeout=20)
+        run(["/usr/sbin/swanctl", "--initiate", "--ike", "xlight-l2tp", "--child", "l2tp"], timeout=45)
+        control = RUNDIR + "/l2tp-control"
+        try:
+            os.unlink(control)
+        except FileNotFoundError:
+            pass
+        os.mkfifo(control, 0o600)
+        proc = subprocess.Popen(["/usr/sbin/xl2tpd", "-D", "-c", RUNDIR + "/xl2tpd.conf",
+                                 "-p", RUNDIR + "/xl2tpd.pid", "-C", control],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, close_fds=True, start_new_session=True)
+        # Wait for xl2tpd to open its control FIFO, then request the LAC.
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                raise RuntimeError("xl2tpd exited before accepting the connection request.")
+            try:
+                fd = os.open(control, os.O_WRONLY | os.O_NONBLOCK)
+                os.write(fd, b"c xlight\n")
+                os.close(fd)
+                break
+            except OSError:
+                time.sleep(0.1)
+        else:
+            raise RuntimeError("xl2tpd did not create its control channel.")
+        state = {"xl2tpd_pid": proc.pid, "control": control, "route": route}
+        atomic_private(RUNDIR + "/state.json", json.dumps(state))
+        return "L2TP/IPsec connection requested. PPP negotiation may take several seconds."
+    except Exception:
+        if proc and proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        run(["/usr/sbin/swanctl", "--terminate", "--ike", "xlight-l2tp"], check=False)
+        restore_gateway(route)
+        for name in ("swanctl.conf", "ppp-options", "xl2tpd.conf", "xl2tpd.pid", "l2tp-control", "state.json"):
+            try:
+                os.unlink(RUNDIR + "/" + name)
+            except FileNotFoundError:
+                pass
+        raise
+
+
+def main():
+    if os.geteuid() != 0:
+        raise RuntimeError("This helper must be started through PolicyKit.")
+    ensure_runtime()
+    with open(LOCK, "a", encoding="ascii") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        raw = sys.stdin.read(16384)
+        payload = validate(json.loads(raw))
+        op = payload["operation"]
+        if op == "start":
+            result = start_locked(payload)
+        elif op == "stop":
+            result = stop_locked()
+        else:
+            result = "active" if os.path.exists(RUNDIR + "/state.json") else "inactive"
+        print(result)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:
+        # Do not echo input or generated config; subprocess diagnostics are bounded.
+        print("Xlight VPN: " + str(exc), file=sys.stderr)
+        sys.exit(1)
