@@ -76,6 +76,17 @@ class ConnectivitySettingsTests(unittest.TestCase):
             with self.subTest(operation=operation):
                 self.assertIn(operation, CONNECTIVITY)
 
+    def test_vpn_activation_selects_an_active_base_device(self):
+        # nmcli's ifname option supplies the active base connection for VPNs;
+        # relying only on NetworkManager's primary connection fails on hosts
+        # whose default route is provided outside NetworkManager (e.g. a TUN).
+        self.assertIn('"--fields", "DEVICE,TYPE,STATE", "device", "status"', CONNECTIVITY)
+        self.assertIn('"connection", "up", "uuid", uuid, "ifname", device', CONNECTIVITY)
+        self.assertIn('state.rfind("connected", 0) != 0', CONNECTIVITY)
+        self.assertIn('type == "tun"', CONNECTIVITY)
+        self.assertIn("vpn_up_try_device(uuid, devices, 0)", CONNECTIVITY)
+        self.assertIn("No connected NetworkManager-managed", CONNECTIVITY)
+
     def test_import_and_profile_activation_do_not_put_secrets_in_argv(self):
         self.assertIn("password-flags=2", CONNECTIVITY)
         self.assertIn("ipsec-psk-flags=2", CONNECTIVITY)

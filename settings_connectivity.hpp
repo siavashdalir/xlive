@@ -891,28 +891,102 @@ private:
         });
     }
 
+    void finish_vpn_activation(bool ok, const std::string& detail) {
+        busy_ = false;
+        if (ok) status_ = "VPN connected.";
+        else {
+            std::string lower = detail;
+            std::transform(lower.begin(), lower.end(), lower.begin(),
+                           [](unsigned char c) { return (char)std::tolower(c); });
+            if (lower.find("secret") != std::string::npos || lower.find("agent") != std::string::npos ||
+                lower.find("password") != std::string::npos) {
+                status_ = "VPN authentication needs an active NetworkManager SecretAgent. Xlight does not store VPN secrets.";
+                if (!detail.empty()) status_ += " " + detail;
+            } else status_ = detail.empty()
+                ? "VPN connection failed. Check the VPN plugin and server settings." : detail;
+        }
+        log_vpn(status_);
+        refresh_vpn(status_);
+    }
+
+    void vpn_up_try_device(const std::string& uuid,
+                           const std::vector<std::string>& devices,
+                           size_t index,
+                           const std::string& last_detail = {}) {
+        if (index >= devices.size()) {
+            finish_vpn_activation(false, last_detail.empty()
+                ? "No active NetworkManager base connection could be selected for this VPN."
+                : last_detail);
+            return;
+        }
+        const std::string nm = nmcli_path();
+        const std::string& device = devices[index];
+        log_vpn("Trying VPN over active NetworkManager device " + device + ".");
+        run_command({nm, "--wait", "45", "connection", "up", "uuid", uuid, "ifname", device},
+            [this, uuid, devices, index](bool ok, const std::string& detail) {
+                if (ok) {
+                    finish_vpn_activation(true, {});
+                    return;
+                }
+                std::string lower = detail;
+                std::transform(lower.begin(), lower.end(), lower.begin(),
+                               [](unsigned char c) { return (char)std::tolower(c); });
+                // An active device can disappear between enumeration and activation.
+                // In that case, try the next connected NetworkManager-managed device.
+                if (lower.find("no active connection on device") != std::string::npos ||
+                    lower.find("could not find source connection") != std::string::npos ||
+                    lower.find("no suitable device") != std::string::npos) {
+                    vpn_up_try_device(uuid, devices, index + 1, detail);
+                    return;
+                }
+                finish_vpn_activation(false, detail);
+            });
+    }
+
     void vpn_up(const std::string& uuid) {
         const std::string nm = nmcli_path();
         if (nm.empty()) return;
-        busy_ = true; status_ = "Connecting VPN..."; redraw();
-        log_vpn("Starting VPN connection. NetworkManager may request credentials in the secure network prompt.");
-        run_command({nm, "--wait", "45", "connection", "up", "uuid", uuid},
-            [this](bool ok, const std::string& detail) {
-                busy_ = false;
-                if (ok) status_ = "VPN connected.";
-                else {
-                    std::string lower = detail;
-                    std::transform(lower.begin(), lower.end(), lower.begin(),
-                                   [](unsigned char c) { return (char)std::tolower(c); });
-                    if (lower.find("secret") != std::string::npos || lower.find("agent") != std::string::npos ||
-                        lower.find("password") != std::string::npos) {
-                        status_ = "VPN authentication needs an active NetworkManager SecretAgent. Xlight does not store VPN secrets.";
-                        if (!detail.empty()) status_ += " " + detail;
-                    } else status_ = detail.empty()
-                        ? "VPN connection failed. Check the VPN plugin and server settings." : detail;
+        busy_ = true; status_ = "Finding an active network connection for the VPN..."; redraw();
+        log_vpn("Starting VPN connection. Selecting an active NetworkManager base connection.");
+        run_command({nm, "--terse", "--escape", "yes", "--fields", "DEVICE,TYPE,STATE", "device", "status"},
+            [this, nm, uuid](bool ok, const std::string& output) {
+                if (!ok) {
+                    // Preserve the normal NetworkManager selection path if device
+                    // enumeration is unavailable on an older NetworkManager build.
+                    log_vpn("Could not enumerate NetworkManager devices; using its default VPN source selection.");
+                    run_command({nm, "--wait", "45", "connection", "up", "uuid", uuid},
+                        [this](bool activated, const std::string& detail) {
+                            finish_vpn_activation(activated, detail);
+                        });
+                    return;
                 }
-                log_vpn(status_);
-                refresh_vpn(status_);
+                std::vector<std::string> devices;
+                std::istringstream lines(output);
+                std::string line;
+                while (std::getline(lines, line)) {
+                    const auto fields = split_escaped(line);
+                    if (fields.size() < 3) continue;
+                    std::string device = sysutil::trim(fields[0]);
+                    std::string type = fields[1], state = fields[2];
+                    std::transform(type.begin(), type.end(), type.begin(),
+                                   [](unsigned char c) { return (char)std::tolower(c); });
+                    std::transform(state.begin(), state.end(), state.begin(),
+                                   [](unsigned char c) { return (char)std::tolower(c); });
+                    if (device.empty() || device == "lo" || state.rfind("connected", 0) != 0)
+                        continue;
+                    // Tunnel and loopback devices are not suitable underlay links.
+                    if (type == "loopback" || type == "tun" || type == "vpn" ||
+                        type == "dummy" || type == "wireguard")
+                        continue;
+                    devices.push_back(std::move(device));
+                }
+                if (devices.empty()) {
+                    finish_vpn_activation(false,
+                        "No connected NetworkManager-managed Ethernet, Wi-Fi, or other base interface was found. "
+                        "A VPN needs an active base connection; connect a network interface managed by NetworkManager first.");
+                    return;
+                }
+                vpn_up_try_device(uuid, devices, 0);
             });
     }
     void vpn_down(const std::string& uuid) {
