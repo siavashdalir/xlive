@@ -32,8 +32,8 @@ OUTPUT=$(env -i \
     HOME="$TMP/home" \
     XDG_STATE_HOME="$TMP/state" \
     XDG_RUNTIME_DIR="$TMP/no-runtime-dir" \
-    DISPLAY=:99 \\
-    XLIGHT_PICOM_AUTOSTART=0 \\
+    DISPLAY=:99 \
+    XLIGHT_PICOM_AUTOSTART=0 \
     sh -c '. "$1"; xlight_session_run "$2"' \
        sh "$ROOT/xlight-session-common.sh" "$TMP/bin/fake-xlight" 2>&1)
 STATUS=$?
@@ -85,8 +85,8 @@ SUCCESS_OUTPUT=$(env -i \
     XDG_STATE_HOME="$TMP/success-state" \
     XDG_RUNTIME_DIR="$TMP/no-runtime-dir" \
     DBUS_RUN_SESSION_MARKER="$TMP/bin/dbus-run-session.called" \
-    DISPLAY=:99 \\
-    XLIGHT_PICOM_AUTOSTART=0 \\
+    DISPLAY=:99 \
+    XLIGHT_PICOM_AUTOSTART=0 \
     sh -c '. "$1"; xlight_session_run "$2" "argument one" "argument two"' \
        sh "$ROOT/xlight-session-common.sh" "$TMP/bin/fake-success" 2>&1)
 case "$SUCCESS_OUTPUT" in
@@ -110,8 +110,8 @@ UNLOGGED_OUTPUT=$(env -i \
     XDG_STATE_HOME="/proc/xlight-session-test-state" \
     XDG_RUNTIME_DIR="$TMP/no-runtime-dir" \
     DBUS_RUN_SESSION_MARKER="$TMP/bin/dbus-run-session.called" \
-    DISPLAY=:99 \\
-    XLIGHT_PICOM_AUTOSTART=0 \\
+    DISPLAY=:99 \
+    XLIGHT_PICOM_AUTOSTART=0 \
     sh -c '. "$1"; xlight_session_run "$2" "logless startup"' \
        sh "$ROOT/xlight-session-common.sh" "$TMP/bin/fake-success" 2>&1)
 case "$UNLOGGED_OUTPUT" in
