@@ -11,6 +11,7 @@ import re
 import shutil
 import signal
 import stat
+import socket
 import subprocess
 import sys
 import tempfile
@@ -112,8 +113,8 @@ def route_snapshot(gateway):
     dev = line[line.index("dev") + 1]
     via = line[line.index("via") + 1] if "via" in line else ""
     src = line[line.index("src") + 1] if "src" in line else ""
-    family = "-6" if ":" in gateway else "-4"
-    existing = run(["/usr/sbin/ip", family, "route", "show", "exact", gateway + ("/128" if family == "-6" else "/32")], check=False)
+    family = "-4"
+    existing = run(["/usr/sbin/ip", family, "route", "show", "exact", gateway + "/32"], check=False)
     return {"family": family, "gateway": gateway, "dev": dev, "via": via,
             "src": src, "previous": existing.stdout.strip()}
 
@@ -130,7 +131,7 @@ def pin_gateway(route):
 
 
 def restore_gateway(route):
-    target = route["gateway"] + ("/128" if route["family"] == "-6" else "/32")
+    target = route["gateway"] + "/32"
     if route.get("previous"):
         run(["/usr/sbin/ip", route["family"], "route", "replace"] +
             route["previous"].split(), check=False)
@@ -254,10 +255,18 @@ def stop_locked():
 def start_locked(payload):
     if os.path.exists(RUNDIR + "/state.json"):
         raise RuntimeError("An Xlight standalone VPN session already exists. Disconnect it first.")
-    for tool in ("/usr/sbin/ip", "/usr/sbin/swanctl", "/usr/sbin/xl2tpd"):
+    for tool in ("/usr/sbin/ip", "/usr/sbin/swanctl", "/usr/sbin/xl2tpd",
+                 "/usr/sbin/xl2tpd-control"):
         if not os.access(tool, os.X_OK):
             raise RuntimeError("Required VPN component is missing: " + os.path.basename(tool))
     ensure_daemon()
+    try:
+        addresses = socket.getaddrinfo(payload["gateway"], None, socket.AF_INET, socket.SOCK_DGRAM)
+    except socket.gaierror as exc:
+        raise RuntimeError("Could not resolve an IPv4 address for the VPN gateway: " + str(exc))
+    if not addresses:
+        raise RuntimeError("The VPN gateway has no usable IPv4 address; xl2tpd requires IPv4.")
+    payload["gateway"] = addresses[0][4][0]
     route = route_snapshot(payload["gateway"])
     pin_gateway(route)
     proc = None
@@ -265,16 +274,22 @@ def start_locked(payload):
         write_config(payload)
         run(["/usr/sbin/swanctl", "--load-conns", "--file", RUNDIR + "/swanctl.conf"], timeout=20)
         run(["/usr/sbin/swanctl", "--load-creds", "--file", RUNDIR + "/swanctl.conf"], timeout=20)
+        # The PSK is now held by charon; remove its on-disk copy immediately.
+        os.unlink(RUNDIR + "/swanctl.conf")
         run(["/usr/sbin/swanctl", "--initiate", "--ike", "xlight-l2tp", "--child", "l2tp"], timeout=45)
         control = RUNDIR + "/l2tp-control"
         try:
             os.unlink(control)
         except FileNotFoundError:
             pass
+        baseline_links = run(["/usr/sbin/ip", "-o", "link", "show"], check=False).stdout
+        baseline_ppp = set(re.findall(r"^[0-9]+: (ppp[0-9]+):", baseline_links, re.MULTILINE))
         proc = subprocess.Popen(["/usr/sbin/xl2tpd", "-D", "-c", RUNDIR + "/xl2tpd.conf",
                                  "-p", RUNDIR + "/xl2tpd.pid", "-C", control],
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL, close_fds=True, start_new_session=True)
+        state = {"xl2tpd_pid": proc.pid, "control": control, "route": route}
+        atomic_private(RUNDIR + "/state.json", json.dumps(state))
         # xl2tpd creates its own control FIFO when -C is supplied.
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline and not os.path.exists(control):
@@ -288,15 +303,17 @@ def start_locked(payload):
         deadline = time.monotonic() + 35
         while time.monotonic() < deadline:
             links = run(["/usr/sbin/ip", "-o", "link", "show"], check=False).stdout
-            if re.search(r"^[0-9]+: ppp[0-9]+:", links, re.MULTILINE):
-                state = {"xl2tpd_pid": proc.pid, "control": control, "route": route}
-                atomic_private(RUNDIR + "/state.json", json.dumps(state))
+            current_ppp = set(re.findall(r"^[0-9]+: (ppp[0-9]+):", links, re.MULTILINE))
+            if current_ppp - baseline_ppp:
                 return "Standalone L2TP/IPsec connected."
             if proc.poll() is not None:
                 raise RuntimeError("xl2tpd exited during PPP negotiation.")
             time.sleep(0.5)
         raise RuntimeError("PPP negotiation did not complete. Check the gateway, username, password and server authentication settings.")
     except Exception:
+        if os.path.exists(RUNDIR + "/l2tp-control"):
+            run(["/usr/sbin/xl2tpd-control", "-c", RUNDIR + "/l2tp-control",
+                 "disconnect-lac", "xlight"], check=False)
         if proc and proc.poll() is None:
             proc.terminate()
             try:
