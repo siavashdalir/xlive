@@ -51,7 +51,7 @@ def validate(payload):
     if not gateway or len(gateway) > 253 or re.search(r"[\s,;/]", gateway):
         raise ValueError("Enter a valid VPN gateway hostname or IP address.")
     # Keep hostname/IP syntax narrow; DNS names, IPv4 and IPv6 literals are accepted.
-    if not re.fullmatch(r"[A-Za-z0-9_.:-]+", gateway):
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", gateway):
         raise ValueError("The VPN gateway contains unsupported characters.")
     for key in ("username", "password", "psk"):
         quote(payload.get(key, ""))
