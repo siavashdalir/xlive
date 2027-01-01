@@ -245,7 +245,9 @@ password %s
     secret = %s
   }
 """ % (payload["gateway"], psk)
-    swan = swan[:swan.index("secrets {")] + "secrets {\\n" + secret_sections + "}\\n"
+    swan = swan[:swan.index("secrets {")] + """secrets {
+""" + secret_sections + """}
+"""
     xl2tp = """[global]
 port = 1701
 access control = no
