@@ -1272,7 +1272,7 @@ private:
                 // Publish complete lines immediately so a stalled VPN stage is visible.
                 pending_log_line->append(chunk);
                 size_t newline = 0;
-                while ((newline = pending_log_line->find('\\n')) != std::string::npos) {
+                while ((newline = pending_log_line->find('\n')) != std::string::npos) {
                     const std::string line = sysutil::trim(pending_log_line->substr(0, newline));
                     pending_log_line->erase(0, newline + 1);
                     if (!line.empty()) log_vpn(line);
