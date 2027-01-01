@@ -306,7 +306,9 @@ private:
             pending->call = nullptr;
             return;
         }
-        if (!(flags & AllowInteraction) || !prompt_) {
+        // REQUEST_NEW itself implies that interaction is allowed by
+        // NetworkManager, even if ALLOW_INTERACTION is not also present.
+        if (!(flags & (AllowInteraction | RequestNew)) || !prompt_) {
             send_error(message, "org.freedesktop.NetworkManager.SecretAgent.Error.NoSecrets", "No session secret is available and NetworkManager did not allow interactive authentication.");
             dbus_message_unref(pending->call);
             pending->call = nullptr;
