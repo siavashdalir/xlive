@@ -93,8 +93,13 @@ public:
              std::function<void(const std::string&)> on_chunk = {}) {
         if (stdin_data.size() > 4095) { if (cb) cb("Input payload exceeds the secure pipe limit."); return; }
         int pfd[2], input_fd[2];
-        if (pipe(pfd) != 0 || pipe(input_fd) != 0) {
-            if (cb) cb("Could not create subprocess pipes.");
+        if (pipe(pfd) != 0) {
+            if (cb) cb("Could not create subprocess output pipe.");
+            return;
+        }
+        if (pipe(input_fd) != 0) {
+            close(pfd[0]); close(pfd[1]);
+            if (cb) cb("Could not create subprocess input pipe.");
             return;
         }
         pid_t pid = fork();
@@ -103,11 +108,11 @@ public:
             dup2(pfd[1], STDOUT_FILENO);
             dup2(pfd[1], STDERR_FILENO);
             close(pfd[1]);
-            close(input_fd[0]);
             size_t offset = 0;
             while (offset < stdin_data.size()) {
                 ssize_t n = write(input_fd[1], stdin_data.data() + offset, stdin_data.size() - offset);
                 if (n < 0) { if (errno == EINTR) continue; _exit(125); }
+                if (n == 0) _exit(125);
                 offset += static_cast<size_t>(n);
             }
             char* wipe = const_cast<char*>(stdin_data.data());
