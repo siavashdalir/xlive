@@ -256,6 +256,7 @@ public:
         win = XCreateWindow(api.dpy, api.root, rc.x, rc.y, (unsigned)rc.w, (unsigned)rc.h, 0,
                             ui::ctx().depth, InputOutput, ui::ctx().vis,
                             CWOverrideRedirect | CWBackPixel | CWEventMask, &a);
+        set_ewmh_window_type(api.dpy, win, "_NET_WM_WINDOW_TYPE_DOCK");
         cv = std::make_unique<ui::Canvas>(win, rc.w, rc.h);
         cv->background = [this](cairo_t* cr, const ui::Rect&, ui::Canvas&) { draw(cr); };
         XMapRaised(api.dpy, win);
@@ -1284,6 +1285,7 @@ private:
         tip_win = XCreateWindow(wm().dpy, wm().root, tx, ty, (unsigned)tw, (unsigned)th, 1,
                                 ui::ctx().depth, InputOutput, ui::ctx().vis,
                                 CWOverrideRedirect | CWBackPixel | CWBorderPixel | CWEventMask, &a);
+        set_ewmh_window_type(wm().dpy, tip_win, "_NET_WM_WINDOW_TYPE_TOOLTIP");
         tip_cv = std::make_unique<ui::Canvas>(tip_win, tw, th);
         tip_cv->background = [this](cairo_t* cr, const ui::Rect&, ui::Canvas& canvas) {
             fw::Cairo c(cr);
