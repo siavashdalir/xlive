@@ -6,6 +6,7 @@ and configuration live under /run/xlight-vpn and are root-only.
 """
 import fcntl
 import json
+import ipaddress
 import os
 import re
 import signal
@@ -219,7 +220,12 @@ user %s
 password %s
 """ % (username, password)
     gateway_name = payload.get("gateway_name", payload["gateway"]).strip()
-    if re.fullmatch(r"[0-9.]+", gateway_name):
+    try:
+        ipaddress.IPv4Address(gateway_name)
+        gateway_is_ip = True
+    except ValueError:
+        gateway_is_ip = False
+    if gateway_is_ip:
         remote_identity = gateway_name
         secret_sections = """  ike-xlight-ip {
     id = %s
@@ -239,12 +245,7 @@ password %s
     secret = %s
   }
 """ % (payload["gateway"], psk)
-    swan = swan.replace("""secrets {
-  ike-xlight {
-    secret = %s
-  }
-}
-""" % psk, "secrets {\\n" + secret_sections + "}\\n")
+    swan = swan[:swan.index("secrets {")] + "secrets {\\n" + secret_sections + "}\\n"
     xl2tp = """[global]
 port = 1701
 access control = no
