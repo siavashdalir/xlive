@@ -82,6 +82,7 @@ public:
         auth_modal.reset();
         auth_modal.set_host_window(None);
         page = Page::Main;
+        content_scroll_ = 0;
         hover_idx = -1;
         ntp_input.set_focused(false);
         region_search.set_focused(false);
@@ -145,6 +146,7 @@ public:
             page == Page::Shortcuts || page == Page::Devices || page == Page::Graphics ||
             page == Page::Network || page == Page::RemoteDesktop) {
             page = Page::Main;
+            content_scroll_ = 0;
             hover_idx = -1;
             redraw();
         } else if (on_back_to_apps) {
@@ -250,10 +252,20 @@ public:
         draw_reload_icon(cr, r_reload.x + 16, r_reload.y + 14.5, 6.5,
                          hover_idx == 5 ? theme::accent : theme::text_active);
 
+        const int content_extent = page_content_height(w, h);
+        const int virtual_h = std::max(h, content_extent);
+        const int max_content_scroll = std::max(0, content_extent - h);
+        content_scroll_ = std::clamp(content_scroll_, 0, max_content_scroll);
+
+        cairo_save(cr);
+        cairo_rectangle(cr, 0, 46, w, std::max(0, h - 46));
+        cairo_clip(cr);
+        cairo_translate(cr, 0, -content_scroll_);
+
         if (page == Page::Main) draw_main_page(cr, w);
         else if (page == Page::Appearance) draw_appearance_page(cr, w);
         else if (page == Page::Taskbar) draw_taskbar_page(cr, w);
-        else if (page == Page::TimeRegion) draw_time_region_page(cr, w, h);
+        else if (page == Page::TimeRegion) draw_time_region_page(cr, w, virtual_h);
         else if (page == Page::Shortcuts) shortcuts_panel.draw(cr, w, h);
         else if (page == Page::Devices) devices_panel.draw(cr, w, h);
         else if (page == Page::Graphics) {
@@ -265,8 +277,22 @@ public:
         else if (page == Page::Network || page == Page::RemoteDesktop) {
             cairo_save(cr);
             cairo_translate(cr, 0, 46);
-            connectivity_panel.draw(cr, w, std::max(1, h - 46));
+            connectivity_panel.draw(cr, w, std::max(1, virtual_h - 46));
             cairo_restore(cr);
+        }
+        cairo_restore(cr);
+
+        if (max_content_scroll > 0 && h > 52) {
+            const int track_y = 50;
+            const int track_h = std::max(1, h - track_y - 4);
+            const int viewport_h = std::max(1, h - 46);
+            const int thumb_h = std::clamp((int)((double)track_h * viewport_h /
+                                                  std::max(viewport_h, content_extent - 46)),
+                                           22, track_h);
+            const int thumb_y = track_y + (int)((double)(track_h - thumb_h) *
+                                                   content_scroll_ / max_content_scroll);
+            c.fill_rounded_rect(w - 6, track_y, 3, track_h, 1.5, theme::active_tokens().surface_sunken);
+            c.fill_rounded_rect(w - 6, thumb_y, 3, thumb_h, 1.5, theme::btn_neutral);
         }
         if (auth_modal.is_open()) auth_modal.draw(cr, w, h);
     }
@@ -277,12 +303,19 @@ public:
         if (auth_modal.is_open()) {
             return auth_modal.handle_xevent(win, ev);
         }
+        XEvent content_ev = ev;
+        if (ev.type == MotionNotify && ev.xmotion.y >= 46) {
+            content_ev.xmotion.y += content_scroll_;
+        } else if ((ev.type == ButtonPress || ev.type == ButtonRelease) &&
+                   ev.xbutton.y >= 46) {
+            content_ev.xbutton.y += content_scroll_;
+        }
         if (page == Page::Shortcuts) {
             if (!shortcuts_panel.is_recording() && ev.type == ButtonPress && ev.xbutton.button == Button1) {
                 if (r_back.contains(ev.xbutton.x, ev.xbutton.y) || r_reload.contains(ev.xbutton.x, ev.xbutton.y))
                     return on_click(ev.xbutton.x, ev.xbutton.y, win);
             }
-            if (shortcuts_panel.handle_xevent(win, ev)) return true;
+            if (shortcuts_panel.handle_xevent(win, content_ev)) return true;
             if (ev.type == KeyPress) {
                 KeySym ks = XLookupKeysym(&ev.xkey, 0);
                 if (ks == XK_Escape && can_handle_escape()) { go_back(); return true; }
@@ -294,7 +327,7 @@ public:
                 if (r_back.contains(ev.xbutton.x, ev.xbutton.y) || r_reload.contains(ev.xbutton.x, ev.xbutton.y))
                     return on_click(ev.xbutton.x, ev.xbutton.y, win);
             }
-            if (devices_panel.handle_xevent(win, ev)) return true;
+            if (devices_panel.handle_xevent(win, content_ev)) return true;
             if (ev.type == KeyPress) {
                 KeySym ks = XLookupKeysym(&ev.xkey, 0);
                 if (ks == XK_Escape && can_handle_escape()) { go_back(); return true; }
@@ -305,10 +338,19 @@ public:
             if (ev.type == ButtonPress && ev.xbutton.button == Button1 &&
                 (r_back.contains(ev.xbutton.x, ev.xbutton.y) || r_reload.contains(ev.xbutton.x, ev.xbutton.y)))
                 return on_click(ev.xbutton.x, ev.xbutton.y, win);
-            XEvent local = ev;
+            XEvent local = content_ev;
             if (ev.type == MotionNotify) local.xmotion.y -= 46;
             else if (ev.type == ButtonPress || ev.type == ButtonRelease) local.xbutton.y -= 46;
             if (graphics_panel.handle_xevent(win, local)) return true;
+            if (ev.type == ButtonPress &&
+                (ev.xbutton.button == Button4 || ev.xbutton.button == Button5) &&
+                ev.xbutton.y >= 46 && page_content_height(view_w, view_h) > view_h) {
+                content_scroll_ = std::clamp(content_scroll_ +
+                    (ev.xbutton.button == Button4 ? -42 : 42), 0,
+                    page_content_height(view_w, view_h) - view_h);
+                redraw();
+                return true;
+            }
             if (ev.type == KeyPress && XLookupKeysym(&ev.xkey, 0) == XK_Escape) { go_back(); return true; }
             return false;
         }
@@ -316,33 +358,42 @@ public:
             if (ev.type == ButtonPress && ev.xbutton.button == Button1 &&
                 (r_back.contains(ev.xbutton.x, ev.xbutton.y) || r_reload.contains(ev.xbutton.x, ev.xbutton.y)))
                 return on_click(ev.xbutton.x, ev.xbutton.y, win);
-            XEvent local = ev;
+            XEvent local = content_ev;
             if (ev.type == MotionNotify) local.xmotion.y -= 46;
             else if (ev.type == ButtonPress || ev.type == ButtonRelease) local.xbutton.y -= 46;
             if (connectivity_panel.handle_xevent(win, local)) return true;
+            if (ev.type == ButtonPress &&
+                (ev.xbutton.button == Button4 || ev.xbutton.button == Button5) &&
+                ev.xbutton.y >= 46 && page_content_height(view_w, view_h) > view_h) {
+                content_scroll_ = std::clamp(content_scroll_ +
+                    (ev.xbutton.button == Button4 ? -42 : 42), 0,
+                    page_content_height(view_w, view_h) - view_h);
+                redraw();
+                return true;
+            }
             if (ev.type == KeyPress && XLookupKeysym(&ev.xkey, 0) == XK_Escape) { go_back(); return true; }
             return false;
         }
         if (ev.type == SelectionRequest || ev.type == SelectionNotify || ev.type == SelectionClear) {
             if (page == Page::Appearance &&
-                appearance_accent_input.handle_xevent(wm().dpy, win, ev)) return true;
-            if (page == Page::Appearance && wallpaper_input.handle_xevent(wm().dpy,win,ev)) return true;
+                appearance_accent_input.handle_xevent(wm().dpy, win, content_ev)) return true;
+            if (page == Page::Appearance && wallpaper_input.handle_xevent(wm().dpy,win,content_ev)) return true;
             if (page == Page::TimeRegion) {
-                if (tr_tab == TrTab::Sync && ntp_input.handle_xevent(wm().dpy, win, ev)) return true;
-                if (tr_tab == TrTab::Region && region_search.handle_xevent(wm().dpy, win, ev)) return true;
+                if (tr_tab == TrTab::Sync && ntp_input.handle_xevent(wm().dpy, win, content_ev)) return true;
+                if (tr_tab == TrTab::Region && region_search.handle_xevent(wm().dpy, win, content_ev)) return true;
             }
             return false;
         }
         if (ev.type == KeyPress) {
             if (page == Page::Appearance && appearance_accent_input.is_focused() &&
-                appearance_accent_input.handle_xevent(wm().dpy, win, ev)) return true;
+                appearance_accent_input.handle_xevent(wm().dpy, win, content_ev)) return true;
             if (page == Page::Appearance && wallpaper_input.is_focused() &&
-                wallpaper_input.handle_xevent(wm().dpy,win,ev)) return true;
+                wallpaper_input.handle_xevent(wm().dpy,win,content_ev)) return true;
             if (page == Page::TimeRegion) {
                 if (tr_tab == TrTab::Sync && ntp_input.is_focused() &&
-                    ntp_input.handle_xevent(wm().dpy, win, ev)) return true;
+                    ntp_input.handle_xevent(wm().dpy, win, content_ev)) return true;
                 if (tr_tab == TrTab::Region && region_search.is_focused() &&
-                    region_search.handle_xevent(wm().dpy, win, ev)) return true;
+                    region_search.handle_xevent(wm().dpy, win, content_ev)) return true;
             }
             KeySym ks = XLookupKeysym(&ev.xkey, 0);
             if (ks == XK_Escape && can_handle_escape()) { go_back(); return true; }
@@ -350,26 +401,26 @@ public:
         }
         if (ev.type == MotionNotify && ev.xmotion.window == win) {
             if (page == Page::Appearance &&
-                appearance_accent_input.handle_xevent(wm().dpy, win, ev)) return true;
-            if (page == Page::Appearance && wallpaper_input.handle_xevent(wm().dpy,win,ev)) return true;
+                appearance_accent_input.handle_xevent(wm().dpy, win, content_ev)) return true;
+            if (page == Page::Appearance && wallpaper_input.handle_xevent(wm().dpy,win,content_ev)) return true;
             if (page == Page::TimeRegion) {
-                if (tr_tab == TrTab::Sync && ntp_input.handle_xevent(wm().dpy, win, ev)) return true;
-                if (tr_tab == TrTab::Region && region_search.handle_xevent(wm().dpy, win, ev)) return true;
+                if (tr_tab == TrTab::Sync && ntp_input.handle_xevent(wm().dpy, win, content_ev)) return true;
+                if (tr_tab == TrTab::Region && region_search.handle_xevent(wm().dpy, win, content_ev)) return true;
             }
             return on_motion(ev.xmotion.x, ev.xmotion.y);
         }
         if (ev.type == ButtonRelease && ev.xbutton.window == win) {
             if (page == Page::Appearance &&
-                appearance_accent_input.handle_xevent(wm().dpy, win, ev)) return true;
-            if (page == Page::Appearance && wallpaper_input.handle_xevent(wm().dpy,win,ev)) return true;
+                appearance_accent_input.handle_xevent(wm().dpy, win, content_ev)) return true;
+            if (page == Page::Appearance && wallpaper_input.handle_xevent(wm().dpy,win,content_ev)) return true;
             if (page == Page::TimeRegion) {
-                if (tr_tab == TrTab::Sync && ntp_input.handle_xevent(wm().dpy, win, ev)) return true;
-                if (tr_tab == TrTab::Region && region_search.handle_xevent(wm().dpy, win, ev)) return true;
+                if (tr_tab == TrTab::Sync && ntp_input.handle_xevent(wm().dpy, win, content_ev)) return true;
+                if (tr_tab == TrTab::Region && region_search.handle_xevent(wm().dpy, win, content_ev)) return true;
             }
             return false;
         }
         if (ev.type == ButtonPress && ev.xbutton.window == win) {
-            int x = ev.xbutton.x, y = ev.xbutton.y;
+            int x = content_ev.xbutton.x, y = content_ev.xbutton.y;
             if (page == Page::Taskbar && (ev.xbutton.button == Button4 || ev.xbutton.button == Button5)) {
                 int delta = (ev.xbutton.button == Button4) ? 1 : -1;
                 if (r_fh_row.contains(x, y)) {
@@ -393,13 +444,13 @@ public:
             }
             if (page == Page::Appearance) {
                 if (wallpaper_input.rect().contains(x,y)) {
-                    appearance_accent_input.set_focused(false); return wallpaper_input.handle_xevent(wm().dpy,win,ev);
+                    appearance_accent_input.set_focused(false); return wallpaper_input.handle_xevent(wm().dpy,win,content_ev);
                 }
                 if (appearance_accent_input.rect().contains(x, y)) {
                     wallpaper_input.set_focused(false);
                     ntp_input.set_focused(false);
                     region_search.set_focused(false);
-                    return appearance_accent_input.handle_xevent(wm().dpy, win, ev);
+                    return appearance_accent_input.handle_xevent(wm().dpy, win, content_ev);
                 }
                 if (ev.xbutton.button == Button1) { appearance_accent_input.set_focused(false); wallpaper_input.set_focused(false); }
             }
@@ -407,13 +458,13 @@ public:
                 if (tr_tab == TrTab::Sync) {
                     if (ntp_input.rect().contains(x, y)) {
                         region_search.set_focused(false);
-                        return ntp_input.handle_xevent(wm().dpy, win, ev);
+                        return ntp_input.handle_xevent(wm().dpy, win, content_ev);
                     }
                     if (ev.xbutton.button == Button1) ntp_input.set_focused(false);
                 } else if (tr_tab == TrTab::Region) {
                     if (region_search.rect().contains(x, y)) {
                         ntp_input.set_focused(false);
-                        return region_search.handle_xevent(wm().dpy, win, ev);
+                        return region_search.handle_xevent(wm().dpy, win, content_ev);
                     }
                     if (ev.xbutton.button == Button1) region_search.set_focused(false);
                     if ((ev.xbutton.button == Button4 || ev.xbutton.button == Button5) &&
@@ -440,11 +491,22 @@ public:
                 }
             }
             if (ev.xbutton.button == Button1) return on_click(x, y, win);
+            if ((ev.xbutton.button == Button4 || ev.xbutton.button == Button5) &&
+                ev.xbutton.y >= 46) {
+                const int max_scroll = std::max(0, page_content_height(view_w, view_h) - view_h);
+                if (max_scroll > 0) {
+                    content_scroll_ = std::clamp(content_scroll_ +
+                        (ev.xbutton.button == Button4 ? -42 : 42), 0, max_scroll);
+                    redraw();
+                    return true;
+                }
+            }
         }
         return false;
     }
 
     bool on_motion(int x, int y) {
+        if (y >= 46) y += content_scroll_;
         int nh = -1;
         if (r_back.contains(x, y)) nh = 0;
         else if (r_reload.contains(x, y)) nh = 5;
@@ -496,9 +558,10 @@ public:
         }
         if (page == Page::Main) {
             if (r_appearance_item.contains(x, y)) { open_appearance(); return true; }
-            if (r_taskbar_item.contains(x, y)) { page = Page::Taskbar; hover_idx = -1; redraw(); return true; }
+            if (r_taskbar_item.contains(x, y)) { content_scroll_ = 0; page = Page::Taskbar; hover_idx = -1; redraw(); return true; }
             if (r_time_item.contains(x, y)) { open_time_region(); return true; }
             if (r_shortcuts_item.contains(x, y)) {
+                content_scroll_ = 0;
                 page = Page::Shortcuts;
                 hover_idx = -1;
                 shortcuts_panel.reset();
@@ -506,6 +569,7 @@ public:
                 return true;
             }
             if (r_devices_item.contains(x, y)) {
+                content_scroll_ = 0;
                 page = Page::Devices;
                 hover_idx = -1;
                 devices_panel.open();
@@ -513,6 +577,7 @@ public:
                 return true;
             }
             if (r_graphics_item.contains(x, y)) {
+                content_scroll_ = 0;
                 page = Page::Graphics;
                 hover_idx = -1;
                 graphics_panel.open();
@@ -520,6 +585,7 @@ public:
                 return true;
             }
             if (r_network_item.contains(x, y)) {
+                content_scroll_ = 0;
                 page = Page::Network;
                 hover_idx = -1;
                 connectivity_panel.open(ConnectivityPanel::Mode::Vpn);
@@ -527,6 +593,7 @@ public:
                 return true;
             }
             if (r_remote_item.contains(x, y)) {
+                content_scroll_ = 0;
                 page = Page::RemoteDesktop;
                 hover_idx = -1;
                 connectivity_panel.open(ConnectivityPanel::Mode::RemoteDesktop);
@@ -664,6 +731,22 @@ public:
 
 private:
     int hover_idx = -1, view_w = 390, view_h = 480;
+    int content_scroll_ = 0;
+
+    int page_content_height(int w, int h) const {
+        switch (page) {
+            case Page::Main: return 460;
+            case Page::Appearance: return 560;
+            case Page::Taskbar: return 400;
+            case Page::TimeRegion:
+                if (tr_tab == TrTab::Manual) return 472;
+                if (tr_tab == TrTab::Sync) return 392;
+                return h; // Region and Language already have internal list scrollers.
+            case Page::Network: return 46 + (w < 440 ? 592 : 532);
+            case Page::RemoteDesktop: return 46 + (w < 440 ? 524 : 464);
+            default: return h; // Remaining subpanels bound their long lists internally.
+        }
+    }
     ui::Rect r_back{}, r_reload{}, r_appearance_item{}, r_taskbar_item{}, r_time_item{}, r_shortcuts_item{}, r_devices_item{}, r_graphics_item{}, r_network_item{}, r_remote_item{};
     ui::Rect r_mode[4]{}, r_palette[3]{}, r_accent_preset[5]{};
     ui::Rect r_accent_input{}, r_accent_apply{}, r_accent_default{}, r_auto_dark{};
@@ -882,6 +965,7 @@ private:
     }
 
     void open_time_region() {
+        content_scroll_ = 0;
         page = Page::TimeRegion;
         hover_idx = -1;
         tr_tab = TrTab::Sync;
@@ -913,6 +997,7 @@ private:
     }
 
     void switch_tr_tab(TrTab t) {
+        content_scroll_ = 0;
         tr_tab = t;
         ntp_input.set_focused(false);
         region_search.set_focused(false);
@@ -1202,6 +1287,7 @@ private:
     }
 
     void open_appearance() {
+        content_scroll_ = 0;
         page = Page::Appearance;
         hover_idx = -1;
         appearance_accent_input.set_focused(false);

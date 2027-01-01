@@ -163,6 +163,7 @@ public:
         pass_input_.set_focused(false);
         action_desc_.clear();
         error_msg_.clear();
+        copy_notice_.clear();
         pending_cmd_.clear();
         pending_cb_ = nullptr;
     }
@@ -235,7 +236,8 @@ public:
         cairo_save(cr);
         cairo_rectangle(cr, mx + 18, my + 34, mw - 36, 24);
         cairo_clip(cr);
-        c.text(mx + 18, my + 50, sub, 11.0, sub_col);
+        c.text(mx + 18, my + 50, copy_notice_.empty() ? sub : copy_notice_, 11.0,
+               copy_notice_.empty() ? sub_col : theme::text_secondary);
         cairo_restore(cr);
 
         std::string pw_lbl = use_sudo_
@@ -295,6 +297,11 @@ public:
             return true;
         }
         if (ev.type == ButtonPress) {
+            const std::string message_text = error_msg_.empty()
+                ? ("Action: " + action_desc_) : error_msg_;
+            const ui::Rect message_rect{r_box_.x + 18, r_box_.y + 34, r_box_.w - 36, 24};
+            if (fw::copy_text_on_right_click(dpy, win, ev, message_rect, message_text,
+                    [this]() { copy_notice_ = "copied to clipboard"; redraw(); })) return true;
             if (ev.xbutton.button == Button1) {
                 int x = ev.xbutton.x, y = ev.xbutton.y;
                 if (r_ok_.contains(x, y)) {
@@ -324,6 +331,7 @@ private:
     bool ok_hover_ = false;
     std::string action_desc_;
     std::string error_msg_;
+    std::string copy_notice_;
     std::string pending_cmd_;
     std::function<void(int exit_code, const std::string& output)> pending_cb_;
     ui::Rect r_box_{}, r_ok_{}, r_cancel_{};
@@ -368,6 +376,7 @@ private:
         pending_cmd_ = cmd;
         pending_cb_ = std::move(cb);
         error_msg_ = err_msg;
+        copy_notice_.clear();
         pass_input_.clear(false);
         pass_input_.set_password_mode(true);
         pass_input_.set_focused(true);

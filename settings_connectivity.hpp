@@ -69,6 +69,9 @@ public:
         row_delete_.clear();
         status_.clear();
         vpn_log_.clear();
+        log_scroll_ = 0;
+        log_rect_ = {};
+        status_rect_ = {};
         busy_ = false;
     }
 
@@ -138,6 +141,24 @@ public:
         }
         if (ev.type != ButtonPress) return false;
         const int x = ev.xbutton.x, y = ev.xbutton.y;
+        if (fw::copy_text_on_right_click(wm().dpy, win, ev, status_rect_, status_,
+                [this]() { status_ = "copied to clipboard"; redraw(); })) return true;
+        if (mode_ == Mode::Vpn) {
+            std::string log_text = "Connection log";
+            if (vpn_log_.empty()) log_text += "\nConnect or disconnect to see progress here.";
+            else for (const auto& entry : vpn_log_) log_text += "\n" + entry;
+            if (fw::copy_text_on_right_click(wm().dpy, win, ev, log_rect_, log_text,
+                    [this]() { status_ = "copied to clipboard"; redraw(); })) return true;
+        }
+        if ((ev.xbutton.button == Button4 || ev.xbutton.button == Button5) &&
+            mode_ == Mode::Vpn && log_rect_.contains(x, y)) {
+            const int rows = std::max(1, (log_rect_.h - 32) / 14);
+            const int max_scroll = std::max(0, (int)vpn_log_.size() - rows);
+            log_scroll_ = std::clamp(log_scroll_ +
+                (ev.xbutton.button == Button4 ? 1 : -1), 0, max_scroll);
+            redraw();
+            return true;
+        }
         if (ev.xbutton.button == Button1) {
             if (mode_ == Mode::Vpn && remember_vpn_.handle_press(x, y)) return true;
             if (mode_ == Mode::RemoteDesktop && remember_remote_.handle_press(x, y)) return true;
@@ -246,6 +267,8 @@ private:
     ui::controls::Checkbox remember_vpn_{"Remember these settings"};
     ui::controls::Checkbox remember_remote_{"Remember these settings"};
     ui::Rect protocol_rect_{}, add_rect_{}, refresh_rect_{}, list_rect_{};
+    ui::Rect log_rect_{}, status_rect_{};
+    int log_scroll_ = 0;
     std::vector<ui::Rect> row_primary_, row_delete_;
     std::vector<VpnProfile> vpn_profiles_;
     std::vector<RemoteProfile> remote_profiles_;
@@ -466,8 +489,9 @@ private:
     }
     void draw_status(fw::Cairo& c, int y, int w) {
         const auto& t = theme::active_tokens();
+        status_rect_ = {16, y - 16, std::max(0, w - 32), 22};
         cairo_save(c.raw());
-        cairo_rectangle(c.raw(), 16, y - 16, std::max(0, w - 32), 22);
+        cairo_rectangle(c.raw(), status_rect_.x, status_rect_.y, status_rect_.w, status_rect_.h);
         cairo_clip(c.raw());
         if (!status_.empty()) c.text(16, y, status_, 11.5, t.text_secondary);
         cairo_restore(c.raw());
@@ -569,11 +593,7 @@ private:
 
     void log_vpn(const std::string& message) {
         if (message.empty()) return;
-        std::string line = message;
-        std::replace(line.begin(), line.end(), '\r', ' ');
-        std::replace(line.begin(), line.end(), '\n', ' ');
-        if (line.size() > 220) line.resize(220);
-        vpn_log_.push_back(std::move(line));
+        vpn_log_.push_back(message);
         if (vpn_log_.size() > 32) vpn_log_.erase(vpn_log_.begin(), vpn_log_.begin() + 8);
     }
 
@@ -581,6 +601,7 @@ private:
         const auto& t = theme::active_tokens();
         const int top = std::max(list_y_ + 64, h - 118);
         const ui::Rect box{16, top, w - 32, std::max(74, h - top - 8)};
+        log_rect_ = box;
         c.fill_stroke_rounded_rect(box.x, box.y, box.w, box.h, 7, t.surface_card, t.border, 1);
         c.text(box.x + 10, box.y + 18, "Connection log", 11.5, t.text_primary, true);
         cairo_save(c.raw());
@@ -589,9 +610,16 @@ private:
         if (vpn_log_.empty()) c.text(box.x + 10, box.y + 42, "Connect or disconnect to see progress here.", 10.5, t.text_muted);
         else {
             const int rows = std::max(1, (box.h - 32) / 14);
-            const int first = std::max(0, (int)vpn_log_.size() - rows);
-            for (int i = first; i < (int)vpn_log_.size(); ++i)
-                c.text(box.x + 10, box.y + 41 + (i - first) * 14, vpn_log_[(size_t)i], 10.0, t.text_secondary);
+            const int max_scroll = std::max(0, (int)vpn_log_.size() - rows);
+            log_scroll_ = std::clamp(log_scroll_, 0, max_scroll);
+            const int first = std::max(0, (int)vpn_log_.size() - rows - log_scroll_);
+            const int last = std::min((int)vpn_log_.size(), first + rows);
+            for (int i = first; i < last; ++i) {
+                std::string line = vpn_log_[(size_t)i];
+                std::replace(line.begin(), line.end(), '\r', ' ');
+                std::replace(line.begin(), line.end(), '\n', ' ');
+                c.text(box.x + 10, box.y + 41 + (i - first) * 14, line, 10.0, t.text_secondary);
+            }
         }
         cairo_restore(c.raw());
     }
@@ -631,6 +659,7 @@ private:
     }
 
     void draw_remote(cairo_t* cr, int w, int h) {
+        log_rect_ = {};
         fw::Cairo c(cr);
         const auto& t = theme::active_tokens();
         const bool compact = w < 440;

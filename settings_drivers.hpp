@@ -102,6 +102,8 @@ public:
         }
         if (ev.type == ButtonPress && ev.xbutton.window == win) {
             int x = ev.xbutton.x, y = ev.xbutton.y;
+            if (fw::copy_text_on_right_click(wm().dpy, win, ev, status_rect_, status_msg,
+                    [this]() { status_msg = "copied to clipboard"; redraw(); })) return true;
             if (search_box.rect().contains(x, y)) {
                 return search_box.handle_xevent(wm().dpy, win, ev);
             }
@@ -333,7 +335,8 @@ public:
         }
 
         // Bottom status bar with optional spinner
-        c.fill_rounded_rect(14, h - 34, w - 28, 24, 5, ui::Color::hex(0x13151B));
+        status_rect_ = {14, h - 34, w - 28, 24};
+        c.fill_rounded_rect(status_rect_.x, status_rect_.y, status_rect_.w, status_rect_.h, 5, ui::Color::hex(0x13151B));
         cairo_save(cr);
         cairo_rectangle(cr, 18, h - 34, w - 36, 24);
         cairo_clip(cr);
@@ -365,6 +368,7 @@ private:
     double spinner_angle = 0.0;
     std::string pkg_mgr;
     std::string status_msg = "Scanning devices & drivers...";
+    ui::Rect status_rect_{};
     xlight::graphics::GraphicsReport graphics_report;
     bool graphics_probes_started = false;
     bool picom_probe_done = false;

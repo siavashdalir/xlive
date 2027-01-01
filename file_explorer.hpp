@@ -195,6 +195,7 @@ private:
     std::string auth_action_desc_;
     std::string auth_pending_cmd_;
     std::string auth_error_msg_;
+    std::string modal_copy_notice_;
     std::function<void(bool ok, const std::string& msg)> auth_pending_cb_;
     
     // Computed layout rectangles
@@ -1454,6 +1455,7 @@ inline void ExplorerWindow::close_modal() {
     auth_pending_cmd_.clear();
     auth_pending_cb_ = nullptr;
     auth_error_msg_.clear();
+    modal_copy_notice_.clear();
     del_targets_.clear();
     overwrite_target_.clear();
     invalidate();
@@ -2504,9 +2506,40 @@ inline bool ExplorerWindow::handle_button_press(XButtonEvent& e) {
                 return true;
             }
         }
+        if (e.button == Button3) {
+            std::string message_text;
+            ui::Rect message_rect{};
+            if (modal_ == ModalKind::AuthPrompt) {
+                message_text = auth_error_msg_.empty()
+                    ? ("Action: " + auth_action_desc_) : auth_error_msg_;
+                message_rect = {r_modal_box_.x + 18, r_modal_box_.y + 34,
+                                r_modal_box_.w - 36, 24};
+            } else if (modal_ == ModalKind::ConfirmDelete) {
+                message_text = "Permanently delete " + std::to_string(del_targets_.size()) +
+                    (del_targets_.size() == 1
+                        ? (" \"" + basename_of(del_targets_[0]) + "\"?")
+                        : " selected items?") + "\nThis cannot be undone.";
+                message_rect = {r_modal_box_.x + 12, r_modal_box_.y + 60,
+                                r_modal_box_.w - 24, 42};
+            } else if (modal_ == ModalKind::ConfirmOverwrite) {
+                message_text = "Replace existing \"" + basename_of(overwrite_target_) +
+                    "\"?\nThe existing file will be overwritten.";
+                message_rect = {r_modal_box_.x + 12, r_modal_box_.y + 60,
+                                r_modal_box_.w - 24, 42};
+            }
+            if (fw::copy_text_on_right_click(dpy, win_, e, message_rect, message_text,
+                    [this]() { modal_copy_notice_ = "copied to clipboard"; invalidate(); })) return true;
+        }
         if (e.button == Button1) handle_modal_click(x, y);
         return true;
     }
+
+    // Copy operation status/toast without intercepting view chips.
+    const ui::Rect status_copy_rect{10, r_status_.y,
+        std::max(0, r_view_chips_[0].x - 16), r_status_.h};
+    const std::string status_copy_text = ops_.running_count > 0 ? ops_.status_msg : toast_msg_;
+    if (fw::copy_text_on_right_click(dpy, win_, e, status_copy_rect,
+            status_copy_text, [this]() { toast_msg_ = "copied to clipboard"; invalidate(); })) return true;
 
     // 2. Back / Forward mouse side buttons
     if (e.button == 8) { go_back(); return true; }
@@ -2712,6 +2745,10 @@ inline bool ExplorerWindow::handle_button_press(XButtonEvent& e) {
         if (e.button == Button2 && hit >= 0 && cur().visible_entries[(size_t)hit].is_dir && !cur().in_archive) {
             new_tab(cur().visible_entries[(size_t)hit].full_path);
             return true;
+        }
+        if (e.button == Button3 && !cur().load_error.empty()) {
+            if (fw::copy_text_on_right_click(dpy, win_, e, r_content_,
+                    cur().load_error, [this]() { toast_msg_ = "copied to clipboard"; invalidate(); })) return true;
         }
         if (e.button == Button3) {
             if (hit >= 0) {
@@ -3598,19 +3635,23 @@ inline void ExplorerWindow::draw_modal(cairo_t* cr) {
     } else if (modal_ == ModalKind::ConfirmDelete) {        std::string msg = "Permanently delete " + std::to_string(del_targets_.size()) +
                           (del_targets_.size() == 1 ? (" \"" + basename_of(del_targets_[0]) + "\"?") : " selected items?");
         c.text(r_modal_box_.x + 18, r_modal_box_.y + 68,
-               fit_ellipsis(cr, msg, r_modal_box_.w - 36), 12.0, theme::text_active);
+               fit_ellipsis(cr, modal_copy_notice_.empty() ? msg : modal_copy_notice_,
+                            r_modal_box_.w - 36), 12.0, theme::text_active);
         c.text(r_modal_box_.x + 18, r_modal_box_.y + 90, "This cannot be undone.", 11.0, ui::Color::hex(0xE57373));
     } else if (modal_ == ModalKind::ConfirmOverwrite) {
         std::string msg = "Replace existing \"" + basename_of(overwrite_target_) + "\"?";
         c.text(r_modal_box_.x + 18, r_modal_box_.y + 68,
-               fit_ellipsis(cr, msg, r_modal_box_.w - 36), 12.0, theme::text_active);
+               fit_ellipsis(cr, modal_copy_notice_.empty() ? msg : modal_copy_notice_,
+                            r_modal_box_.w - 36), 12.0, theme::text_active);
         c.text(r_modal_box_.x + 18, r_modal_box_.y + 90, "The existing file will be overwritten.",
                11.0, ui::Color::hex(0xE5B567));
     } else if (modal_ == ModalKind::AuthPrompt) {
         std::string sub = auth_error_msg_.empty() ? ("Action: " + auth_action_desc_) : auth_error_msg_;
         ui::Color sub_col = auth_error_msg_.empty() ? theme::text_inactive : ui::Color::hex(0xE57373);
         c.text(r_modal_box_.x + 18, r_modal_box_.y + 50,
-               fit_ellipsis(cr, sub, r_modal_box_.w - 36), 11.0, sub_col);
+               fit_ellipsis(cr, modal_copy_notice_.empty() ? sub : modal_copy_notice_,
+                            r_modal_box_.w - 36), 11.0,
+               modal_copy_notice_.empty() ? sub_col : theme::text_inactive);
 
         std::string pw_lbl = auth_use_sudo_
             ? ("Sudo password for " + current_username())

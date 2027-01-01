@@ -76,7 +76,7 @@ private:
         bool hovered = false;
     };
     std::vector<HitBtn> buttons;
-    ui::Rect r_rescan{}, r_pw_connect{}, r_pw_cancel{};
+    ui::Rect r_rescan{}, r_pw_connect{}, r_pw_cancel{}, status_message_rect_{};
 
 public:
     NetworkPopup() {
@@ -198,6 +198,8 @@ public:
         if (ev.type == ButtonPress && ev.xbutton.window == w_) {
             int x = ev.xbutton.x, y = ev.xbutton.y;
             if (x < 0 || y < 0 || x >= pw || y >= ph) { wm().close_popup(this); return true; }
+            if (fw::copy_text_on_right_click(wm().dpy, w_, ev, status_message_rect_, status_message_,
+                    [this]() { status_message_ = "copied to clipboard"; if (cv) cv->invalidate_all(); })) return true;
             if (ev.xbutton.button == Button4 || ev.xbutton.button == Button5) {
                 int max_s = std::max(0, total_h - (ph - HDR_H));
                 scroll_y = std::clamp(scroll_y + (ev.xbutton.button == Button4 ? -30 : 30), 0, max_s);
@@ -853,8 +855,10 @@ private:
                    12.5, theme::text_active, true);
             pw_box.set_rect({16, HDR_H + 50, pw - 32, 34});
             pw_box.draw(cr);
-            if (!status_message_.empty())
+            if (!status_message_.empty()) {
+                status_message_rect_ = {16, HDR_H + 82, pw - 32, 20};
                 c.text(16, HDR_H + 96, status_message_.substr(0, 50), 9.5, theme::text_inactive, false);
+            } else status_message_rect_ = {};
             r_pw_connect = {16, HDR_H + 116, 100, 30};
             r_pw_cancel  = {126, HDR_H + 116, 84, 30};
             draw_btn(cr, r_pw_connect, "Connect", theme::accent, nullptr);
@@ -866,8 +870,10 @@ private:
         cairo_rectangle(cr, 0, HDR_H, pw, ph - HDR_H);
         cairo_clip(cr);
 
-        if (!status_message_.empty())
+        if (!status_message_.empty()) {
+            status_message_rect_ = {14, HDR_H + 3, pw - 28, 22};
             c.text(14, HDR_H + 16, status_message_.substr(0, 54), 9.5, theme::text_inactive, false);
+        } else status_message_rect_ = {};
         int y = HDR_H + (status_message_.empty() ? 10 : 30) - scroll_y;
 
         // 1. Wired section on top

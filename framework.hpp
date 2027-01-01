@@ -437,6 +437,23 @@ private:
     }
 };
 
+inline bool copy_text_on_right_click(Display* dpy, Window owner, const XButtonEvent& ev,
+                                     const ui::Rect& rect, const std::string& text,
+                                     const std::function<void()>& on_copied = {}) {
+    if (ev.button != Button3 || !rect.contains(ev.x, ev.y) ||
+        text.empty() || !dpy || owner == None) return false;
+    Clipboard::copy(dpy, owner, text);
+    if (on_copied) on_copied();
+    return true;
+}
+
+inline bool copy_text_on_right_click(Display* dpy, Window owner, const XEvent& ev,
+                                     const ui::Rect& rect, const std::string& text,
+                                     const std::function<void()>& on_copied = {}) {
+    return ev.type == ButtonPress &&
+        copy_text_on_right_click(dpy, owner, ev.xbutton, rect, text, on_copied);
+}
+
 class InputBox {
 public:
     std::function<void(const std::string&)> on_change;

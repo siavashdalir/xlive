@@ -47,10 +47,15 @@ public:
         redraw();
     }
 
-    bool handle_xevent(Window, XEvent& ev) {
+    bool handle_xevent(Window win, XEvent& ev) {
         if (ev.type == MotionNotify) return on_motion(ev.xmotion.x, ev.xmotion.y);
         if (ev.type == ButtonPress) {
             const int x = ev.xbutton.x, y = ev.xbutton.y;
+            const std::string footer_text = status_.empty()
+                ? "Close & relaunch single-instance apps (e.g. Chrome) after changing GPU."
+                : status_;
+            if (fw::copy_text_on_right_click(wm().dpy, win, ev, status_rect_, footer_text,
+                    [this]() { status_ = lang::translate("copied to clipboard"); redraw(); })) return true;
             if ((ev.xbutton.button == Button4 || ev.xbutton.button == Button5) &&
                 r_override_list_.contains(x, y)) {
                 const int max_s = std::max(0, static_cast<int>(override_rows_.size()) * OVR_ROW_H + 8 - r_override_list_.h);
@@ -259,7 +264,8 @@ public:
         cairo_restore(cr);
 
         // Footer status / safety notice
-        c.fill_rounded_rect(14, h - footer_h, w - 28, footer_h - 6, 5.0, t.surface_sunken);
+        status_rect_ = {14, h - footer_h, w - 28, footer_h - 6};
+        c.fill_rounded_rect(status_rect_.x, status_rect_.y, status_rect_.w, status_rect_.h, 5.0, t.surface_sunken);
         const std::string foot = status_.empty()
             ? "Close & relaunch single-instance apps (e.g. Chrome) after changing GPU."
             : status_;
@@ -289,6 +295,7 @@ private:
     ui::Rect r_refresh_{}, r_gpu_list_{}, r_override_list_{}, r_policy_[4]{};
     int hover_code_ = -1, gpu_scroll_ = 0, override_scroll_ = 0;
     std::string status_;
+    ui::Rect status_rect_{};
     unsigned long long generation_ = 0;
     std::shared_ptr<int> lifetime_ = std::make_shared<int>(0);
     bool picom_done_ = false, picom_running_ = false;

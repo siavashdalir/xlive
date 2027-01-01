@@ -101,6 +101,8 @@ public:
 
         if (ev.type == ButtonPress && ev.xbutton.window == win) {
             int x = ev.xbutton.x, y = ev.xbutton.y;
+            if (fw::copy_text_on_right_click(wm().dpy, win, ev, status_rect_, status_msg,
+                    [this]() { status_msg = "copied to clipboard"; redraw(); })) return true;
             if (search_box.rect().contains(x, y)) {
                 edit_name_box.set_focused(false);
                 edit_cmd_box.set_focused(false);
@@ -276,7 +278,8 @@ public:
                             hover_code == 51 ? theme::btn_neutral : ui::Color::hex(0x232734));
         c.text(r_reset_def.x + 36, r_reset_def.y + 17, "Reset to Defaults", 11.0, theme::text_inactive, false);
 
-        c.fill_rounded_rect(14, h - 34, w - 28, 24, 5, ui::Color::hex(0x13151B));
+        status_rect_ = {14, h - 34, w - 28, 24};
+        c.fill_rounded_rect(status_rect_.x, status_rect_.y, status_rect_.w, status_rect_.h, 5, ui::Color::hex(0x13151B));
         cairo_save(cr);
         cairo_rectangle(cr, 20, h - 34, w - 40, 24);
         cairo_clip(cr);
@@ -303,6 +306,7 @@ private:
     unsigned int rec_mod_kc = 0;
     shortcuts::Trigger rec_mod_trig{};
     std::string status_msg = "Click a shortcut pill to bind key, media key, or mouse button";
+    ui::Rect status_rect_{};
 
     ui::Rect r_cats[7]{}, r_list{}, r_add_custom{}, r_reset_def{}, r_ed_save{}, r_ed_cancel{};
 

@@ -636,4 +636,5 @@ INSERT OR IGNORE INTO language_data(language_code,text_key,text_value) VALUES('e
 INSERT OR IGNORE INTO language_data(language_code,text_key,text_value) VALUES('en_US',' — Files',' — Files');
 INSERT OR IGNORE INTO language_data(language_code,text_key,text_value) VALUES('en_US',' item(s)',' item(s)');
 INSERT OR IGNORE INTO language_data(language_code,text_key,text_value) VALUES('en_US',' selected items?',' selected items?');
+INSERT OR IGNORE INTO language_data(language_code,text_key,text_value) VALUES('en_US','copied to clipboard','copied to clipboard');
 COMMIT;
