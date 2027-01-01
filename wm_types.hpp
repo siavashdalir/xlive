@@ -83,7 +83,28 @@ class AsyncRunner {
 public:
     void run(const std::string& cmd, std::function<void(const std::string&)> cb,
              std::function<void(const std::string&)> on_chunk = {}) {
-        run(cmd, std::string{}, std::move(cb), std::move(on_chunk));
+        int pfd[2];
+        if (pipe(pfd) != 0) {
+            if (cb) cb("Could not create subprocess output pipe.");
+            return;
+        }
+        pid_t pid = fork();
+        if (pid == 0) {
+            close(pfd[0]);
+            dup2(pfd[1], STDOUT_FILENO);
+            dup2(pfd[1], STDERR_FILENO);
+            close(pfd[1]);
+            execlp("sh", "sh", "-c", cmd.c_str(), (char*)nullptr);
+            _exit(127);
+        }
+        close(pfd[1]);
+        if (pid < 0) {
+            close(pfd[0]);
+            if (cb) cb("Could not start the subprocess.");
+            return;
+        }
+        fcntl(pfd[0], F_SETFL, fcntl(pfd[0], F_GETFL, 0) | O_NONBLOCK);
+        tasks.push_back({pfd[0], pid, "", std::move(cb), std::move(on_chunk)});
     }
 
     // The bounded stdin overload is used for privileged operations that must
