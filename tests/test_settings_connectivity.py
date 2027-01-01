@@ -81,7 +81,8 @@ class ConnectivitySettingsTests(unittest.TestCase):
     def test_vpn_activation_uses_networkmanager_default_route_and_interactive_secrets(self):
         # Do not pin a VPN to a device inferred from device status: an
         # externally configured interface may have no active NM base profile.
-        self.assertIn('"--ask", "--wait", "45", "connection", "up", "uuid", uuid', CONNECTIVITY)
+        self.assertIn('"--wait", "45", "connection", "up", "uuid", uuid', CONNECTIVITY)
+        self.assertNotIn('"--ask"', CONNECTIVITY)
         self.assertNotIn('"connection", "up", "uuid", uuid, "ifname", device', CONNECTIVITY)
         self.assertNotIn('"UUID,TYPE,DEVICE", "connection", "show", "--active"', CONNECTIVITY)
         self.assertIn("default route selection", CONNECTIVITY)
