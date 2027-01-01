@@ -454,6 +454,7 @@ private:
                              ui::ctx().depth, InputOutput, ui::ctx().vis,
                              CWOverrideRedirect | CWBackPixel | CWEventMask, &a);
         set_ewmh_window_type(wm().dpy, win_, "_NET_WM_WINDOW_TYPE_POPUP_MENU");
+        set_ewmh_window_type(wm().dpy, win_, "_NET_WM_WINDOW_TYPE_POPUP_MENU");
         cv_ = std::make_unique<ui::Canvas>(win_, mw_, mh_);
         cv_->background = [this](cairo_t* cr, const ui::Rect&, ui::Canvas& c) {
             draw_menu(cr, c.w, c.h, items_, hot_idx_);
@@ -469,6 +470,7 @@ private:
         sub_win_ = XCreateWindow(wm().dpy, wm().root, 0, 0, (unsigned)sw_, (unsigned)sh_, 0,
                                  ui::ctx().depth, InputOutput, ui::ctx().vis,
                                  CWOverrideRedirect | CWBackPixel | CWEventMask, &a);
+        set_ewmh_window_type(wm().dpy, sub_win_, "_NET_WM_WINDOW_TYPE_POPUP_MENU");
         set_ewmh_window_type(wm().dpy, sub_win_, "_NET_WM_WINDOW_TYPE_POPUP_MENU");
         sub_cv_ = std::make_unique<ui::Canvas>(sub_win_, sw_, sh_);
         sub_cv_->background = [this](cairo_t* cr, const ui::Rect&, ui::Canvas& c) {
