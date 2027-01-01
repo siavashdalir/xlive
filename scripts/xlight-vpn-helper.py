@@ -183,8 +183,6 @@ mru 1400
 usepeerdns
 defaultroute
 replacedefaultroute
-persist
-maxfail 0
 user %s
 password %s
 """ % (username, password)
