@@ -39,7 +39,7 @@ class StandaloneVpnHelperTests(unittest.TestCase):
         self.assertIn("mode = transport", swan)
         self.assertIn("dynamic[udp/l2tp]", swan)
         self.assertIn("ike-xlight", swan)
-        self.assertIn('secret = "ike \\"secret\\"\\\\value"', swan)
+        self.assertIn('secret = "ike \"secret\"\\\\\\\\value"', swan)
         self.assertIn('user "alice"', ppp)
         self.assertIn('password "user secret"', ppp)
         self.assertIn("replacedefaultroute", ppp)
