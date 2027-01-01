@@ -32,7 +32,8 @@ OUTPUT=$(env -i \
     HOME="$TMP/home" \
     XDG_STATE_HOME="$TMP/state" \
     XDG_RUNTIME_DIR="$TMP/no-runtime-dir" \
-    DISPLAY=:99 \
+    DISPLAY=:99 \\
+    XLIGHT_PICOM_AUTOSTART=0 \\
     sh -c '. "$1"; xlight_session_run "$2"' \
        sh "$ROOT/xlight-session-common.sh" "$TMP/bin/fake-xlight" 2>&1)
 STATUS=$?
@@ -84,7 +85,8 @@ SUCCESS_OUTPUT=$(env -i \
     XDG_STATE_HOME="$TMP/success-state" \
     XDG_RUNTIME_DIR="$TMP/no-runtime-dir" \
     DBUS_RUN_SESSION_MARKER="$TMP/bin/dbus-run-session.called" \
-    DISPLAY=:99 \
+    DISPLAY=:99 \\
+    XLIGHT_PICOM_AUTOSTART=0 \\
     sh -c '. "$1"; xlight_session_run "$2" "argument one" "argument two"' \
        sh "$ROOT/xlight-session-common.sh" "$TMP/bin/fake-success" 2>&1)
 case "$SUCCESS_OUTPUT" in
@@ -108,7 +110,8 @@ UNLOGGED_OUTPUT=$(env -i \
     XDG_STATE_HOME="/proc/xlight-session-test-state" \
     XDG_RUNTIME_DIR="$TMP/no-runtime-dir" \
     DBUS_RUN_SESSION_MARKER="$TMP/bin/dbus-run-session.called" \
-    DISPLAY=:99 \
+    DISPLAY=:99 \\
+    XLIGHT_PICOM_AUTOSTART=0 \\
     sh -c '. "$1"; xlight_session_run "$2" "logless startup"' \
        sh "$ROOT/xlight-session-common.sh" "$TMP/bin/fake-success" 2>&1)
 case "$UNLOGGED_OUTPUT" in
@@ -118,6 +121,53 @@ esac
 case "$UNLOGGED_OUTPUT" in
     *"SUCCESS_ARGS=logless startup|"*) ;;
     *) printf 'unwritable log prevented Xlight startup:\n%s\n' "$UNLOGGED_OUTPUT" >&2; exit 1 ;;
+esac
+
+
+# Picom must be initialized with the user's config before the Xlight process.
+mkdir -p "$TMP/picom-bin" "$TMP/picom-config/picom"
+printf '%s\n' '# test picom config' > "$TMP/picom-config/picom/picom.conf"
+cat > "$TMP/picom-bin/pgrep" <<'EOF'
+#!/bin/sh
+# Simulate no existing Picom process.
+exit 1
+EOF
+cat > "$TMP/picom-bin/picom" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" > "$PICOM_ARGS_FILE"
+: > "$PICOM_MARKER"
+exit 0
+EOF
+cat > "$TMP/picom-bin/fake-xlight" <<'EOF'
+#!/bin/sh
+[ -f "$PICOM_MARKER" ] || {
+    echo "Xlight started before Picom initialized" >&2
+    exit 90
+}
+printf '%s\n' "Xlight started after Picom"
+exit 0
+EOF
+chmod +x "$TMP/picom-bin/pgrep" "$TMP/picom-bin/picom" "$TMP/picom-bin/fake-xlight"
+PICOM_OUTPUT=$(env -i \
+    PATH="$TMP/picom-bin:/usr/bin:/bin" \
+    HOME="$TMP/home" \
+    XDG_CONFIG_HOME="$TMP/picom-config" \
+    XDG_STATE_HOME="$TMP/picom-state" \
+    XDG_RUNTIME_DIR="$TMP/no-runtime-dir" \
+    PICOM_ARGS_FILE="$TMP/picom-args" \
+    PICOM_MARKER="$TMP/picom-started" \
+    XLIGHT_DISABLE_AUDIO_AUTOSTART=1 \
+    DISPLAY=:99 \
+    sh -c '. "$1"; xlight_session_run "$2"' \
+       sh "$ROOT/xlight-session-common.sh" "$TMP/picom-bin/fake-xlight" 2>&1)
+grep -q -- '--config .*picom.conf --daemon' "$TMP/picom-args" || {
+    printf 'Picom was not started with the selected config and daemon mode:\n' >&2
+    cat "$TMP/picom-args" >&2
+    exit 1
+}
+case "$PICOM_OUTPUT" in
+    *"Xlight started after Picom"*) ;;
+    *) printf 'Xlight did not start after Picom initialization:\n%s\n' "$PICOM_OUTPUT" >&2; exit 1 ;;
 esac
 
 printf '%s\n' "session launcher regression test passed"
