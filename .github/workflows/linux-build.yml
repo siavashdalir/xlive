@@ -92,6 +92,7 @@ jobs:
           sh -n xlight-session
           sh -n xlight-session-dev
           sh -n xlight-session-common.sh
+          python3 -m py_compile scripts/xlight-vpn-helper.py
           sh -n scripts/graphics_probe_check.sh
           sh tests/test_session_launcher.sh
 
