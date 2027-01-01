@@ -453,7 +453,17 @@ ensure-sqlite: ensure-fonts
 	fi
 
 languages.sqlite3: language_seed.sql | ensure-sqlite
-	@tmp="$@.tmp"; rm -f "$$tmp"; sqlite3 "$$tmp" < language_seed.sql && mv "$$tmp" "$@"
+	@rm -f "$@" "$@.tmp"; \
+	if ! sqlite3 -bail "$@" < "$<"; then \
+		rm -f "$@"; \
+		echo "ERROR: failed to generate $@ from $<." >&2; \
+		exit 1; \
+	fi; \
+	if ! sqlite3 "$@" "PRAGMA quick_check;" | grep -qx "ok"; then \
+		rm -f "$@"; \
+		echo "ERROR: generated language database failed SQLite integrity validation." >&2; \
+		exit 1; \
+	fi
 
 
 ensure-dbus: ensure-audio
