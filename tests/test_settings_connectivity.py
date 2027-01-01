@@ -92,6 +92,25 @@ class ConnectivitySettingsTests(unittest.TestCase):
         self.assertIn("replacedefaultroute", helper)
         self.assertIn("restore_gateway", helper)
 
+    def test_vpn_activation_preflights_base_connection_and_falls_back_for_l2tp(self):
+        self.assertIn("nm_connection_type_is_base", CONNECTIVITY)
+        self.assertIn('"connection", "show", "--active"', CONNECTIVITY)
+        self.assertIn('"DEVICE,TYPE,STATE"', CONNECTIVITY)
+        self.assertIn('"vpn.service-type"', CONNECTIVITY)
+        self.assertIn('"vpn.data"', CONNECTIVITY)
+        self.assertIn("nm_vpn_data_value(data, \"gateway\")", CONNECTIVITY)
+        self.assertIn("saved profile is L2TP/IPsec", CONNECTIVITY)
+        self.assertIn("vpn_standalone_toggle()", CONNECTIVITY)
+        self.assertIn("NetworkManager has no active base connection", CONNECTIVITY)
+
+    def test_vpn_helper_emits_secret_safe_stage_diagnostics(self):
+        helper = (ROOT / "scripts/xlight-vpn-helper.py").read_text(encoding="utf-8")
+        for stage in ("resolving the VPN gateway", "starting the supported strongSwan service",
+                      "loading the Xlight-only IPsec connection", "negotiating IKE/IPsec",
+                      "waiting for PPP authentication", "full-tunnel default route are active"):
+            self.assertIn(stage, helper)
+        self.assertIn("progress_lines", CONNECTIVITY)
+
     def test_standalone_vpn_has_scoped_policykit_and_session_agent(self):
         self.assertIn("org.xlight.vpn.manage", VPN_POLICY)
         self.assertIn("org.freedesktop.policykit.exec.path", VPN_POLICY)
