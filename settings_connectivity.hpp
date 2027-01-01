@@ -86,7 +86,7 @@ public:
         c.text(16, 29, mode_ == Mode::Vpn ? "VPN connections" : "Remote desktop connections",
                19, t.text_primary, true);
         const char* subtitle = mode_ == Mode::Vpn
-            ? "Manage VPN profiles using your existing NetworkManager."
+            ? "Use NetworkManager profiles or standalone L2TP/IPsec when Wi-Fi is externally managed."
             : "Save RDP/VNC profiles; enter passwords in Remmina / VNC Viewer.";
         cairo_save(cr);
         cairo_rectangle(cr, 16, 36, std::max(0, w - 32), 26);
@@ -1232,6 +1232,12 @@ private:
             [this](const std::string& output) {
                 busy_ = false;
                 const std::string detail = sysutil::trim(output);
+                std::istringstream progress_lines(detail);
+                std::string progress_line;
+                while (std::getline(progress_lines, progress_line)) {
+                    progress_line = sysutil::trim(progress_line);
+                    if (!progress_line.empty()) log_vpn(progress_line);
+                }
                 if (detail.find("Standalone L2TP/IPsec connected.") != std::string::npos) {
                     standalone_active_ = true;
                     status_ = "Standalone L2TP/IPsec connected.";
