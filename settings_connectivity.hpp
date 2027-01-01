@@ -1010,7 +1010,7 @@ private:
     void activate_vpn_with_networkmanager(const std::string& nm, const std::string& uuid) {
         busy_ = true;
         status_ = "Requesting VPN activation from NetworkManager...";
-        log_vpn("An active NetworkManager physical base profile exists; attempting NetworkManager VPN activation.");
+        log_vpn("An active NetworkManager physical base profile exists; NetworkManager will select the VPN base device using its default route.");
         log_vpn("Xlight's SecretAgent is registered for interactive VPN credentials.");
         redraw();
         run_command({nm, "--wait", "45", "connection", "up", "uuid", uuid},
