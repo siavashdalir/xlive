@@ -1111,6 +1111,7 @@ private:
                 } else {
                     status_ = detail.empty() ? "Standalone VPN operation failed or was cancelled." : detail;
                 }
+                standalone_active_ = access("/run/xlight-vpn-active", R_OK) == 0;
                 vpn_password_.clear(false);
                 vpn_psk_.clear(false);
                 log_vpn(status_);
