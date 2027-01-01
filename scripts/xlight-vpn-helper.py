@@ -444,23 +444,30 @@ def stop_locked():
                     os.kill(pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
-    if state.get("connection_name"):
+    cleanup_errors = []
+    if state.get("ike_started"):
         try:
-            vici_request("terminate", {"ike": state["connection_name"], "timeout": "5000"}, timeout=8)
-        except Exception:
-            pass
-    if state.get("shared_id"):
+            _vici_success("terminate", vici_request("terminate",
+                {"ike": state["connection_name"], "timeout": "5000"}, timeout=8))
+        except Exception as exc:
+            cleanup_errors.append("terminate: " + str(exc))
+    if state.get("shared_loaded"):
         try:
-            vici_request("unload-shared", {"id": state["shared_id"]}, timeout=5)
-        except Exception:
-            pass
-    if state.get("connection_name"):
+            _vici_success("unload-shared", vici_request("unload-shared",
+                {"id": state["shared_id"]}, timeout=5))
+        except Exception as exc:
+            cleanup_errors.append("unload-shared: " + str(exc))
+    if state.get("connection_loaded"):
         try:
-            vici_request("unload-conn", {"name": state["connection_name"]}, timeout=5)
-        except Exception:
-            pass
+            _vici_success("unload-conn", vici_request("unload-conn",
+                {"name": state["connection_name"]}, timeout=5))
+        except Exception as exc:
+            cleanup_errors.append("unload-conn: " + str(exc))
     if state.get("route"):
         restore_gateway(state["route"])
+    if cleanup_errors:
+        raise RuntimeError("Tunnel process stopped and gateway route restored, but strongSwan cleanup is incomplete: " +
+                           "; ".join(cleanup_errors))
     for name in ("state.json", "ppp-options", "xl2tpd.conf", "xl2tpd.pid", "l2tp-control"):
         try:
             os.unlink(RUNDIR + "/" + name)
@@ -489,13 +496,15 @@ def start_locked(payload):
     route = route_snapshot(payload["gateway"])
     shared_id = "xlight-" + uuid.uuid4().hex
     state = {"xl2tpd_pid": 0, "control": RUNDIR + "/l2tp-control", "route": route,
-             "shared_id": shared_id, "connection_name": "xlight-l2tp"}
+             "shared_id": shared_id, "connection_name": "xlight-l2tp",
+             "connection_loaded": True, "shared_loaded": True, "ike_started": True}
     atomic_private(RUNDIR + "/state.json", json.dumps(state))
     proc = None
     try:
         set_active_marker(True)
         pin_gateway(route)
         write_config(payload)
+        atomic_private(RUNDIR + "/state.json", json.dumps(state))
         _vici_success("load-conn", vici_request("load-conn", connection_config(payload), timeout=15))
         _vici_success("load-shared", vici_request("load-shared", shared_key_message(payload, shared_id), timeout=15))
         _vici_success("initiate", vici_request("initiate",
@@ -549,24 +558,29 @@ def start_locked(payload):
                 proc.wait(timeout=3)
             except subprocess.TimeoutExpired:
                 proc.kill()
-        try:
-            vici_request("terminate", {"ike": "xlight-l2tp", "timeout": "5000"}, timeout=8)
-        except Exception:
-            pass
-        try:
-            vici_request("unload-shared", {"id": shared_id}, timeout=5)
-        except Exception:
-            pass
-        try:
-            vici_request("unload-conn", {"name": "xlight-l2tp"}, timeout=5)
-        except Exception:
-            pass
+        cleanup_errors = []
+        for command, args in (
+            ("terminate", {"ike": "xlight-l2tp", "timeout": "5000"}),
+            ("unload-shared", {"id": shared_id}),
+            ("unload-conn", {"name": "xlight-l2tp"}),
+        ):
+            try:
+                _vici_success(command, vici_request(command, args, timeout=8))
+            except Exception as cleanup_exc:
+                cleanup_errors.append(command + ": " + str(cleanup_exc))
         restore_gateway(route)
-        for name in ("ppp-options", "xl2tpd.conf", "xl2tpd.pid", "l2tp-control", "state.json"):
+        for name in ("ppp-options", "xl2tpd.conf", "xl2tpd.pid", "l2tp-control"):
             try:
                 os.unlink(RUNDIR + "/" + name)
             except FileNotFoundError:
                 pass
+        if cleanup_errors:
+            raise RuntimeError("VPN start failed and strongSwan cleanup is incomplete; retry Disconnect direct: " +
+                               "; ".join(cleanup_errors))
+        try:
+            os.unlink(RUNDIR + "/state.json")
+        except FileNotFoundError:
+            pass
         set_active_marker(False)
         raise
 
