@@ -305,7 +305,7 @@ xlight_session_run() {
         fi
     fi
 
-    _xlight_start_audio_session
+    # Initialize the compositor before Xlight creates its first window.\n    _xlight_start_picom\n\n    _xlight_start_audio_session
     _xlight_restore_audio_output
 
     # Synchronize the user's global session GPU policy into environment.d,
