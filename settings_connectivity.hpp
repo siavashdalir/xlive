@@ -1141,7 +1141,7 @@ private:
                                         if (!user.empty()) vpn_user_.set_text(user);
                                         log_vpn("The saved profile is L2TP/IPsec. Switching to Xlight's standalone backend without changing the current network manager.");
                                         if (vpn_password_.text().empty() || vpn_psk_.text().empty()) {
-                                            status_ = "NetworkManager has no active base connection. The saved gateway and username were loaded; enter the VPN password and IPsec pre-shared key, then click Connect on the saved profile again or choose Connect direct.";
+                                            status_ = "NetworkManager has no active base connection. The saved gateway and any saved username were loaded; enter a username if needed, plus the VPN password and IPsec pre-shared key, then click Connect on the saved profile again or choose Connect direct.";
                                             log_vpn("Standalone fallback needs the PPP password and IPsec PSK; NetworkManager profile secrets are intentionally not exported.");
                                             redraw();
                                             return;
