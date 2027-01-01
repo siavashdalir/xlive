@@ -137,7 +137,7 @@ ensure-7zip: ensure-connectivity
 # Keep the existing generic Sans appearance while providing system fallback fonts
 # for scripts and color emoji that are absent from the base desktop installation.
 .PHONY: ensure-fonts
-ensure-fonts:
+ensure-fonts: ensure-build-deps
 	@missing=0; \
 	command -v fc-list >/dev/null 2>&1 || missing=1; \
 	if [ "$$missing" -eq 0 ]; then \
