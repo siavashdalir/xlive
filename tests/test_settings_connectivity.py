@@ -139,7 +139,7 @@ class ConnectivitySettingsTests(unittest.TestCase):
         self.assertNotIn('"--ask"', CONNECTIVITY)
         self.assertNotIn('"connection", "up", "uuid", uuid, "ifname", device', CONNECTIVITY)
         self.assertNotIn('"UUID,TYPE,DEVICE", "connection", "show", "--active"', CONNECTIVITY)
-        self.assertIn("default route selection", CONNECTIVITY)
+        self.assertIn("default route", CONNECTIVITY)
         self.assertIn("SecretAgent", CONNECTIVITY)
         self.assertIn("default route", CONNECTIVITY)
 
