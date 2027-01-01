@@ -65,7 +65,12 @@ class ConnectivitySettingsTests(unittest.TestCase):
         self.assertIn('"/remote-desktop-form-settings"', CONNECTIVITY)
         self.assertIn("vpn_user_.text()", CONNECTIVITY)
         self.assertIn("remote_user_.text()", CONNECTIVITY)
-        self.assertNotIn("vpn_password_", CONNECTIVITY)
+        self.assertIn("vpn_password_", CONNECTIVITY)
+        self.assertIn("vpn_psk_", CONNECTIVITY)
+        self.assertNotIn("vpn_password_.text()", CONNECTIVITY[
+            CONNECTIVITY.index("bool save_remembered_form()"):
+            CONNECTIVITY.index("bool remove_remembered_form()")
+        ])
         self.assertNotIn("remote_password_", CONNECTIVITY)
 
     def test_vpn_protocols_and_networkmanager_operations_are_wired(self):
