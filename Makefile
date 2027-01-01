@@ -9,7 +9,7 @@ SUDO := $(shell if [ "$$(id -u)" -eq 0 ]; then printf ''; else printf 'sudo'; fi
 # centralized here so they can be reused in a future debian/control Depends field.
 CONNECTIVITY_DEB_DEPENDS := network-manager \
   network-manager-l2tp network-manager-openvpn network-manager-openconnect network-manager-strongswan \
-  openvpn wireguard-tools xl2tpd ppp openconnect strongswan \
+  openvpn wireguard-tools xl2tpd ppp openconnect strongswan charon-systemd strongswan-swanctl policykit-1 \
   remmina remmina-plugin-rdp remmina-plugin-vnc tigervnc-viewer
 
 PKG_LIBS := x11 cairo pangocairo
@@ -428,7 +428,7 @@ ensure-connectivity: ensure-sqlite
 		# Debian installs some administrative networking executables under /usr/sbin. \
 		# Non-login user PATH values may omit sbin even though the package installed correctly. \
 		PATH="/usr/sbin:/sbin:$$PATH"; export PATH; \
-		for tool in nmcli openvpn wg-quick openconnect remmina; do \
+		for tool in nmcli openvpn wg-quick openconnect remmina swanctl xl2tpd; do \
 			command -v "$$tool" >/dev/null 2>&1 || { echo "ERROR: required connectivity command '$$tool' is missing after dependency installation (checked PATH: $$PATH)." >&2; exit 1; }; \
 		done; \
 		echo "VPN and remote-desktop dependencies are installed."; \
@@ -612,6 +612,8 @@ install-binaries: build-as-user
 	install -Dm644 $(PICOM_GENERATED) /etc/xdg/picom.conf
 	install -Dm644 $(PICOM_TEMPLATE) /usr/local/share/xlight/picom.conf
 	install -Dm755 scripts/select-picom-backend.sh /usr/local/lib/xlight/select-picom-backend.sh
+	install -Dm755 scripts/xlight-vpn-helper.py /usr/local/libexec/xlight-vpn-helper
+	install -Dm644 polkit/org.xlight.vpn.policy /usr/share/polkit-1/actions/org.xlight.vpn.policy
 
 # The portal frontend and GTK backend are runtime components, not C++ link
 # dependencies. Install them automatically as part of `sudo make install`.
