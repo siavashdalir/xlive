@@ -108,6 +108,9 @@ def service_name():
             active = run(["/usr/bin/pgrep", "-x", daemon], check=False)
             if active.returncode == 0:
                 raise RuntimeError("Another strongSwan daemon is active (" + daemon + "). Disconnect it before using the standalone backend.")
+        existing_xl2tpd = run(["/usr/bin/pgrep", "-x", "xl2tpd"], check=False)
+        if existing_xl2tpd.returncode == 0:
+            raise RuntimeError("An xl2tpd daemon is already running. Disconnect or stop it before using the standalone backend.")
     for unit in UNIT_CANDIDATES:
         p = run(["/usr/bin/systemctl", "cat", unit], check=False)
         if p.returncode == 0:
@@ -326,7 +329,7 @@ def start_locked(payload):
         baseline_links = run(["/usr/sbin/ip", "-o", "link", "show"], check=False).stdout
         baseline_ppp = set(re.findall(r"^[0-9]+: (ppp[0-9]+):", baseline_links, re.MULTILINE))
         proc = subprocess.Popen(["/usr/sbin/xl2tpd", "-D", "-c", RUNDIR + "/xl2tpd.conf",
-                                 "-p", RUNDIR + "/xl2tpd.pid", "-C", control],
+                                 "-s", "/dev/null", "-p", RUNDIR + "/xl2tpd.pid", "-C", control],
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL, close_fds=True, start_new_session=True)
         state = {"xl2tpd_pid": proc.pid, "control": control, "route": route}
