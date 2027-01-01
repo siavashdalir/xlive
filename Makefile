@@ -118,7 +118,15 @@ ensure-7zip: ensure-connectivity
 	@if ! command -v 7z >/dev/null 2>&1; then \
 		echo "7-Zip command (7z) not found, installing..."; \
 		if command -v apt-get >/dev/null 2>&1; then \
-			$(SUDO) apt-get update && $(SUDO) apt-get install -y 7zip; \
+			$(SUDO) apt-get update || { echo "ERROR: could not refresh APT package indexes for 7-Zip." >&2; exit 1; }; \
+			if apt-cache policy 7zip 2>/dev/null | grep -qE 'Candidate: (?!\(none\))' 2>/dev/null; then \
+				$(SUDO) apt-get install -y 7zip; \
+			elif apt-cache policy p7zip-full 2>/dev/null | grep -qE 'Candidate: (?!\(none\))' 2>/dev/null; then \
+				echo "The 7zip package is unavailable; installing Debian's p7zip-full compatibility package."; \
+				$(SUDO) apt-get install -y p7zip-full; \
+			else \
+				echo "ERROR: neither 7zip nor p7zip-full has an installation candidate in the configured APT repositories." >&2; exit 1; \
+			fi; \
 		elif command -v pacman >/dev/null 2>&1; then \
 			$(SUDO) pacman -S --needed --noconfirm 7zip; \
 		elif command -v dnf >/dev/null 2>&1; then \
