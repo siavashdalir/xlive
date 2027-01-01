@@ -535,6 +535,7 @@ def start_locked(payload):
         _vici_success("load-shared", vici_request("load-shared", shared_key_message(payload, shared_id), timeout=15))
         state["ike_started"] = True
         atomic_private(RUNDIR + "/state.json", json.dumps(state))
+        progress("negotiating IKE/IPsec with the VPN gateway")
         _vici_success("initiate", vici_request("initiate",
             {"ike": connection_name, "child": "l2tp", "timeout": "45000"}, timeout=50))
         control = RUNDIR + "/l2tp-control"
