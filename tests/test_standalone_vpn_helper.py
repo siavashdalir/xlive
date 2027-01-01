@@ -38,13 +38,24 @@ class StandaloneVpnHelperTests(unittest.TestCase):
         self.assertIn("version = 1", swan)
         self.assertIn("mode = transport", swan)
         self.assertIn("dynamic[udp/l2tp]", swan)
-        self.assertIn("ike-xlight", swan)
+        self.assertIn("ike-xlight-host", swan)
+        self.assertIn("id = @vpn.example.net", swan)
+        self.assertNotIn("  ike-xlight {", swan)
         self.assertIn('secret = "ike \"secret\"\\\\\\\\value"', swan)
         self.assertIn('user "alice"', ppp)
         self.assertIn('password "user secret"', ppp)
         self.assertIn("replacedefaultroute", ppp)
         self.assertIn("lns = vpn.example.net", xl2tp)
         self.assertNotIn("password", xl2tp)
+
+    def test_gateway_hostname_and_resolved_ip_are_the_only_psk_identities(self):
+        payload = self.payload()
+        payload["gateway_name"] = "vpn.example.net"
+        payload["gateway"] = "198.51.100.8"
+        swan, _, _ = HELPER.config_text(payload)
+        self.assertIn("id = @vpn.example.net", swan)
+        self.assertIn("id = 198.51.100.8", swan)
+        self.assertNotIn("secret = ", swan[swan.index("ike-xlight-host"):swan.index("ike-xlight-ip")])
 
     def test_secrets_are_never_passed_to_process_arguments(self):
         source = (ROOT / "scripts/xlight-vpn-helper.py").read_text(encoding="utf-8")
