@@ -1024,6 +1024,12 @@ private:
                 refresh_vpn(status_);
             });
     }
+    static void wipe_secret(std::string& value) {
+        volatile char* bytes = value.empty() ? nullptr : &value[0];
+        for (size_t i = 0; i < value.size(); ++i) bytes[i] = 0;
+        value.clear();
+    }
+
     static std::string json_escape(const std::string& value) {
         std::string out;
         for (unsigned char ch : value) {
@@ -1058,19 +1064,20 @@ private:
         } else {
             const std::string gateway = sysutil::trim(vpn_gateway_.text());
             const std::string username = vpn_user_.text();
-            const std::string password = vpn_password_.text();
-            const std::string psk = vpn_psk_.text();
             if (!safe_profile_text(gateway, 253) || !safe_profile_text(username, 128) ||
-                !safe_profile_text(password, 1024) || !safe_profile_text(psk, 1024)) {
+                !safe_profile_text(vpn_password_.text(), 1024) ||
+                !safe_profile_text(vpn_psk_.text(), 1024)) {
                 status_ = "Enter the VPN gateway, username, password and IPsec pre-shared key.";
                 redraw();
                 return;
             }
             const std::string j_gateway = json_escape(gateway);
             const std::string j_user = json_escape(username);
-            const std::string j_password = json_escape(password);
-            const std::string j_psk = json_escape(psk);
+            std::string j_password = json_escape(vpn_password_.text());
+            std::string j_psk = json_escape(vpn_psk_.text());
             if (j_gateway.empty() || j_user.empty() || j_password.empty() || j_psk.empty()) {
+                wipe_secret(j_password);
+                wipe_secret(j_psk);
                 status_ = "VPN credentials contain unsupported control characters.";
                 redraw();
                 return;
@@ -1078,6 +1085,8 @@ private:
             payload = "{\"operation\":\"start\",\"gateway\":\"" + j_gateway +
                       "\",\"username\":\"" + j_user + "\",\"password\":\"" +
                       j_password + "\",\"psk\":\"" + j_psk + "\"}";
+            wipe_secret(j_password);
+            wipe_secret(j_psk);
             status_ = "Authorizing and starting standalone L2TP/IPsec...";
         }
         busy_ = true;
