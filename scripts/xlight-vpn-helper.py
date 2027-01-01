@@ -511,7 +511,7 @@ def start_locked(payload):
                                  "-s", "/dev/null", "-p", RUNDIR + "/xl2tpd.pid", "-C", control],
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL, close_fds=True, start_new_session=True)
-        state = {"xl2tpd_pid": proc.pid, "control": control, "route": route}
+        state["xl2tpd_pid"] = proc.pid
         atomic_private(RUNDIR + "/state.json", json.dumps(state))
         # xl2tpd creates its own control FIFO when -C is supplied.
         deadline = time.monotonic() + 10
