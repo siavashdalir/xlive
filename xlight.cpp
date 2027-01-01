@@ -49,7 +49,7 @@ using ui::Rect;
 // ------------------------------------------------------------------ tunables
 static constexpr int TH = 30;          // titlebar height
 static constexpr int BW = 0;           // no visible inner border
-static constexpr int RESIZE_HIT_PX = 8; // invisible resize target inside the window edge
+static constexpr int RESIZE_HIT_PX = 8; // invisible resize target outside the window edge
 static constexpr int BTN = 22;         // titlebar button size
 static constexpr int SNAP = 10;        // edge snapping distance while dragging
 static constexpr int GRIP = 14;        // corner grip length
@@ -601,15 +601,16 @@ static void sync_resize_handles(Frame* f) {
     const int hit = RESIZE_HIT_PX;
     const int side_h = std::max(1, f->h - 2 * hit);
     const int side_w = std::max(1, f->w - 2 * hit);
+    // Keep all hit targets outside the frame so they never intercept client UI input.
     const int rects[8][4] = {
-        {f->x, f->y + hit, hit, side_h},
-        {f->x + f->w - hit, f->y + hit, hit, side_h},
-        {f->x + hit, f->y, side_w, hit},
-        {f->x + hit, f->y + f->h - hit, side_w, hit},
-        {f->x, f->y, hit, hit},
-        {f->x + f->w - hit, f->y, hit, hit},
-        {f->x, f->y + f->h - hit, hit, hit},
-        {f->x + f->w - hit, f->y + f->h - hit, hit, hit}
+        {f->x - hit, f->y + hit, hit, side_h},
+        {f->x + f->w, f->y + hit, hit, side_h},
+        {f->x + hit, f->y - hit, side_w, hit},
+        {f->x + hit, f->y + f->h, side_w, hit},
+        {f->x - hit, f->y - hit, hit, hit},
+        {f->x + f->w, f->y - hit, hit, hit},
+        {f->x - hit, f->y + f->h, hit, hit},
+        {f->x + f->w, f->y + f->h, hit, hit}
     };
     for (size_t i = 0; i < f->resize_handles.size(); ++i) {
         Window handle = f->resize_handles[i];
@@ -906,7 +907,7 @@ static void manage(Window w, bool existing, const ReloadEntry* re = nullptr, boo
     f->skip_taskbar = should_skip_taskbar(w, f->transient_for);
 
     // Client-side-decorated windows keep their own titlebar and controls.
-    // All windows use a zero-width visible border; resize hit targets live inside the frame edge.
+    // All windows use a zero-width visible border; resize hit targets live outside the frame edge.
     f->bw = BW;
     f->th = f->client_decorated ? 0 : TH;
 
