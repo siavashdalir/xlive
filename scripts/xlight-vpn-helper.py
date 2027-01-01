@@ -24,6 +24,10 @@ UNIT_CANDIDATES = ("strongswan.service",)
 MAX_SECRET = 1024
 
 
+def progress(message):
+    print("VPN stage: " + message, flush=True)
+
+
 def run(args, timeout=15, check=True, input_text=None):
     p = subprocess.run(args, input=input_text, text=True, stdout=subprocess.PIPE,
                        stderr=subprocess.STDOUT, timeout=timeout, check=False,
@@ -441,6 +445,7 @@ def write_config(payload):
 
 
 def stop_locked():
+    progress("disconnecting the standalone L2TP/IPsec session")
     state_path = RUNDIR + "/state.json"
     try:
         with open(state_path, encoding="utf-8") as f:
@@ -470,6 +475,7 @@ def stop_locked():
                     os.kill(pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
+    progress("stopping xl2tpd and terminating the Xlight IKE session")
     cleanup_errors = cleanup_vici_state(state)
     if state.get("route"):
         restore_gateway(state["route"])
@@ -482,16 +488,19 @@ def stop_locked():
         except FileNotFoundError:
             pass
     set_active_marker(False)
+    progress("restored the original gateway route and removed session credentials")
     return "Standalone L2TP/IPsec disconnected."
 
 
 def start_locked(payload):
+    progress("validating standalone L2TP/IPsec request")
     if os.path.exists(RUNDIR + "/state.json"):
         raise RuntimeError("An Xlight standalone VPN session already exists. Disconnect it first.")
     for tool in ("/usr/sbin/ip", "/usr/sbin/xl2tpd",
                  "/usr/sbin/xl2tpd-control"):
         if not os.access(tool, os.X_OK):
             raise RuntimeError("Required VPN component is missing: " + os.path.basename(tool))
+    progress("resolving the VPN gateway over IPv4")
     try:
         addresses = socket.getaddrinfo(payload["gateway"], None, socket.AF_INET, socket.SOCK_DGRAM)
     except socket.gaierror as exc:
@@ -500,7 +509,9 @@ def start_locked(payload):
         raise RuntimeError("The VPN gateway has no usable IPv4 address; xl2tpd requires IPv4.")
     payload["gateway_name"] = payload["gateway"].strip()
     payload["gateway"] = addresses[0][4][0]
+    progress("checking the current route to the VPN gateway")
     route = route_snapshot(payload["gateway"])
+    progress("checking and starting the supported strongSwan service")
     ensure_daemon()
     shared_id = "xlight-" + uuid.uuid4().hex
     connection_name = "xlight-l2tp-" + uuid.uuid4().hex[:12]
@@ -511,8 +522,10 @@ def start_locked(payload):
     try:
         set_active_marker(True)
         atomic_private(RUNDIR + "/state.json", json.dumps(state))
+        progress("pinning the VPN gateway outside the tunnel")
         pin_gateway(route)
         write_config(payload)
+        progress("loading the Xlight-only IPsec connection and temporary PSK")
         atomic_private(RUNDIR + "/state.json", json.dumps(state))
         state["connection_loaded"] = True
         atomic_private(RUNDIR + "/state.json", json.dumps(state))
@@ -537,6 +550,7 @@ def start_locked(payload):
                                 stderr=subprocess.DEVNULL, close_fds=True, start_new_session=True)
         state["xl2tpd_pid"] = proc.pid
         atomic_private(RUNDIR + "/state.json", json.dumps(state))
+        progress("waiting for the xl2tpd control channel")
         # xl2tpd creates its own control FIFO when -C is supplied.
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline and not os.path.exists(control):
@@ -546,6 +560,7 @@ def start_locked(payload):
         if not os.path.exists(control):
             raise RuntimeError("xl2tpd did not create its control channel.")
         run(["/usr/sbin/xl2tpd-control", "-c", control, "connect-lac", "xlight"], timeout=10)
+        progress("waiting for PPP authentication and tunnel routing")
         # Do not report success until PPP has negotiated an interface.
         deadline = time.monotonic() + 35
         while time.monotonic() < deadline:
@@ -555,6 +570,7 @@ def start_locked(payload):
             if new_ppp:
                 defaults = run(["/usr/sbin/ip", "-4", "route", "show", "default"], check=False).stdout
                 if any(re.search(r"\bdev\s+" + re.escape(name) + r"\b", defaults) for name in new_ppp):
+                    progress("PPP interface and full-tunnel default route are active")
                     return "Standalone L2TP/IPsec connected."
             if proc.poll() is not None:
                 raise RuntimeError("xl2tpd exited during PPP negotiation.")
