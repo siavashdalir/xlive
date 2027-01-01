@@ -143,6 +143,10 @@ private:
         DBusMessage* call = nullptr;
         std::string connection_path;
         std::string setting_name;
+        std::string ssid;
+        std::vector<std::string> missing_secrets;
+        std::map<std::string, std::string> collected_secrets;
+        size_t next_secret = 0;
         bool done = false;
     };
     static constexpr const char* object_path() { return "/org/freedesktop/NetworkManager/SecretAgent"; }
@@ -266,41 +270,81 @@ private:
         if (setting != "802-11-wireless-security" && setting != "802-1x" && setting != "vpn") {
             send_error(message, "org.freedesktop.NetworkManager.SecretAgent.Error.NoSecrets", "Xlight does not support this NetworkManager secret type."); return;
         }
-        // VPN plugins may request different named secrets (for example,
-        // "password" and "ipsec-psk"). Preserve the exact NetworkManager hint;
-        // when a plugin supplies no hint, password is the useful default for
-        // common user-authenticated VPNs. Wi-Fi PSKs remain named "psk".
-        const std::string secret_name = setting == "vpn"
-            ? (hints.empty() || hints.front().empty() ? "password" : hints.front())
-            : (setting == "802-1x" ? "password" : "psk");
-        const std::string key = secret_key(path, setting + ":" + secret_name);
-        auto saved = session_secrets_.find(key);
-        if (!request_new && saved != session_secrets_.end()) {
-            send_secret_reply(message, setting, secret_name, saved->second); return;
+
+        // VPN plugins can request multiple independent secrets in one call,
+        // notably the L2TP user password and IPsec PSK. Return every requested
+        // key; prompting for only hints.front() leaves the other secret missing.
+        std::vector<std::string> names;
+        for (const auto& hint : hints)
+            if (!hint.empty() && std::find(names.begin(), names.end(), hint) == names.end())
+                names.push_back(hint);
+        if (names.empty())
+            names.push_back(setting == "vpn" || setting == "802-1x" ? "password" : "psk");
+
+        auto pending = std::make_shared<Pending>();
+        pending->call = dbus_message_ref(message);
+        pending->connection_path = path;
+        pending->setting_name = setting;
+        pending->ssid = ssid;
+        for (const auto& name : names) {
+            const std::string key = secret_key(path, setting + ":" + name);
+            auto saved = session_secrets_.find(key);
+            if (!request_new && saved != session_secrets_.end()) {
+                pending->collected_secrets[name] = saved->second;
+            } else {
+                pending->missing_secrets.push_back(name);
+            }
+        }
+        if (pending->missing_secrets.empty()) {
+            send_secret_reply(message, setting, pending->collected_secrets);
+            dbus_message_unref(pending->call);
+            pending->call = nullptr;
+            return;
         }
         if (!(flags & AllowInteraction) || !prompt_) {
-            send_error(message, "org.freedesktop.NetworkManager.SecretAgent.Error.NoSecrets", "No session secret is available and NetworkManager did not allow interactive authentication."); return;
+            send_error(message, "org.freedesktop.NetworkManager.SecretAgent.Error.NoSecrets", "No session secret is available and NetworkManager did not allow interactive authentication.");
+            dbus_message_unref(pending->call);
+            pending->call = nullptr;
+            return;
         }
-        SecretRequest request; request.connection_path = path; request.setting_name = setting;
-        request.ssid = ssid; request.hints = hints; request.secret_name = secret_name;
-        request.request_new = request_new;
-        auto pending = std::make_shared<Pending>();
-        pending->call = dbus_message_ref(message); pending->connection_path = path; pending->setting_name = setting;
         pending_.push_back(pending);
+        prompt_pending_secret(pending);
+    }
+
+    void prompt_pending_secret(const std::shared_ptr<Pending>& pending) {
+        if (!pending || pending->done || !active_) return;
+        if (pending->next_secret >= pending->missing_secrets.size()) {
+            send_secret_reply(pending->call, pending->setting_name, pending->collected_secrets);
+            release_pending(pending);
+            return;
+        }
+        const std::string name = pending->missing_secrets[pending->next_secret];
+        SecretRequest request;
+        request.connection_path = pending->connection_path;
+        request.setting_name = pending->setting_name;
+        request.ssid = pending->ssid;
+        request.secret_name = name;
+        request.hints = {name};
+        request.request_new = true;
         try {
-            prompt_(request, [this, pending, key, setting, secret_name](bool accepted, std::string secret) {
+            prompt_(request, [this, pending, name](bool accepted, std::string secret) {
                 if (!pending || pending->done || !active_) { secure_clear(secret); return; }
-                pending->done = true;
                 if (!accepted || secret.empty()) {
+                    pending->done = true;
                     send_error(pending->call, "org.freedesktop.NetworkManager.SecretAgent.Error.UserCanceled", "The network credential request was cancelled.");
-                } else {
-                    auto& stored = session_secrets_[key];
-                    secure_clear(stored);
-                    stored = secret; // Session memory only; never written to Xlight preferences or logs.
-                    send_secret_reply(pending->call, setting, secret_name, stored);
+                    secure_clear(secret);
+                    release_pending(pending);
+                    return;
                 }
+                const std::string key = secret_key(pending->connection_path,
+                                                   pending->setting_name + ":" + name);
+                auto& stored = session_secrets_[key];
+                secure_clear(stored);
+                stored = secret;
+                pending->collected_secrets[name] = stored;
                 secure_clear(secret);
-                release_pending(pending);
+                ++pending->next_secret;
+                prompt_pending_secret(pending);
             });
         } catch (...) {
             pending->done = true;
@@ -403,8 +447,8 @@ private:
         dbus_message_iter_close_container(&entry, &variant); dbus_message_iter_close_container(&array, &entry);
     }
     void send_secret_reply(DBusMessage* call, const std::string& setting,
-                           const std::string& secret_name, const std::string& secret) {
-        if (!connection_ || !call) return;
+                           const std::map<std::string, std::string>& secrets) {
+        if (!connection_ || !call || secrets.empty()) return;
         DBusMessage* reply = dbus_message_new_method_return(call);
         if (!reply) return;
         DBusMessageIter root, outer, entry, setting_dict;
@@ -413,8 +457,8 @@ private:
         dbus_message_iter_open_container(&outer, DBUS_TYPE_DICT_ENTRY, nullptr, &entry);
         const char* sname = setting.c_str(); dbus_message_iter_append_basic(&entry, DBUS_TYPE_STRING, &sname);
         dbus_message_iter_open_container(&entry, DBUS_TYPE_ARRAY, "{sv}", &setting_dict);
-        append_string_variant(setting_dict, setting == "vpn" ? secret_name.c_str() :
-                              (setting == "802-1x" ? "password" : "psk"), secret);
+        for (const auto& item : secrets)
+            append_string_variant(setting_dict, item.first.c_str(), item.second);
         dbus_message_iter_close_container(&entry, &setting_dict);
         dbus_message_iter_close_container(&outer, &entry);
         dbus_message_iter_close_container(&root, &outer);
