@@ -9,9 +9,11 @@ HANDOUT = (ROOT / "handout.md").read_text(encoding="utf-8")
 
 
 def make_target(name):
-    declaration = f"\n{name}:\n"
-    declaration_start = MAKEFILE.index(declaration)
-    body_start = declaration_start + len(declaration)
+    # Bootstrap targets may declare prerequisites on the same line.
+    declaration = re.search(rf"(?m)^{re.escape(name)}:[^\\n]*\\n", MAKEFILE)
+    if declaration is None:
+        raise ValueError(f"Makefile target not found: {name}")
+    body_start = declaration.end()
     following = re.search(r"(?m)^[A-Za-z0-9_.-]+:", MAKEFILE[body_start:])
     end = body_start + following.start() if following else len(MAKEFILE)
     return MAKEFILE[body_start:end]
@@ -79,12 +81,14 @@ class ConnectivityBootstrapTests(unittest.TestCase):
         self.assertIn("Remmina", HANDOUT)
 
     def test_networking_recipe_escapes_shell_variables_for_make(self):
-        start = MAKEFILE.index("\nensure-networking:\n") + 1
-        end = MAKEFILE.index("\nensure-connectivity:", start)
-        target = MAKEFILE[start:end]
+        declaration = re.search(r"(?m)^ensure-networking:[^\\n]*\\n", MAKEFILE)
+        self.assertIsNotNone(declaration, "ensure-networking target must exist")
+        following = re.search(r"(?m)^[A-Za-z0-9_.-]+:", MAKEFILE[declaration.end():])
+        end = declaration.end() + following.start() if following else len(MAKEFILE)
+        target = MAKEFILE[declaration.start():end]
         self.assertIn('$$wifi_active', target)
         self.assertIn('$$active', target)
-        self.assertNotRegex(target, r'(?<!\$)\$(?:wifi_active|active)\b')
+        self.assertNotRegex(target, r'(?<!\\$)\\$(?:wifi_active|active)\\b')
 
     def test_makefile_recipe_parses_and_shell_syntax_is_valid(self):
         result = subprocess.run(
