@@ -237,7 +237,7 @@ public:
         cairo_rectangle(cr, mx + 18, my + 34, mw - 36, 24);
         cairo_clip(cr);
         c.text(mx + 18, my + 50, copy_notice_.empty() ? sub : copy_notice_, 11.0,
-               copy_notice_.empty() ? sub_col : theme::text_secondary);
+               copy_notice_.empty() ? sub_col : theme::active_tokens().text_secondary);
         cairo_restore(cr);
 
         std::string pw_lbl = use_sudo_
