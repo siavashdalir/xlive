@@ -92,6 +92,29 @@ _xlight_start_polkit_agent() {
     return 0
 }
 
+_xlight_run_private_session() {
+    dbus-run-session -- sh -c '
+        _xlight_binary=$1
+        shift
+        if [ "${XLIGHT_POLKIT_AGENT_AUTOSTART:-1}" != "0" ]; then
+            for _xlight_agent in \
+                /usr/bin/lxqt-policykit-agent \
+                /usr/libexec/lxqt-policykit-agent \
+                /usr/bin/polkit-gnome-authentication-agent-1 \
+                /usr/libexec/polkit-gnome-authentication-agent-1 \
+                /usr/bin/xfce-polkit \
+                /usr/libexec/xfce-polkit \
+                /usr/libexec/polkit-kde-authentication-agent-1; do
+                if [ -x "$_xlight_agent" ]; then
+                    "$_xlight_agent" >/dev/null 2>&1 </dev/null &
+                    break
+                fi
+            done
+        fi
+        exec "$_xlight_binary" "$@"
+    ' xlight-private-session "$_xlight_binary" "$@"
+}
+
 _xlight_start_audio_session() {
     [ "${XLIGHT_DISABLE_AUDIO_AUTOSTART:-0}" = "1" ] && return 0
     _xlight_audio_uid=$(id -u 2>/dev/null || printf 0)
@@ -437,7 +460,7 @@ xlight_session_run() {
             _xlight_session_log "[$(date '+%Y-%m-%dT%H:%M:%S%z')] attempt $_xlight_attempt: starting $_xlight_binary (DISPLAY=${DISPLAY:-unset}, private_dbus=$_xlight_private_bus)"
 
             if [ "$_xlight_private_bus" -eq 1 ]; then
-                if dbus-run-session -- "$_xlight_binary" "$@" >> "$_xlight_log" 2>&1; then
+                if _xlight_run_private_session "$@" >> "$_xlight_log" 2>&1; then
                     _xlight_status=0
                 else
                     _xlight_status=$?
