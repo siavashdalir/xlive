@@ -32,6 +32,10 @@ public:
         vpn_name_.set_placeholder("Connection name");
         vpn_gateway_.set_placeholder("VPN server / gateway");
         vpn_user_.set_placeholder("Username (optional)");
+        vpn_password_.set_placeholder("VPN password");
+        vpn_password_.set_password_mode(true);
+        vpn_psk_.set_placeholder("IPsec pre-shared key");
+        vpn_psk_.set_password_mode(true);
         vpn_file_.set_placeholder("/path/to/client.conf (OpenVPN / WireGuard)");
         remote_name_.set_placeholder("Connection name");
         remote_host_.set_placeholder("Hostname or IP address");
@@ -109,6 +113,7 @@ public:
             if (protocol_rect_.contains(x, y)) next = 1;
             else if (add_rect_.contains(x, y)) next = 2;
             else if (refresh_rect_.contains(x, y)) next = 3;
+            else if (direct_rect_.contains(x, y)) next = 4;
             for (size_t i = 0; i < row_primary_.size(); ++i) {
                 if (row_primary_[i].contains(x, y)) next = 10 + (int)i;
                 if (row_delete_[i].contains(x, y)) next = 100 + (int)i;
@@ -217,6 +222,10 @@ public:
             refresh_vpn();
             return true;
         }
+        if (direct_rect_.contains(x, y) && mode_ == Mode::Vpn) {
+            vpn_standalone_toggle();
+            return true;
+        }
         if (add_rect_.contains(x, y)) {
             if (mode_ == Mode::Vpn) add_vpn_profile();
             else add_remote_profile();
@@ -258,15 +267,16 @@ private:
     int hover_ = -1, list_scroll_ = 0, visible_rows_ = 5, list_y_ = 276;
     int vpn_protocol_ = 0, remote_protocol_ = 0;
     bool busy_ = false;
+    bool standalone_active_ = false;
     bool protocol_menu_open_ = false;
     std::vector<ui::Rect> protocol_option_rects_;
     std::string status_;
     std::vector<std::string> vpn_log_;
-    fw::InputBox vpn_name_, vpn_gateway_, vpn_user_, vpn_file_;
+    fw::InputBox vpn_name_, vpn_gateway_, vpn_user_, vpn_password_, vpn_psk_, vpn_file_;
     fw::InputBox remote_name_, remote_host_, remote_port_, remote_user_;
     ui::controls::Checkbox remember_vpn_{"Remember these settings"};
     ui::controls::Checkbox remember_remote_{"Remember these settings"};
-    ui::Rect protocol_rect_{}, add_rect_{}, refresh_rect_{}, list_rect_{};
+    ui::Rect protocol_rect_{}, add_rect_{}, direct_rect_{}, refresh_rect_{}, list_rect_{};
     ui::Rect log_rect_{}, status_rect_{};
     int log_scroll_ = 0;
     std::vector<ui::Rect> row_primary_, row_delete_;
@@ -286,13 +296,19 @@ private:
     static const char* remote_protocol(int i) { return i == 0 ? "RDP" : "VNC"; }
 
     std::vector<fw::InputBox*> all_inputs() {
-        return {&vpn_name_, &vpn_gateway_, &vpn_user_, &vpn_file_,
+        return {&vpn_name_, &vpn_gateway_, &vpn_user_, &vpn_password_, &vpn_psk_, &vpn_file_,
                 &remote_name_, &remote_host_, &remote_port_, &remote_user_};
     }
     std::vector<fw::InputBox*> active_inputs() {
-        return mode_ == Mode::Vpn
-            ? std::vector<fw::InputBox*>{&vpn_name_, &vpn_gateway_, &vpn_user_, &vpn_file_}
-            : std::vector<fw::InputBox*>{&remote_name_, &remote_host_, &remote_port_, &remote_user_};
+        if (mode_ != Mode::Vpn)
+            return {&remote_name_, &remote_host_, &remote_port_, &remote_user_};
+        std::vector<fw::InputBox*> inputs{&vpn_name_, &vpn_gateway_, &vpn_user_};
+        if (vpn_protocol_ == 0) {
+            inputs.push_back(&vpn_password_);
+            inputs.push_back(&vpn_psk_);
+        }
+        if (vpn_protocol_ == 1 || vpn_protocol_ == 2) inputs.push_back(&vpn_file_);
+        return inputs;
     }
     void redraw() { if (on_redraw) on_redraw(); }
     void focus_input(fw::InputBox* selected) {
@@ -532,6 +548,7 @@ private:
         const auto& t = theme::active_tokens();
         const bool compact = w < 440;
         const bool import_file = vpn_protocol_ == 1 || vpn_protocol_ == 2;
+        const bool direct_l2tp = vpn_protocol_ == 0;
         const int column_gap = 14;
         const int column_w = std::max(120, (w - 32 - column_gap) / 2);
         const int second_x = 16 + column_w + column_gap;
@@ -540,11 +557,14 @@ private:
         protocol_rect_ = {16, 70, std::min(244, w - 32), 36};
         draw_button(c, protocol_rect_, std::string("VPN type: ") + vpn_protocol_name(vpn_protocol_) + "  v",
                     hover_ == 1);
+        direct_rect_ = {};
 
         if (import_file) {
             vpn_name_.set_rect({}); vpn_name_.set_focused(false);
             vpn_gateway_.set_rect({}); vpn_user_.set_rect({});
+            vpn_password_.set_rect({}); vpn_psk_.set_rect({});
             vpn_gateway_.set_focused(false); vpn_user_.set_focused(false);
+            vpn_password_.set_focused(false); vpn_psk_.set_focused(false);
             draw_input(c, vpn_file_, {16, 148, w - 32, 36}, "CONFIG FILE PATH");
             c.text(16, 198, "The imported file supplies the profile name and settings.", 11.5, t.text_muted);
             remember_vpn_.set_rect({16, 220, std::min(280, w - 32), 26});
@@ -555,9 +575,27 @@ private:
             draw_status(c, 310, w);
             c.text(16, 340, "Saved VPN connections", 12.5, t.text_primary, true);
             list_y_ = 344;
+        } else if (compact && direct_l2tp) {
+            draw_input(c, vpn_name_, {16, 148, w - 32, 36}, "PROFILE NAME");
+            vpn_file_.set_rect({}); vpn_file_.set_focused(false);
+            draw_input(c, vpn_gateway_, {16, 212, w - 32, 36}, "VPN SERVER / GATEWAY");
+            draw_input(c, vpn_user_, {16, 276, w - 32, 36}, "USERNAME");
+            draw_input(c, vpn_password_, {16, 340, w - 32, 36}, "VPN PASSWORD");
+            draw_input(c, vpn_psk_, {16, 404, w - 32, 36}, "IPSEC PRE-SHARED KEY");
+            remember_vpn_.set_rect({16, 448, std::min(280, w - 32), 26});
+            remember_vpn_.draw(cr);
+            remember_remote_.set_rect({});
+            add_rect_ = {16, 482, 100, 36};
+            direct_rect_ = {124, 482, 132, 36};
+            refresh_rect_ = {264, 482, 92, 36};
+            draw_status(c, 538, w);
+            c.text(16, 568, "Saved VPN connections", 12.5, t.text_primary, true);
+            list_y_ = 572;
         } else if (compact) {
             draw_input(c, vpn_name_, {16, 148, w - 32, 36}, "PROFILE NAME");
             vpn_file_.set_rect({}); vpn_file_.set_focused(false);
+            vpn_password_.set_rect({}); vpn_password_.set_focused(false);
+            vpn_psk_.set_rect({}); vpn_psk_.set_focused(false);
             draw_input(c, vpn_gateway_, {16, 212, w - 32, 36}, "VPN SERVER / GATEWAY");
             draw_input(c, vpn_user_, {16, 276, w - 32, 36}, "USERNAME");
             remember_vpn_.set_rect({16, 320, std::min(280, w - 32), 26});
@@ -568,9 +606,27 @@ private:
             draw_status(c, 410, w);
             c.text(16, 440, "Saved VPN connections", 12.5, t.text_primary, true);
             list_y_ = 444;
+        } else if (direct_l2tp) {
+            draw_input(c, vpn_name_, {16, 148, column_w, 36}, "PROFILE NAME");
+            vpn_file_.set_rect({}); vpn_file_.set_focused(false);
+            draw_input(c, vpn_gateway_, {second_x, 148, second_w, 36}, "VPN SERVER / GATEWAY");
+            draw_input(c, vpn_user_, {16, 212, column_w, 36}, "USERNAME");
+            draw_input(c, vpn_password_, {second_x, 212, second_w, 36}, "VPN PASSWORD");
+            draw_input(c, vpn_psk_, {16, 276, w - 32, 36}, "IPSEC PRE-SHARED KEY");
+            remember_vpn_.set_rect({16, 320, std::min(280, w - 32), 26});
+            remember_vpn_.draw(cr);
+            remember_remote_.set_rect({});
+            add_rect_ = {16, 354, 100, 36};
+            direct_rect_ = {124, 354, 132, 36};
+            refresh_rect_ = {264, 354, 92, 36};
+            draw_status(c, 410, w);
+            c.text(16, 440, "Saved VPN connections", 12.5, t.text_primary, true);
+            list_y_ = 444;
         } else {
             draw_input(c, vpn_name_, {16, 148, column_w, 36}, "PROFILE NAME");
             vpn_file_.set_rect({}); vpn_file_.set_focused(false);
+            vpn_password_.set_rect({}); vpn_password_.set_focused(false);
+            vpn_psk_.set_rect({}); vpn_psk_.set_focused(false);
             draw_input(c, vpn_gateway_, {second_x, 148, second_w, 36}, "VPN SERVER / GATEWAY");
             draw_input(c, vpn_user_, {16, 212, column_w, 36}, "USERNAME");
             remember_vpn_.set_rect({16, 260, std::min(280, w - 32), 26});
@@ -583,6 +639,9 @@ private:
             list_y_ = 384;
         }
         draw_button(c, add_rect_, "Add VPN", hover_ == 2, true);
+        if (direct_rect_.w > 0)
+            draw_button(c, direct_rect_, standalone_active_ ? "Disconnect direct" : "Connect direct",
+                        hover_ == 4, !standalone_active_);
         draw_button(c, refresh_rect_, "Refresh", hover_ == 3);
         const int log_top = std::max(list_y_ + 64, h - 118);
         list_rect_ = {16, list_y_, w - 32, std::max(44, log_top - list_y_ - 4)};
