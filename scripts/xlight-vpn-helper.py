@@ -352,9 +352,9 @@ def restore_gateway(route):
         run(["/usr/sbin/ip", route["family"], "route", "del", target], check=False)
 
 
-def connection_config(payload):
+def connection_config(payload, connection_name="xlight-l2tp"):
     return {
-        "xlight-l2tp": {
+        connection_name: {
             "version": "1",
             "remote_addrs": payload["gateway"].strip(),
             "proposals": "aes256-sha1-modp1024,aes128-sha1-modp1024,aes256-sha256-modp2048,aes128-sha256-modp2048",
@@ -496,8 +496,9 @@ def start_locked(payload):
     route = route_snapshot(payload["gateway"])
     ensure_daemon()
     shared_id = "xlight-" + uuid.uuid4().hex
+    connection_name = "xlight-l2tp-" + uuid.uuid4().hex[:12]
     state = {"xl2tpd_pid": 0, "control": RUNDIR + "/l2tp-control", "route": route,
-             "shared_id": shared_id, "connection_name": "xlight-l2tp",
+             "shared_id": shared_id, "connection_name": connection_name,
              "connection_loaded": False, "shared_loaded": False, "ike_started": False}
     proc = None
     try:
@@ -508,14 +509,14 @@ def start_locked(payload):
         atomic_private(RUNDIR + "/state.json", json.dumps(state))
         state["connection_loaded"] = True
         atomic_private(RUNDIR + "/state.json", json.dumps(state))
-        _vici_success("load-conn", vici_request("load-conn", connection_config(payload), timeout=15))
+        _vici_success("load-conn", vici_request("load-conn", connection_config(payload, connection_name), timeout=15))
         state["shared_loaded"] = True
         atomic_private(RUNDIR + "/state.json", json.dumps(state))
         _vici_success("load-shared", vici_request("load-shared", shared_key_message(payload, shared_id), timeout=15))
         state["ike_started"] = True
         atomic_private(RUNDIR + "/state.json", json.dumps(state))
         _vici_success("initiate", vici_request("initiate",
-            {"ike": "xlight-l2tp", "child": "l2tp", "timeout": "45000"}, timeout=50))
+            {"ike": connection_name, "child": "l2tp", "timeout": "45000"}, timeout=50))
         control = RUNDIR + "/l2tp-control"
         try:
             os.unlink(control)
