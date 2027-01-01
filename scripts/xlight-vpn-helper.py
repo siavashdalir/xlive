@@ -216,12 +216,8 @@ def stop_locked():
     except FileNotFoundError:
         return "No standalone Xlight VPN session is active."
     control = state.get("control", RUNDIR + "/l2tp-control")
-    if os.path.exists(control):
-        try:
-            with open(control, "w", encoding="ascii", timeout=1) as f:
-                f.write("d xlight\n")
-        except (OSError, TypeError):
-            pass
+    if os.path.exists(control) and os.access("/usr/sbin/xl2tpd-control", os.X_OK):
+        run(["/usr/sbin/xl2tpd-control", "-c", control, "disconnect-lac", "xlight"], check=False)
     pid = int(state.get("xl2tpd_pid", 0))
     if pid > 1:
         try:
@@ -274,23 +270,27 @@ def start_locked(payload):
                                  "-p", RUNDIR + "/xl2tpd.pid", "-C", control],
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL, close_fds=True, start_new_session=True)
-        # Wait for xl2tpd to open its control FIFO, then request the LAC.
+        # xl2tpd creates its own control FIFO when -C is supplied.
         deadline = time.monotonic() + 10
-        while time.monotonic() < deadline:
+        while time.monotonic() < deadline and not os.path.exists(control):
             if proc.poll() is not None:
-                raise RuntimeError("xl2tpd exited before accepting the connection request.")
-            try:
-                fd = os.open(control, os.O_WRONLY | os.O_NONBLOCK)
-                os.write(fd, b"c xlight\n")
-                os.close(fd)
-                break
-            except OSError:
-                time.sleep(0.1)
-        else:
+                raise RuntimeError("xl2tpd exited before creating its control channel.")
+            time.sleep(0.1)
+        if not os.path.exists(control):
             raise RuntimeError("xl2tpd did not create its control channel.")
-        state = {"xl2tpd_pid": proc.pid, "control": control, "route": route}
-        atomic_private(RUNDIR + "/state.json", json.dumps(state))
-        return "L2TP/IPsec connection requested. PPP negotiation may take several seconds."
+        run(["/usr/sbin/xl2tpd-control", "-c", control, "connect-lac", "xlight"], timeout=10)
+        # Do not report success until PPP has negotiated an interface.
+        deadline = time.monotonic() + 35
+        while time.monotonic() < deadline:
+            links = run(["/usr/sbin/ip", "-o", "link", "show"], check=False).stdout
+            if re.search(r"^[0-9]+: ppp[0-9]+:", links, re.MULTILINE):
+                state = {"xl2tpd_pid": proc.pid, "control": control, "route": route}
+                atomic_private(RUNDIR + "/state.json", json.dumps(state))
+                return "Standalone L2TP/IPsec connected."
+            if proc.poll() is not None:
+                raise RuntimeError("xl2tpd exited during PPP negotiation.")
+            time.sleep(0.5)
+        raise RuntimeError("PPP negotiation did not complete. Check the gateway, username, password and server authentication settings.")
     except Exception:
         if proc and proc.poll() is None:
             proc.terminate()
