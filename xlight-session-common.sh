@@ -88,7 +88,7 @@ _xlight_start_polkit_agent() {
             return 0
         fi
     done
-    printf '%s\\n' "No supported PolicyKit session agent is installed; privileged desktop actions may not show an authentication dialog." >&2
+    printf '%s\n' "No supported PolicyKit session agent is installed; privileged desktop actions may not show an authentication dialog." >&2
     return 0
 }
 
