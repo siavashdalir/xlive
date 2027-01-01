@@ -995,13 +995,17 @@ private:
     static std::string nm_vpn_data_value(const std::string& data, const std::string& key) {
         size_t start = 0;
         while (start < data.size()) {
-            size_t end = data.find(',', start);
+            size_t end = data.find_first_of(",\r\n", start);
             if (end == std::string::npos) end = data.size();
             const std::string item = sysutil::trim(data.substr(start, end - start));
             const size_t equal = item.find('=');
             if (equal != std::string::npos &&
-                sysutil::trim(item.substr(0, equal)) == key)
-                return sysutil::trim(item.substr(equal + 1));
+                sysutil::trim(item.substr(0, equal)) == key) {
+                std::string value = sysutil::trim(item.substr(equal + 1));
+                if (value.size() >= 2 && value.front() == '"' && value.back() == '"')
+                    value = value.substr(1, value.size() - 2);
+                return value;
+            }
             start = end + 1;
         }
         return {};
