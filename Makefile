@@ -391,12 +391,12 @@ ensure-audio: ensure-networking
 # dependency set is mandatory and centralized above for future Debian packaging.
 # Installing NetworkManager does not explicitly switch or disable another provider.
 ensure-connectivity: ensure-sqlite
-	@if [ "${XLIVE_SKIP_CONNECTIVITY_BOOTSTRAP:-0}" = "1" ]; then \
+	@if [ "$${XLIVE_SKIP_CONNECTIVITY_BOOTSTRAP:-0}" = "1" ]; then \
 		echo "VPN/remote-desktop dependency bootstrap skipped by XLIVE_SKIP_CONNECTIVITY_BOOTSTRAP=1."; \
 	else \
 		if command -v apt-get >/dev/null 2>&1; then \
 			$(SUDO) apt-get update || echo "WARNING: some apt indexes could not be refreshed; continuing to install the declared Xlive connectivity dependencies." >&2; \
-			if [ -r /etc/os-release ] && . /etc/os-release && [ "$ID" = ubuntu ] && ! apt-cache show network-manager-l2tp >/dev/null 2>&1; then \
+			if [ -r /etc/os-release ] && . /etc/os-release && [ "$$ID" = ubuntu ] && ! apt-cache show network-manager-l2tp >/dev/null 2>&1; then \
 				command -v add-apt-repository >/dev/null 2>&1 || $(SUDO) apt-get install -y software-properties-common; \
 				if command -v add-apt-repository >/dev/null 2>&1; then $(SUDO) add-apt-repository -y universe && $(SUDO) apt-get update || echo "WARNING: Ubuntu Universe could not be refreshed; mandatory plugin installation will report any missing packages." >&2; fi; \
 			fi; \
@@ -420,9 +420,9 @@ ensure-connectivity: ensure-sqlite
 		fi; \
 		# Debian installs some administrative networking executables under /usr/sbin. \
 		# Non-login user PATH values may omit sbin even though the package installed correctly. \
-		PATH="/usr/sbin:/sbin:$PATH"; export PATH; \
+		PATH="/usr/sbin:/sbin :$$PATH"; export PATH; \
 		for tool in nmcli openvpn wg-quick openconnect remmina; do \
-			command -v "$tool" >/dev/null 2>&1 || { echo "ERROR: required connectivity command '$tool' is missing after dependency installation (checked PATH: $PATH)." >&2; exit 1; }; \
+			command -v "$$tool" >/dev/null 2>&1 || { echo "ERROR: required connectivity command '$tool' is missing after dependency installation (checked PATH: $PATH)." >&2; exit 1; }; \
 		done; \
 		echo "VPN and remote-desktop dependencies are installed."; \
 	fi
