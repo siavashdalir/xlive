@@ -122,8 +122,8 @@ def ensure_daemon():
 
 def route_snapshot(gateway):
     route = run(["/usr/sbin/ip", "-4", "route", "get", gateway], check=False)
-    if route.returncode:
-        route = run(["/usr/sbin/ip", "-6", "route", "get", gateway])
+    if route.returncode or not route.stdout.strip():
+        raise RuntimeError("No IPv4 route to the VPN gateway is available.")
     line = route.stdout.splitlines()[0].split()
     if "dev" not in line:
         raise RuntimeError("Could not determine the existing route to the VPN gateway.")
