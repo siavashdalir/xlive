@@ -172,8 +172,13 @@ public:
         if (ev.xbutton.button == Button1 && protocol_menu_open_) {
             for (size_t i = 0; i < protocol_option_rects_.size(); ++i) {
                 if (protocol_option_rects_[i].contains(x, y)) {
-                    if (mode_ == Mode::Vpn) vpn_protocol_ = (int)i;
-                    else remote_protocol_ = (int)i;
+                    if (mode_ == Mode::Vpn) {
+                        vpn_protocol_ = (int)i;
+                        if (vpn_protocol_ != 0) {
+                            vpn_password_.clear(false);
+                            vpn_psk_.clear(false);
+                        }
+                    } else remote_protocol_ = (int)i;
                     persist_if_remembered();
                     protocol_menu_open_ = false;
                     hover_ = -1;
