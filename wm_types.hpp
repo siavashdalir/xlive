@@ -116,7 +116,7 @@ public:
                 offset += static_cast<size_t>(n);
             }
             char* wipe = const_cast<char*>(stdin_data.data());
-            for (size_t i = 0; i < stdin_data.size(); ++i) wipe[i] = '\\0';
+            for (size_t i = 0; i < stdin_data.size(); ++i) wipe[i] = '\0';
             close(input_fd[1]);
             dup2(input_fd[0], STDIN_FILENO);
             close(input_fd[0]);
