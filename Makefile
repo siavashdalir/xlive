@@ -232,7 +232,8 @@ ensure-bluetooth: ensure-screenshot
 	if [ "$$missing" -eq 1 ]; then \
 		echo "BlueZ Bluetooth client/daemon not found; installing..."; \
 		if command -v apt-get >/dev/null 2>&1; then \
-			$(SUDO) apt-get update && $(SUDO) apt-get install -y bluez; \
+			$(SUDO) apt-get update || echo "WARNING: apt metadata refresh failed; attempting BlueZ installation with available package indexes." >&2; \
+			$(SUDO) apt-get install -y bluez || { echo "ERROR: failed to install the required BlueZ package." >&2; exit 1; }; \
 		elif command -v pacman >/dev/null 2>&1; then \
 			$(SUDO) pacman -S --needed --noconfirm bluez bluez-utils; \
 		elif command -v dnf >/dev/null 2>&1; then \
