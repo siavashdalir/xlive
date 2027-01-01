@@ -51,6 +51,7 @@ public:
 
     void open(Mode mode) {
         reset();
+        standalone_active_ = access("/run/xlight-vpn-active", R_OK) == 0;
         mode_ = mode;
         restore_remembered_form();
         if (mode_ == Mode::Vpn) refresh_vpn();
