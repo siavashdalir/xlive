@@ -145,6 +145,7 @@ private:
         win = XCreateWindow(api.dpy, api.root, x, y, (unsigned)w, (unsigned)h, 1,
                             ui::ctx().depth, InputOutput, ui::ctx().vis,
                             CWOverrideRedirect | CWBackPixel | CWBorderPixel | CWEventMask, &a);
+        set_ewmh_window_type(wm().dpy, win, "_NET_WM_WINDOW_TYPE_DIALOG");
 
         cv = std::make_unique<ui::Canvas>(win, w, h);
         cv->background = [this](cairo_t* cr, const ui::Rect&, ui::Canvas&) { draw(cr); };
