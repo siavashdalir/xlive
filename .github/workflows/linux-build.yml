@@ -33,6 +33,8 @@ jobs:
 
       - name: Test VPN and Remote Desktop Settings UI
         run: python3 -m unittest discover -s tests -p 'test_settings_connectivity.py' -v
+      - name: Test standalone L2TP/IPsec helper
+        run: python3 -m unittest discover -s tests -p 'test_standalone_vpn_helper.py' -v
 
       - name: Test layout-independent keyboard shortcuts
         run: python3 -m unittest discover -s tests -p 'test_shortcut_keycodes.py' -v
