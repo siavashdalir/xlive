@@ -96,7 +96,7 @@ _xlight_run_private_session() {
     dbus-run-session -- sh -c '
         _xlight_binary=$1
         shift
-        if [ "${XLIGHT_POLKIT_AGENT_AUTOSTART:-1}" != "0" ]; then
+        if [ "${XLIGHT_POLKIT_AGENT_AUTOSTART:-1}" != "0" ] && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
             for _xlight_agent in \
                 /usr/bin/lxqt-policykit-agent \
                 /usr/libexec/lxqt-policykit-agent \
