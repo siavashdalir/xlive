@@ -1,6 +1,7 @@
 // wm_types.hpp - Shared WM types, async command runner, and popup/taskbar interfaces.
 #pragma once
 #include <X11/Xlib.h>
+#include <X11/Xatom.h>
 #include <cairo/cairo.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -55,6 +56,17 @@ struct PopupBase {
     virtual void close() = 0;
     virtual bool handle_xevent(XEvent& ev) = 0;
 };
+
+// Set the EWMH role before mapping an override-redirect surface. Compositors
+// use this hint to distinguish menus/tooltips from ordinary windows; without
+// it, an override-redirect popup is treated as a normal top-level window.
+inline void set_ewmh_window_type(Display* dpy, Window window, const char* type_name) {
+    if (!dpy || !window || !type_name || !*type_name) return;
+    const Atom property = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE", False);
+    const Atom type = XInternAtom(dpy, type_name, False);
+    XChangeProperty(dpy, window, property, XA_ATOM, 32, PropModeReplace,
+                    reinterpret_cast<const unsigned char*>(&type), 1);
+}
 
 // ------------------------------------------------------------------ non-blocking command runner
 struct AsyncTask {
