@@ -21,10 +21,15 @@ class BluetoothBootstrapTests(unittest.TestCase):
     def test_detects_both_bluez_client_and_daemon(self):
         target = bluetooth_target()
         self.assertIn("command -v bluetoothctl", target)
-        self.assertIn("command -v bluetoothd", target)
+        self.assertIn('bluetoothd_bin="$(command -v bluetoothd 2>/dev/null || true)"', target)
+        for candidate in ("/usr/libexec/bluetooth/bluetoothd", "/usr/lib/bluetooth/bluetoothd",
+                          "/usr/sbin/bluetoothd", "/sbin/bluetoothd"):
+            with self.subTest(candidate=candidate):
+                self.assertIn(candidate, target)
+        self.assertIn('[ -n "$bluetoothd_bin" ] && [ -x "$bluetoothd_bin" ]', target)
         self.assertIn("|| missing=1", target)
         self.assertNotIn("|| $missing=1", target)
-        self.assertIn("BlueZ client/daemon are still unavailable", target)
+        self.assertIn("bluetoothd was also checked in standard library and sbin locations", target)
 
     def test_uses_supported_distribution_package_names(self):
         target = bluetooth_target()
