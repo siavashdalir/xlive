@@ -11,7 +11,9 @@ import os
 import re
 import signal
 import socket
+import struct
 import subprocess
+import uuid
 import sys
 import tempfile
 import time
@@ -121,7 +123,167 @@ def service_name():
     raise RuntimeError("No supported strongSwan systemd service was found. Install charon-systemd.")
 
 
+VICI_SOCKET_CANDIDATES = ("/var/run/charon.vici", "/run/charon.vici")
+
+
+def _vici_name(value):
+    raw = value.encode("ascii")
+    if not raw or len(raw) > 255:
+        raise ValueError("Invalid VICI field name.")
+    return bytes((len(raw),)) + raw
+
+
+def _vici_value(value):
+    raw = value if isinstance(value, bytes) else str(value).encode("utf-8")
+    if len(raw) > 65535:
+        raise ValueError("VICI field value is too large.")
+    return struct.pack("!H", len(raw)) + raw
+
+
+def vici_encode_message(message):
+    out = bytearray()
+    for key, value in message.items():
+        if isinstance(value, dict):
+            out.append(1)  # SECTION_START
+            out.extend(_vici_name(key))
+            out.extend(vici_encode_message(value))
+            out.append(2)  # SECTION_END
+        elif isinstance(value, list):
+            out.append(4)  # LIST_START
+            out.extend(_vici_name(key))
+            for item in value:
+                out.append(5)  # LIST_ITEM
+                out.extend(_vici_value(item))
+            out.append(6)  # LIST_END
+        else:
+            out.append(3)  # KEY_VALUE
+            out.extend(_vici_name(key))
+            out.extend(_vici_value(value))
+    return bytes(out)
+
+
+def vici_decode_message(data):
+    offset = 0
+
+    def read_name():
+        nonlocal offset
+        if offset >= len(data):
+            raise RuntimeError("Truncated VICI field name.")
+        size = data[offset]
+        offset += 1
+        if offset + size > len(data):
+            raise RuntimeError("Truncated VICI field name.")
+        value = data[offset:offset + size].decode("ascii")
+        offset += size
+        return value
+
+    def read_value():
+        nonlocal offset
+        if offset + 2 > len(data):
+            raise RuntimeError("Truncated VICI field length.")
+        size = struct.unpack("!H", data[offset:offset + 2])[0]
+        offset += 2
+        if offset + size > len(data):
+            raise RuntimeError("Truncated VICI field value.")
+        value = data[offset:offset + size]
+        offset += size
+        return value.decode("utf-8", errors="replace")
+
+    def section(nested=False):
+        nonlocal offset
+        result = {}
+        while offset < len(data):
+            kind = data[offset]
+            offset += 1
+            if kind == 2:  # SECTION_END
+                if not nested:
+                    raise RuntimeError("Unexpected VICI section terminator.")
+                return result
+            if kind == 1:  # SECTION_START
+                result[read_name()] = section(True)
+            elif kind == 3:  # KEY_VALUE
+                result[read_name()] = read_value()
+            elif kind == 4:  # LIST_START
+                name = read_name()
+                items = []
+                while offset < len(data) and data[offset] != 6:
+                    if data[offset] != 5:
+                        raise RuntimeError("Invalid VICI list element.")
+                    offset += 1
+                    items.append(read_value())
+                if offset >= len(data):
+                    raise RuntimeError("Truncated VICI list.")
+                offset += 1
+                result[name] = items
+            else:
+                raise RuntimeError("Unsupported VICI message element: {}".format(kind))
+        if nested:
+            raise RuntimeError("Unclosed VICI section.")
+        return result
+
+    return section()
+
+
+def vici_request(command, message, timeout=15):
+    name = command.encode("ascii")
+    if not name or len(name) > 255:
+        raise ValueError("Invalid VICI command name.")
+    body = b"\x00" + bytes((len(name),)) + name + vici_encode_message(message)
+    packet = struct.pack("!I", len(body)) + body
+    last_error = None
+    for path in VICI_SOCKET_CANDIDATES:
+        if not os.path.exists(path):
+            continue
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+                client.settimeout(timeout)
+                client.connect(path)
+                client.sendall(packet)
+                header = _recv_exact(client, 4)
+                length = struct.unpack("!I", header)[0]
+                if length < 1 or length > 512 * 1024:
+                    raise RuntimeError("Invalid VICI response length.")
+                response = _recv_exact(client, length)
+            if response[0] == 2:
+                raise RuntimeError("strongSwan does not support VICI command: " + command)
+            if response[0] != 1:
+                raise RuntimeError("Unexpected VICI response packet.")
+            return vici_decode_message(response[1:])
+        except (OSError, RuntimeError) as exc:
+            last_error = exc
+            break
+    raise RuntimeError("Could not communicate with strongSwan VICI: {}".format(last_error or "VICI socket not found."))
+
+
+def _recv_exact(sock, length):
+    chunks = []
+    remaining = length
+    while remaining:
+        chunk = sock.recv(remaining)
+        if not chunk:
+            raise RuntimeError("strongSwan closed the VICI connection unexpectedly.")
+        chunks.append(chunk)
+        remaining -= len(chunk)
+    return b"".join(chunks)
+
+
+def _vici_success(command, response):
+    if response.get("success") != "yes":
+        raise RuntimeError(response.get("errmsg") or "strongSwan VICI command failed: " + command)
+    return response
+
+
 def ensure_daemon():
+    for _ in range(30):
+        try:
+            vici_request("stats", {}, timeout=2)
+            return
+        except Exception:
+            time.sleep(0.25)
+    raise RuntimeError("strongSwan started but its VICI control socket did not become ready.")
+
+
+
     unit = service_name()
     active = run(["/usr/bin/systemctl", "is-active", "--quiet", unit], check=False)
     if active.returncode != 0:
@@ -171,37 +333,49 @@ def restore_gateway(route):
         run(["/usr/sbin/ip", route["family"], "route", "del", target], check=False)
 
 
+def connection_config(payload):
+    return {
+        "xlight-l2tp": {
+            "version": "1",
+            "remote_addrs": payload["gateway"].strip(),
+            "proposals": "aes256-sha1-modp1024,aes128-sha1-modp1024,aes256-sha256-modp2048,aes128-sha256-modp2048",
+            "dpd_delay": "30s",
+            "keyingtries": "1",
+            "local": {"auth": "psk"},
+            "remote": {"auth": "psk"},
+            "children": {
+                "l2tp": {
+                    "mode": "transport",
+                    "local_ts": "dynamic[udp/l2tp]",
+                    "remote_ts": "dynamic[udp/l2tp]",
+                    "esp_proposals": "aes256-sha1,aes128-sha1,aes256-sha256,aes128-sha256",
+                    "start_action": "none",
+                }
+            },
+        }
+    }
+
+
+def shared_key_message(payload, shared_id):
+    gateway_name = payload.get("gateway_name", payload["gateway"]).strip()
+    try:
+        ipaddress.IPv4Address(gateway_name)
+        owners = [gateway_name]
+    except ValueError:
+        owners = ["@" + gateway_name.lower()]
+        if gateway_name.lower() != payload["gateway"].lower():
+            owners.append(payload["gateway"])
+    return {
+        "id": shared_id,
+        "type": "IKE",
+        "data": payload["psk"].encode("utf-8"),
+        "owners": owners,
+    }
+
+
 def config_text(payload):
-    gateway = quote(payload["gateway"].strip())
-    psk = quote(payload["psk"])
     username = quote(payload["username"])
     password = quote(payload["password"])
-    swan = """connections {
-  xlight-l2tp {
-    version = 1
-    remote_addrs = %s
-    proposals = aes256-sha1-modp1024,aes128-sha1-modp1024,aes256-sha256-modp2048,aes128-sha256-modp2048
-    dpd_delay = 30s
-    keyingtries = 1
-    local { auth = psk }
-    remote { auth = psk }
-    children {
-      l2tp {
-        mode = transport
-        local_ts = dynamic[udp/l2tp]
-        remote_ts = dynamic[udp/l2tp]
-        esp_proposals = aes256-sha1,aes128-sha1,aes256-sha256,aes128-sha256
-        start_action = none
-      }
-    }
-  }
-}
-secrets {
-  ike-xlight {
-    secret = %s
-  }
-}
-""" % (gateway, psk)
     ppp = """noauth
 noipdefault
 ipcp-accept-local
@@ -219,35 +393,6 @@ replacedefaultroute
 user %s
 password %s
 """ % (username, password)
-    gateway_name = payload.get("gateway_name", payload["gateway"]).strip()
-    try:
-        ipaddress.IPv4Address(gateway_name)
-        gateway_is_ip = True
-    except ValueError:
-        gateway_is_ip = False
-    if gateway_is_ip:
-        remote_identity = gateway_name
-        secret_sections = """  ike-xlight-ip {
-    id = %s
-    secret = %s
-  }
-""" % (remote_identity, psk)
-    else:
-        remote_identity = "@" + gateway_name.lower()
-        secret_sections = """  ike-xlight-host {
-    id = %s
-    secret = %s
-  }
-""" % (remote_identity, psk)
-        if gateway_name.lower() != payload["gateway"].lower():
-            secret_sections += """  ike-xlight-ip {
-    id = %s
-    secret = %s
-  }
-""" % (payload["gateway"], psk)
-    swan = swan[:swan.index("secrets {")] + """secrets {
-""" + secret_sections + """}
-"""
     xl2tp = """[global]
 port = 1701
 access control = no
@@ -258,22 +403,15 @@ pppoptfile = %s/ppp-options
 length bit = yes
 redial = no
 """ % (payload["gateway"].strip(), RUNDIR)
-    return swan, ppp, xl2tp
+    return connection_config(payload), ppp, xl2tp
 
 
 def write_config(payload):
-    swan, ppp, xl2tp = config_text(payload)
-    atomic_private(RUNDIR + "/swanctl.conf", swan)
+    _, ppp, xl2tp = config_text(payload)
     atomic_private(RUNDIR + "/ppp-options", ppp)
     atomic_private(RUNDIR + "/xl2tpd.conf", xl2tp)
 
 
-def process_is_xl2tpd(pid):
-    try:
-        with open("/proc/{}/cmdline".format(pid), "rb") as f:
-            return b"/usr/sbin/xl2tpd" in f.read(4096)
-    except OSError:
-        return False
 
 
 def stop_locked():
@@ -306,14 +444,24 @@ def stop_locked():
                     os.kill(pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
-    if os.access("/usr/sbin/swanctl", os.X_OK):
+    if state.get("connection_name"):
         try:
-            run(["/usr/sbin/swanctl", "--terminate", "--ike", "xlight-l2tp"], check=False, timeout=5)
+            vici_request("terminate", {"ike": state["connection_name"], "timeout": "5000"}, timeout=8)
+        except Exception:
+            pass
+    if state.get("shared_id"):
+        try:
+            vici_request("unload-shared", {"id": state["shared_id"]}, timeout=5)
+        except Exception:
+            pass
+    if state.get("connection_name"):
+        try:
+            vici_request("unload-conn", {"name": state["connection_name"]}, timeout=5)
         except Exception:
             pass
     if state.get("route"):
         restore_gateway(state["route"])
-    for name in ("state.json", "swanctl.conf", "ppp-options", "xl2tpd.conf", "xl2tpd.pid", "l2tp-control"):
+    for name in ("state.json", "ppp-options", "xl2tpd.conf", "xl2tpd.pid", "l2tp-control"):
         try:
             os.unlink(RUNDIR + "/" + name)
         except FileNotFoundError:
@@ -325,7 +473,7 @@ def stop_locked():
 def start_locked(payload):
     if os.path.exists(RUNDIR + "/state.json"):
         raise RuntimeError("An Xlight standalone VPN session already exists. Disconnect it first.")
-    for tool in ("/usr/sbin/ip", "/usr/sbin/swanctl", "/usr/sbin/xl2tpd",
+    for tool in ("/usr/sbin/ip", "/usr/sbin/xl2tpd",
                  "/usr/sbin/xl2tpd-control"):
         if not os.access(tool, os.X_OK):
             raise RuntimeError("Required VPN component is missing: " + os.path.basename(tool))
@@ -339,18 +487,19 @@ def start_locked(payload):
     payload["gateway_name"] = payload["gateway"].strip()
     payload["gateway"] = addresses[0][4][0]
     route = route_snapshot(payload["gateway"])
-    atomic_private(RUNDIR + "/state.json",
-                   json.dumps({"xl2tpd_pid": 0, "control": RUNDIR + "/l2tp-control", "route": route}))
+    shared_id = "xlight-" + uuid.uuid4().hex
+    state = {"xl2tpd_pid": 0, "control": RUNDIR + "/l2tp-control", "route": route,
+             "shared_id": shared_id, "connection_name": "xlight-l2tp"}
+    atomic_private(RUNDIR + "/state.json", json.dumps(state))
     proc = None
     try:
         set_active_marker(True)
         pin_gateway(route)
         write_config(payload)
-        run(["/usr/sbin/swanctl", "--load-conns", "--file", RUNDIR + "/swanctl.conf"], timeout=20)
-        run(["/usr/sbin/swanctl", "--load-creds", "--file", RUNDIR + "/swanctl.conf"], timeout=20)
-        # The PSK is now held by charon; remove its on-disk copy immediately.
-        os.unlink(RUNDIR + "/swanctl.conf")
-        run(["/usr/sbin/swanctl", "--initiate", "--ike", "xlight-l2tp", "--child", "l2tp"], timeout=45)
+        _vici_success("load-conn", vici_request("load-conn", connection_config(payload), timeout=15))
+        _vici_success("load-shared", vici_request("load-shared", shared_key_message(payload, shared_id), timeout=15))
+        _vici_success("initiate", vici_request("initiate",
+            {"ike": "xlight-l2tp", "child": "l2tp", "timeout": "45000"}, timeout=50))
         control = RUNDIR + "/l2tp-control"
         try:
             os.unlink(control)
@@ -401,11 +550,19 @@ def start_locked(payload):
             except subprocess.TimeoutExpired:
                 proc.kill()
         try:
-            run(["/usr/sbin/swanctl", "--terminate", "--ike", "xlight-l2tp"], check=False, timeout=5)
+            vici_request("terminate", {"ike": "xlight-l2tp", "timeout": "5000"}, timeout=8)
+        except Exception:
+            pass
+        try:
+            vici_request("unload-shared", {"id": shared_id}, timeout=5)
+        except Exception:
+            pass
+        try:
+            vici_request("unload-conn", {"name": "xlight-l2tp"}, timeout=5)
         except Exception:
             pass
         restore_gateway(route)
-        for name in ("swanctl.conf", "ppp-options", "xl2tpd.conf", "xl2tpd.pid", "l2tp-control", "state.json"):
+        for name in ("ppp-options", "xl2tpd.conf", "xl2tpd.pid", "l2tp-control", "state.json"):
             try:
                 os.unlink(RUNDIR + "/" + name)
             except FileNotFoundError:
