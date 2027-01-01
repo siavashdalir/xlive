@@ -80,7 +80,7 @@ private:
 
 public:
     NetworkPopup() {
-        pw_box.set_placeholder("Wi-Fi Password...");
+        pw_box.set_placeholder("Network password or key...");
         pw_box.set_password_mode(true);
         pw_box.enable_reveal_toggle(true);
         pw_box.on_redraw = [this]() { if (cv) cv->invalidate_all(); };
@@ -635,7 +635,7 @@ private:
         if (!prompt_pw || !pending_secret_completion_) return;
         std::string secret = pw_box.text();
         if (secret.empty()) {
-            status_message_ = "Enter the network password before continuing.";
+            status_message_ = "Enter the requested credential before continuing.";
             if (cv) cv->invalidate_all();
             return;
         }
@@ -655,7 +655,7 @@ private:
         pw_box.clear(false);
         pw_box.set_focused(false);
         if (completion) completion(false, {});
-        if (show_message) status_message_ = "Wi-Fi sign-in was cancelled.";
+        if (show_message) status_message_ = "Network authentication was cancelled.";
         if (cv) cv->invalidate_all();
     }
 
