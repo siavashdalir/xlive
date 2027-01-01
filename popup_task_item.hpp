@@ -96,6 +96,7 @@ public:
         win_id = XCreateWindow(api.dpy, api.root, px, py, POP_W, (unsigned)pop_h, 1,
                                ui::ctx().depth, InputOutput, ui::ctx().vis,
                                CWOverrideRedirect | CWBackPixel | CWBorderPixel | CWEventMask, &a);
+        set_ewmh_window_type(api.dpy, win_id, "_NET_WM_WINDOW_TYPE_POPUP_MENU");
         cv = std::make_unique<ui::Canvas>(win_id, POP_W, pop_h);
         cv->background = [this](cairo_t* cr, const ui::Rect&, ui::Canvas&) { draw(cr); };
 
