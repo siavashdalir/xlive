@@ -115,7 +115,10 @@ public:
                 if (msg) { dbus_connection_send(connection_, msg, nullptr); dbus_message_unref(msg); dbus_connection_flush(connection_); }
             }
             for (auto& p : pending_) {
-                if (p) p->done = true;
+                if (p) {
+                    p->done = true;
+                    clear_secret_map(p->collected_secrets);
+                }
                 if (p && p->call) { dbus_message_unref(p->call); p->call = nullptr; }
             }
             pending_.clear();
@@ -151,6 +154,7 @@ private:
         std::string ssid;
         std::vector<std::string> missing_secrets;
         std::map<std::string, std::string> collected_secrets;
+        std::vector<std::string> prompted_secrets;
         size_t next_secret = 0;
         bool done = false;
     };
@@ -302,6 +306,7 @@ private:
         }
         if (pending->missing_secrets.empty()) {
             send_secret_reply(message, setting, pending->collected_secrets);
+            clear_secret_map(pending->collected_secrets);
             dbus_message_unref(pending->call);
             pending->call = nullptr;
             return;
@@ -310,6 +315,7 @@ private:
         // NetworkManager, even if ALLOW_INTERACTION is not also present.
         if (!(flags & (AllowInteraction | RequestNew)) || !prompt_) {
             send_error(message, "org.freedesktop.NetworkManager.SecretAgent.Error.NoSecrets", "No session secret is available and NetworkManager did not allow interactive authentication.");
+            clear_secret_map(pending->collected_secrets);
             dbus_message_unref(pending->call);
             pending->call = nullptr;
             return;
@@ -340,6 +346,7 @@ private:
                     pending->done = true;
                     send_error(pending->call, "org.freedesktop.NetworkManager.SecretAgent.Error.UserCanceled", "The network credential request was cancelled.");
                     secure_clear(secret);
+                    erase_prompted_secrets(pending);
                     release_pending(pending);
                     return;
                 }
@@ -349,6 +356,7 @@ private:
                 secure_clear(stored);
                 stored = secret;
                 pending->collected_secrets[name] = stored;
+                pending->prompted_secrets.push_back(name);
                 secure_clear(secret);
                 ++pending->next_secret;
                 prompt_pending_secret(pending);
@@ -356,6 +364,7 @@ private:
         } catch (...) {
             pending->done = true;
             send_error(pending->call, "org.freedesktop.NetworkManager.SecretAgent.Error.NoSecrets", "The Xlight credential prompt could not be opened.");
+            erase_prompted_secrets(pending);
             release_pending(pending);
         }
     }
@@ -368,6 +377,8 @@ private:
             for (auto& p : pending_) if (p && !p->done && p->connection_path == path && p->setting_name == setting) {
                 p->done = true;
                 send_error(p->call, "org.freedesktop.NetworkManager.SecretAgent.Error.AgentCanceled", "The secret request was cancelled by NetworkManager.");
+                erase_prompted_secrets(p);
+                clear_secret_map(p->collected_secrets);
                 if (p->call) { dbus_message_unref(p->call); p->call = nullptr; }
             }
             pending_.erase(std::remove_if(pending_.begin(), pending_.end(), [](const auto& p) { return !p || p->done; }), pending_.end());
@@ -430,8 +441,25 @@ private:
         for (size_t i = 0; p && i < value.size(); ++i) p[i] = 0;
         value.clear(); value.shrink_to_fit();
     }
+    static void clear_secret_map(std::map<std::string, std::string>& values) {
+        for (auto& item : values) secure_clear(item.second);
+        values.clear();
+    }
     void clear_secrets() { for (auto& p : session_secrets_) secure_clear(p.second); session_secrets_.clear(); }
+    void erase_prompted_secrets(const std::shared_ptr<Pending>& p) {
+        if (!p) return;
+        for (const auto& name : p->prompted_secrets) {
+            const std::string key = secret_key(p->connection_path, p->setting_name + ":" + name);
+            auto it = session_secrets_.find(key);
+            if (it != session_secrets_.end()) {
+                secure_clear(it->second);
+                session_secrets_.erase(it);
+            }
+        }
+        p->prompted_secrets.clear();
+    }
     void release_pending(const std::shared_ptr<Pending>& p) {
+        if (p) clear_secret_map(p->collected_secrets);
         if (p && p->call) { dbus_message_unref(p->call); p->call = nullptr; }
         pending_.erase(std::remove(pending_.begin(), pending_.end(), p), pending_.end());
     }
