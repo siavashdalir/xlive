@@ -18,7 +18,7 @@ import time
 
 RUNDIR = "/run/xlight-vpn"
 LOCK = "/run/lock/xlight-vpn.lock"
-UNIT_CANDIDATES = ("strongswan.service", "charon-systemd.service")
+UNIT_CANDIDATES = ("strongswan.service",)
 MAX_SECRET = 1024
 
 
@@ -270,7 +270,6 @@ def start_locked(payload):
             os.unlink(control)
         except FileNotFoundError:
             pass
-        os.mkfifo(control, 0o600)
         proc = subprocess.Popen(["/usr/sbin/xl2tpd", "-D", "-c", RUNDIR + "/xl2tpd.conf",
                                  "-p", RUNDIR + "/xl2tpd.pid", "-C", control],
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
