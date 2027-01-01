@@ -77,6 +77,8 @@ def ensure_runtime():
     os.makedirs(RUNDIR, mode=0o700, exist_ok=True)
     os.chmod(RUNDIR, 0o700)
     os.makedirs("/run/lock", mode=0o755, exist_ok=True)
+    # xl2tpd-control uses /run/xl2tpd for its per-process result files.
+    os.makedirs("/run/xl2tpd", mode=0o755, exist_ok=True)
 
 
 def set_active_marker(active):
