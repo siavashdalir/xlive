@@ -1114,17 +1114,21 @@ private:
                             redraw();
                             return;
                         }
-                        run_command({nm, "-g", "vpn.data", "connection", "show", "uuid", uuid},
-                            [this](bool data_ok, const std::string& data) {
-                                busy_ = false;
-                                if (!data_ok) {
-                                    status_ = "Could not read the saved L2TP profile's non-secret gateway settings: " + data;
-                                    log_vpn(status_);
-                                    redraw();
-                                    return;
-                                }
-                                const std::string gateway = nm_vpn_data_value(data, "gateway");
-                                const std::string user = nm_vpn_data_value(data, "user");
+                        run_command({nm, "-g", "vpn.user-name", "connection", "show", "uuid", uuid},
+                            [this, nm, uuid](bool profile_user_ok, const std::string& profile_user_output) {
+                                const std::string profile_user = profile_user_ok ? sysutil::trim(profile_user_output) : std::string{};
+                                run_command({nm, "-g", "vpn.data", "connection", "show", "uuid", uuid},
+                                    [this, profile_user](bool data_ok, const std::string& data) {
+                                        busy_ = false;
+                                        if (!data_ok) {
+                                            status_ = "Could not read the saved L2TP profile's non-secret gateway settings: " + data;
+                                            log_vpn(status_);
+                                            redraw();
+                                            return;
+                                        }
+                                        const std::string gateway = nm_vpn_data_value(data, "gateway");
+                                        const std::string data_user = nm_vpn_data_value(data, "user");
+                                        const std::string user = !profile_user.empty() ? profile_user : data_user;
                                 if (gateway.empty()) {
                                     status_ = "The saved L2TP profile has no readable gateway. Enter it in the VPN gateway field and choose Connect direct.";
                                     log_vpn(status_);
@@ -1144,7 +1148,8 @@ private:
                                 status_ = "Starting standalone L2TP/IPsec because NetworkManager has no active base connection...";
                                 log_vpn("Starting standalone L2TP/IPsec with the saved gateway and username.");
                                 redraw();
-                                vpn_standalone_toggle();
+                                        vpn_standalone_toggle();
+                                    });
                             });
                     });
             });
