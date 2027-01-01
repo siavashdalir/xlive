@@ -103,6 +103,12 @@ class ConnectivitySettingsTests(unittest.TestCase):
         self.assertIn("vpn_standalone_toggle()", CONNECTIVITY)
         self.assertIn("NetworkManager has no active base connection", CONNECTIVITY)
 
+    def test_vpn_log_retains_full_diagnostics_and_advertises_copy(self):
+        self.assertIn("vpn_log_.size() > 256", CONNECTIVITY)
+        self.assertIn("right-click to copy full log", CONNECTIVITY)
+        self.assertIn("copy_text_on_right_click", CONNECTIVITY)
+        self.assertIn("for (const auto& entry : vpn_log_)", CONNECTIVITY)
+
     def test_vpn_helper_emits_secret_safe_stage_diagnostics(self):
         helper = (ROOT / "scripts/xlight-vpn-helper.py").read_text(encoding="utf-8")
         for stage in ("resolving the VPN gateway", "starting the supported strongSwan service",
