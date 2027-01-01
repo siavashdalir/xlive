@@ -488,10 +488,10 @@ def start_locked(payload):
     state = {"xl2tpd_pid": 0, "control": RUNDIR + "/l2tp-control", "route": route,
              "shared_id": shared_id, "connection_name": "xlight-l2tp",
              "connection_loaded": False, "shared_loaded": False, "ike_started": False}
-    atomic_private(RUNDIR + "/state.json", json.dumps(state))
     proc = None
     try:
         set_active_marker(True)
+        atomic_private(RUNDIR + "/state.json", json.dumps(state))
         pin_gateway(route)
         write_config(payload)
         atomic_private(RUNDIR + "/state.json", json.dumps(state))
