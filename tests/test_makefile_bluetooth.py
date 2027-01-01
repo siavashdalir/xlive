@@ -26,7 +26,10 @@ class BluetoothBootstrapTests(unittest.TestCase):
                           "/usr/sbin/bluetoothd", "/sbin/bluetoothd"):
             with self.subTest(candidate=candidate):
                 self.assertIn(candidate, target)
+        self.assertIn('if [ -z "$bluetoothd_bin" ]; then', target)
+        self.assertIn('if [ -x "$candidate" ]; then bluetoothd_bin="$candidate";', target)
         self.assertIn('[ -n "$bluetoothd_bin" ] && [ -x "$bluetoothd_bin" ]', target)
+        self.assertNotRegex(target, r'(?<!\\$)\\$\\(command\\b|(?<!\\$)\\$(?:bluetoothd_bin|candidate)\\b')
         self.assertIn("|| missing=1", target)
         self.assertNotIn("|| $missing=1", target)
         self.assertIn("bluetoothd was also checked in standard library and sbin locations", target)
