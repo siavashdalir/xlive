@@ -658,8 +658,11 @@ private:
 
     void log_vpn(const std::string& message) {
         if (message.empty()) return;
+        // Keep a complete recent troubleshooting session; the UI only displays a
+        // viewport, while right-click copies every retained line.
         vpn_log_.push_back(message);
-        if (vpn_log_.size() > 32) vpn_log_.erase(vpn_log_.begin(), vpn_log_.begin() + 8);
+        if (vpn_log_.size() > 256)
+            vpn_log_.erase(vpn_log_.begin(), vpn_log_.begin() + 64);
     }
 
     void draw_vpn_log(fw::Cairo& c, int w, int h) {
@@ -668,7 +671,7 @@ private:
         const ui::Rect box{16, top, w - 32, std::max(74, h - top - 8)};
         log_rect_ = box;
         c.fill_stroke_rounded_rect(box.x, box.y, box.w, box.h, 7, t.surface_card, t.border, 1);
-        c.text(box.x + 10, box.y + 18, "Connection log", 11.5, t.text_primary, true);
+        c.text(box.x + 10, box.y + 18, "Connection log (right-click to copy full log)", 11.5, t.text_primary, true);
         cairo_save(c.raw());
         cairo_rectangle(c.raw(), box.x + 8, box.y + 25, box.w - 16, box.h - 29);
         cairo_clip(c.raw());
