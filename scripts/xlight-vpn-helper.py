@@ -101,6 +101,11 @@ def service_name():
         active = run(["/usr/bin/systemctl", "is-active", "--quiet", legacy], check=False)
         if active.returncode == 0:
             raise RuntimeError("A legacy strongSwan starter is active. Stop/migrate it before using the standalone backend.")
+    if os.access("/usr/bin/pgrep", os.X_OK):
+        for daemon in ("charon", "charon-nm"):
+            active = run(["/usr/bin/pgrep", "-x", daemon], check=False)
+            if active.returncode == 0:
+                raise RuntimeError("Another strongSwan daemon is active (" + daemon + "). Disconnect it before using the standalone backend.")
     for unit in UNIT_CANDIDATES:
         p = run(["/usr/bin/systemctl", "cat", unit], check=False)
         if p.returncode == 0:
