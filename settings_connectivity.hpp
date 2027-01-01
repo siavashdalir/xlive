@@ -1116,7 +1116,8 @@ private:
                         }
                         run_command({nm, "-g", "vpn.user-name", "connection", "show", "uuid", uuid},
                             [this, nm, uuid](bool profile_user_ok, const std::string& profile_user_output) {
-                                const std::string profile_user = profile_user_ok ? sysutil::trim(profile_user_output) : std::string{};
+                                std::string profile_user = profile_user_ok ? sysutil::trim(profile_user_output) : std::string{};
+                                if (profile_user == "--") profile_user.clear();
                                 run_command({nm, "-g", "vpn.data", "connection", "show", "uuid", uuid},
                                     [this, profile_user](bool data_ok, const std::string& data) {
                                         busy_ = false;
@@ -1129,25 +1130,25 @@ private:
                                         const std::string gateway = nm_vpn_data_value(data, "gateway");
                                         const std::string data_user = nm_vpn_data_value(data, "user");
                                         const std::string user = !profile_user.empty() ? profile_user : data_user;
-                                if (gateway.empty()) {
-                                    status_ = "The saved L2TP profile has no readable gateway. Enter it in the VPN gateway field and choose Connect direct.";
-                                    log_vpn(status_);
-                                    redraw();
-                                    return;
-                                }
-                                vpn_protocol_ = 0;
-                                vpn_gateway_.set_text(gateway);
-                                if (!user.empty()) vpn_user_.set_text(user);
-                                log_vpn("The saved profile is L2TP/IPsec. Switching to Xlight's standalone backend without changing the current network manager.");
-                                if (vpn_password_.text().empty() || vpn_psk_.text().empty()) {
-                                    status_ = "NetworkManager has no active base connection. The saved gateway and username were loaded; enter the VPN password and IPsec pre-shared key, then click Connect on the saved profile again or choose Connect direct.";
-                                    log_vpn("Standalone fallback needs the PPP password and IPsec PSK; NetworkManager profile secrets are intentionally not exported.");
-                                    redraw();
-                                    return;
-                                }
-                                status_ = "Starting standalone L2TP/IPsec because NetworkManager has no active base connection...";
-                                log_vpn("Starting standalone L2TP/IPsec with the saved gateway and username.");
-                                redraw();
+                                        if (gateway.empty()) {
+                                            status_ = "The saved L2TP profile has no readable gateway. Enter it in the VPN gateway field and choose Connect direct.";
+                                            log_vpn(status_);
+                                            redraw();
+                                            return;
+                                        }
+                                        vpn_protocol_ = 0;
+                                        vpn_gateway_.set_text(gateway);
+                                        if (!user.empty()) vpn_user_.set_text(user);
+                                        log_vpn("The saved profile is L2TP/IPsec. Switching to Xlight's standalone backend without changing the current network manager.");
+                                        if (vpn_password_.text().empty() || vpn_psk_.text().empty()) {
+                                            status_ = "NetworkManager has no active base connection. The saved gateway and username were loaded; enter the VPN password and IPsec pre-shared key, then click Connect on the saved profile again or choose Connect direct.";
+                                            log_vpn("Standalone fallback needs the PPP password and IPsec PSK; NetworkManager profile secrets are intentionally not exported.");
+                                            redraw();
+                                            return;
+                                        }
+                                        status_ = "Starting standalone L2TP/IPsec because NetworkManager has no active base connection...";
+                                        log_vpn("Starting standalone L2TP/IPsec with the saved gateway and username.");
+                                        redraw();
                                         vpn_standalone_toggle();
                                     });
                             });
