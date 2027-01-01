@@ -176,7 +176,7 @@ ensure-fonts:
 # ImageMagick's import can provide the same full-screen capture capability.
 .PHONY: ensure-screenshot
 # Serialize these two package bootstraps: both may invoke apt/dpkg when run under make -j.
-ensure-screenshot: ensure-fonts
+ensure-screenshot: ensure-7zip
 	@has_capture() { command -v flameshot >/dev/null 2>&1 || command -v spectacle >/dev/null 2>&1 || command -v gnome-screenshot >/dev/null 2>&1 || command -v xfce4-screenshooter >/dev/null 2>&1 || command -v scrot >/dev/null 2>&1 || command -v maim >/dev/null 2>&1 || command -v import >/dev/null 2>&1; }; \
 	if ! has_capture; then \
 		echo "No supported screenshot utility found; trying scrot, maim and ImageMagick..."; \
@@ -208,7 +208,7 @@ ensure-screenshot: ensure-fonts
 # The taskbar Bluetooth popup uses BlueZ's bluetoothctl client and bluetoothd.
 # Check both sides of the stack, install the distro-specific packages if either
 # is missing, then enable/start the host service when the init system supports it.
-ensure-bluetooth:
+ensure-bluetooth: ensure-screenshot
 	@missing=0; \
 	command -v bluetoothctl >/dev/null 2>&1 || missing=1; \
 	command -v bluetoothd >/dev/null 2>&1 || missing=1; \
@@ -257,7 +257,7 @@ ensure-bluetooth:
 # Wi-Fi provider, install iwd alongside systemd-networkd/Wicked/ifupdown.
 # NetworkManager remains the fallback only when no wired manager is present.
 # The popup also uses iproute2's "ip" tool.
-ensure-networking:
+ensure-networking: ensure-bluetooth
 	@if [ "$${XLIVE_SKIP_NETWORK_BOOTSTRAP:-0}" = "1" ]; then \
 		echo "Host network bootstrap skipped by XLIVE_SKIP_NETWORK_BOOTSTRAP=1."; \
 	else \
@@ -372,14 +372,14 @@ ensure-networking:
 
 
 # Detect the OS audio server before provisioning; preserve working stacks.
-ensure-audio:
+ensure-audio: ensure-networking
 	@XLIVE_TARGET_USER="$(TARGET_USER)" sh scripts/ensure-audio.sh
 
 
 # VPN profile management uses NetworkManager's nmcli API. The complete runtime
 # dependency set is mandatory and centralized above for future Debian packaging.
 # Installing NetworkManager does not explicitly switch or disable another provider.
-ensure-connectivity:
+ensure-connectivity: ensure-sqlite
 	@if [ "${XLIVE_SKIP_CONNECTIVITY_BOOTSTRAP:-0}" = "1" ]; then \
 		echo "VPN/remote-desktop dependency bootstrap skipped by XLIVE_SKIP_CONNECTIVITY_BOOTSTRAP=1."; \
 	else \
@@ -408,7 +408,7 @@ ensure-connectivity:
 		echo "VPN and remote-desktop dependencies are installed."; \
 	fi
 
-ensure-sqlite:
+ensure-sqlite: ensure-fonts
 	@if ! command -v sqlite3 >/dev/null 2>&1 || ! pkg-config --exists sqlite3 2>/dev/null; then \
 		echo "SQLite tools/development headers not found, installing..."; \
 		if command -v apt-get >/dev/null 2>&1; then \
@@ -430,7 +430,7 @@ languages.sqlite3: language_seed.sql | ensure-sqlite
 	@tmp="$@.tmp"; rm -f "$$tmp"; sqlite3 "$$tmp" < language_seed.sql && mv "$$tmp" "$@"
 
 
-ensure-dbus:
+ensure-dbus: ensure-audio
 	@if ! pkg-config --exists dbus-1 2>/dev/null; then \
 		echo "dbus-1 development headers not found, installing..."; \
 		if command -v apt-get >/dev/null 2>&1; then \
@@ -455,7 +455,7 @@ ensure-dbus:
 xlight-gtk-picker.so: xlight_gtk_picker.c | ensure-gtk3-picker-build-deps
 	$(CC) $(CFLAGS) -fPIC -shared -o $@ $< $$(pkg-config --cflags --libs gtk+-3.0 gio-2.0 gmodule-2.0)
 
-ensure-gtk3-picker-build-deps:
+ensure-gtk3-picker-build-deps: ensure-dbus
 	@if ! pkg-config --exists gtk+-3.0 gio-2.0 gmodule-2.0 2>/dev/null; then \
 		echo "GTK 3 development files not found; installing the GTK 3 module build dependency..."; \
 		if command -v apt-get >/dev/null 2>&1; then \
@@ -488,7 +488,7 @@ xlight-files-build:
 	fi; \
 	$(CXX) $$EX_FLAGS $$(pkg-config --cflags $$EX_LIBS) -o xlight-files xlight_files.cpp $$(pkg-config --libs $$EX_LIBS) $(SQLITE_LIBS)
 
-ensure-picom:
+ensure-picom: ensure-gtk3-picker-build-deps
 	@if ! command -v picom >/dev/null 2>&1; then \
 		echo "picom not found, installing..."; \
 		if command -v apt-get >/dev/null 2>&1; then \
