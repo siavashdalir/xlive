@@ -180,6 +180,7 @@ public:
         w_ = XCreateWindow(api.dpy, api.root, x, y, (unsigned)pw, (unsigned)ph, 1,
                            ui::ctx().depth, InputOutput, ui::ctx().vis,
                            CWOverrideRedirect | CWBackPixel | CWBorderPixel | CWEventMask, &a);
+        set_ewmh_window_type(api.dpy, w_, "_NET_WM_WINDOW_TYPE_POPUP_MENU");
         cv = std::make_unique<ui::Canvas>(w_, pw, ph);
         cv->background = [this](cairo_t* cr, const ui::Rect&, ui::Canvas&) { draw(cr); };
         auto* bridge = cv->add<SettingsAnimBridge>();
