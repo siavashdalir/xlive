@@ -252,7 +252,10 @@ def stop_locked():
         return "No standalone Xlight VPN session is active."
     control = state.get("control", RUNDIR + "/l2tp-control")
     if os.path.exists(control) and os.access("/usr/sbin/xl2tpd-control", os.X_OK):
-        run(["/usr/sbin/xl2tpd-control", "-c", control, "disconnect-lac", "xlight"], check=False)
+        try:
+            run(["/usr/sbin/xl2tpd-control", "-c", control, "disconnect-lac", "xlight"], check=False, timeout=5)
+        except Exception:
+            pass
     pid = int(state.get("xl2tpd_pid", 0))
     if pid > 1 and process_is_xl2tpd(pid):
         try:
@@ -269,7 +272,11 @@ def stop_locked():
                     os.kill(pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
-    run(["/usr/sbin/swanctl", "--terminate", "--ike", "xlight-l2tp"], check=False)
+    if os.access("/usr/sbin/swanctl", os.X_OK):
+        try:
+            run(["/usr/sbin/swanctl", "--terminate", "--ike", "xlight-l2tp"], check=False, timeout=5)
+        except Exception:
+            pass
     if state.get("route"):
         restore_gateway(state["route"])
     for name in ("state.json", "swanctl.conf", "ppp-options", "xl2tpd.conf", "xl2tpd.pid", "l2tp-control"):
@@ -299,9 +306,9 @@ def start_locked(payload):
     route = route_snapshot(payload["gateway"])
     atomic_private(RUNDIR + "/state.json",
                    json.dumps({"xl2tpd_pid": 0, "control": RUNDIR + "/l2tp-control", "route": route}))
-    set_active_marker(True)
     proc = None
     try:
+        set_active_marker(True)
         pin_gateway(route)
         write_config(payload)
         run(["/usr/sbin/swanctl", "--load-conns", "--file", RUNDIR + "/swanctl.conf"], timeout=20)
@@ -347,15 +354,21 @@ def start_locked(payload):
         raise RuntimeError("PPP negotiation did not complete. Check the gateway, username, password and server authentication settings.")
     except Exception:
         if os.path.exists(RUNDIR + "/l2tp-control"):
-            run(["/usr/sbin/xl2tpd-control", "-c", RUNDIR + "/l2tp-control",
-                 "disconnect-lac", "xlight"], check=False)
+            try:
+                run(["/usr/sbin/xl2tpd-control", "-c", RUNDIR + "/l2tp-control",
+                     "disconnect-lac", "xlight"], check=False, timeout=5)
+            except Exception:
+                pass
         if proc and proc.poll() is None:
             proc.terminate()
             try:
                 proc.wait(timeout=3)
             except subprocess.TimeoutExpired:
                 proc.kill()
-        run(["/usr/sbin/swanctl", "--terminate", "--ike", "xlight-l2tp"], check=False)
+        try:
+            run(["/usr/sbin/swanctl", "--terminate", "--ike", "xlight-l2tp"], check=False, timeout=5)
+        except Exception:
+            pass
         restore_gateway(route)
         for name in ("swanctl.conf", "ppp-options", "xl2tpd.conf", "xl2tpd.pid", "l2tp-control", "state.json"):
             try:
