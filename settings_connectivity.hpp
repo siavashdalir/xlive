@@ -983,25 +983,45 @@ private:
         refresh_vpn(status_);
     }
 
-    void vpn_up(const std::string& uuid) {
-        const std::string nm = nmcli_path();
-        if (nm.empty()) return;
+    static bool nm_connection_type_is_base(const std::string& type) {
+        static const char* types[] = {
+            "802-3-ethernet", "802-11-wireless", "gsm", "cdma", "bluetooth",
+            "wimax", "infiniband", "adsl", "pppoe"
+        };
+        for (const char* candidate : types) if (type == candidate) return true;
+        return false;
+    }
+
+    static std::string nm_vpn_data_value(const std::string& data, const std::string& key) {
+        size_t start = 0;
+        while (start < data.size()) {
+            size_t end = data.find(',', start);
+            if (end == std::string::npos) end = data.size();
+            const std::string item = sysutil::trim(data.substr(start, end - start));
+            const size_t equal = item.find('=');
+            if (equal != std::string::npos &&
+                sysutil::trim(item.substr(0, equal)) == key)
+                return sysutil::trim(item.substr(equal + 1));
+            start = end + 1;
+        }
+        return {};
+    }
+
+    void activate_vpn_with_networkmanager(const std::string& nm, const std::string& uuid) {
         busy_ = true;
-        status_ = "Requesting VPN activation and credentials from NetworkManager...";
+        status_ = "Requesting VPN activation from NetworkManager...";
+        log_vpn("An active NetworkManager physical base profile exists; attempting NetworkManager VPN activation.");
+        log_vpn("Xlight's SecretAgent is registered for interactive VPN credentials.");
         redraw();
-        log_vpn("Starting VPN through NetworkManager's default route selection.");
-        log_vpn("Interactive authentication is enabled through Xlight's registered NetworkManager SecretAgent; VPN credentials will be requested in the Network popup.");
-        // Do not force an ifname. A device may be externally configured and
-        // visible to NetworkManager without an active NM base connection. The
-        // VPN plugin must choose the current default route itself; if NM has no
-        // usable base connection it will return its native source-connection
-        // error instead of Xlight guessing an interface.
         run_command({nm, "--wait", "45", "connection", "up", "uuid", uuid},
             [this](bool ok, const std::string& detail) {
                 if (ok) {
+                    log_vpn("NetworkManager reports that the VPN activation command succeeded.");
                     finish_vpn_activation(true, {});
                     return;
                 }
+                log_vpn("NetworkManager activation failed: " +
+                        (detail.empty() ? std::string("no diagnostic output") : detail));
                 std::string lower = detail;
                 std::transform(lower.begin(), lower.end(), lower.begin(),
                                [](unsigned char c) { return (char)std::tolower(c); });
@@ -1009,12 +1029,123 @@ private:
                     lower.find("no agents") != std::string::npos ||
                     lower.find("secrets were required") != std::string::npos) {
                     finish_vpn_activation(false,
-                        "NetworkManager could not obtain the VPN credentials. Ensure Xlight's session SecretAgent is running and retry. " + detail);
+                        "NetworkManager could not obtain VPN credentials. Check the Xlight SecretAgent and retry. " + detail);
                     return;
                 }
                 finish_vpn_activation(false, detail);
             });
     }
+
+    void vpn_up(const std::string& uuid) {
+        const std::string nm = nmcli_path();
+        if (nm.empty()) {
+            log_vpn("NetworkManager executable is unavailable; saved profiles cannot be activated.");
+            status_ = "NetworkManager is unavailable. Use Connect direct for standalone L2TP/IPsec.";
+            redraw();
+            return;
+        }
+        busy_ = true;
+        status_ = "Checking NetworkManager base connection...";
+        log_vpn("Checking active NetworkManager base connections before VPN activation.");
+        redraw();
+        run_command({nm, "--terse", "--escape", "yes", "--fields", "UUID,TYPE",
+                     "connection", "show", "--active"},
+            [this, nm, uuid](bool ok, const std::string& active_output) {
+                if (!ok) {
+                    log_vpn("Could not inspect active NetworkManager profiles: " + active_output);
+                    busy_ = false;
+                    status_ = "Could not inspect NetworkManager's active connections. See the connection log.";
+                    redraw();
+                    return;
+                }
+                bool has_base = false;
+                std::string active_summary;
+                std::istringstream lines(active_output);
+                std::string line;
+                while (std::getline(lines, line)) {
+                    const auto fields = split_escaped(line);
+                    if (fields.size() < 2) continue;
+                    const std::string type = sysutil::trim(fields[1]);
+                    if (!active_summary.empty()) active_summary += ", ";
+                    active_summary += type;
+                    if (nm_connection_type_is_base(type)) has_base = true;
+                }
+                log_vpn("NetworkManager active profile types: " +
+                        (active_summary.empty() ? std::string("(none)") : active_summary));
+                if (has_base) {
+                    activate_vpn_with_networkmanager(nm, uuid);
+                    return;
+                }
+
+                log_vpn("No active NetworkManager physical base profile was found. Externally managed links do not satisfy NetworkManager's VPN parent-connection requirement.");
+                run_command({nm, "--terse", "--escape", "yes", "--fields",
+                             "DEVICE,TYPE,STATE", "device", "status"},
+                    [this](bool device_ok, const std::string& devices) {
+                        if (device_ok) {
+                            std::istringstream rows(devices);
+                            std::string row;
+                            while (std::getline(rows, row))
+                                if (!sysutil::trim(row).empty())
+                                    log_vpn("NetworkManager device: " + row);
+                        } else {
+                            log_vpn("NetworkManager device status unavailable: " + devices);
+                        }
+                    });
+
+                run_command({nm, "-g", "vpn.service-type", "connection", "show", "uuid", uuid},
+                    [this, nm, uuid](bool type_ok, const std::string& service_type) {
+                        if (!type_ok) {
+                            busy_ = false;
+                            status_ = "Could not identify the saved VPN backend: " + service_type;
+                            log_vpn(status_);
+                            redraw();
+                            return;
+                        }
+                        const std::string service = sysutil::trim(service_type);
+                        log_vpn("Saved profile VPN service type: " + service);
+                        if (service.find("l2tp") == std::string::npos) {
+                            busy_ = false;
+                            status_ = "No active NetworkManager base connection. This saved VPN type cannot use Xlight's standalone L2TP/IPsec fallback.";
+                            log_vpn(status_);
+                            redraw();
+                            return;
+                        }
+                        run_command({nm, "-g", "vpn.data", "connection", "show", "uuid", uuid},
+                            [this](bool data_ok, const std::string& data) {
+                                busy_ = false;
+                                if (!data_ok) {
+                                    status_ = "Could not read the saved L2TP profile's non-secret gateway settings: " + data;
+                                    log_vpn(status_);
+                                    redraw();
+                                    return;
+                                }
+                                const std::string gateway = nm_vpn_data_value(data, "gateway");
+                                const std::string user = nm_vpn_data_value(data, "user");
+                                if (gateway.empty()) {
+                                    status_ = "The saved L2TP profile has no readable gateway. Enter it in the VPN gateway field and choose Connect direct.";
+                                    log_vpn(status_);
+                                    redraw();
+                                    return;
+                                }
+                                vpn_protocol_ = 0;
+                                vpn_gateway_.set_text(gateway);
+                                if (!user.empty()) vpn_user_.set_text(user);
+                                log_vpn("The saved profile is L2TP/IPsec. Switching to Xlight's standalone backend without changing the current network manager.");
+                                if (vpn_password_.text().empty() || vpn_psk_.text().empty()) {
+                                    status_ = "NetworkManager has no active base connection. The saved gateway and username were loaded; enter the VPN password and IPsec pre-shared key, then choose Connect direct.";
+                                    log_vpn("Standalone fallback needs the PPP password and IPsec PSK; NetworkManager profile secrets are intentionally not exported.");
+                                    redraw();
+                                    return;
+                                }
+                                status_ = "Starting standalone L2TP/IPsec because NetworkManager has no active base connection...";
+                                log_vpn("Starting standalone L2TP/IPsec with the saved gateway and username.");
+                                redraw();
+                                vpn_standalone_toggle();
+                            });
+                    });
+            });
+    }
+
     void vpn_down(const std::string& uuid) {
         if (uuid == "xlight-standalone") {
             vpn_standalone_toggle();
