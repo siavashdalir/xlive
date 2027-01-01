@@ -84,7 +84,7 @@ def set_active_marker(active):
     if active:
         fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
         try:
-            os.write(fd, b"active\\n")
+            os.write(fd, b"active\n")
             os.fchmod(fd, 0o644)
             os.fsync(fd)
         finally:
