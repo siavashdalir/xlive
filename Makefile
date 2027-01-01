@@ -119,27 +119,30 @@ ensure-7zip: ensure-connectivity
 		echo "7-Zip command (7z) not found, installing..."; \
 		if command -v apt-get >/dev/null 2>&1; then \
 			$(SUDO) apt-get update || { echo "ERROR: could not refresh APT package indexes for 7-Zip." >&2; exit 1; }; \
-			if apt-cache policy 7zip 2>/dev/null | awk '/Candidate:/ { if ($2 != "(none)") found=1 } END { exit !found }'; then \
-				$(SUDO) apt-get install -y 7zip; \
-			elif apt-cache policy p7zip-full 2>/dev/null | awk '/Candidate:/ { if ($2 != "(none)") found=1 } END { exit !found }'; then \
-				echo "The 7zip package is unavailable; installing Debian's p7zip-full compatibility package."; \
-				$(SUDO) apt-get install -y p7zip-full; \
-			else \
-				echo "ERROR: neither 7zip nor p7zip-full has an installation candidate in the configured APT repositories." >&2; exit 1; \
+			if apt-cache policy 7zip 2>/dev/null | awk '/Candidate:/ { if ($$2 != "(none)") found=1 } END { exit !found }'; then \
+				$(SUDO) apt-get install -y 7zip || exit $$?; \
+			fi; \
+			if ! command -v 7z >/dev/null 2>&1; then \
+				if apt-cache policy p7zip-full 2>/dev/null | awk '/Candidate:/ { if ($$2 != "(none)") found=1 } END { exit !found }'; then \
+					echo "The installed 7zip package did not provide the required 7z executable; trying Debian's p7zip-full package."; \
+					$(SUDO) apt-get install -y p7zip-full || exit $$?; \
+				else \
+					echo "ERROR: 7zip did not provide '7z' and p7zip-full has no installation candidate." >&2; exit 1; \
+				fi; \
 			fi; \
 		elif command -v pacman >/dev/null 2>&1; then \
-			$(SUDO) pacman -S --needed --noconfirm 7zip; \
+			$(SUDO) pacman -S --needed --noconfirm 7zip || exit $$?; \
 		elif command -v dnf >/dev/null 2>&1; then \
-			$(SUDO) dnf install -y 7zip; \
+			$(SUDO) dnf install -y 7zip || exit $$?; \
 		elif command -v zypper >/dev/null 2>&1; then \
-			$(SUDO) zypper install -y 7zip; \
+			$(SUDO) zypper install -y 7zip || exit $$?; \
 		elif command -v apk >/dev/null 2>&1; then \
-			$(SUDO) apk add 7zip; \
+			$(SUDO) apk add 7zip || exit $$?; \
 		else \
 			echo "ERROR: unsupported package manager. Install the 7-Zip command (7z) manually." >&2; exit 1; \
 		fi; \
 	fi; \
-	command -v 7z >/dev/null 2>&1 || { echo "ERROR: 7-Zip installation did not provide the '7z' command." >&2; exit 1; }
+	command -v 7z >/dev/null 2>&1 || { echo "ERROR: no installed package provided the required '7z' executable." >&2; exit 1; }
 
 
 # Keep the existing generic Sans appearance while providing system fallback fonts
