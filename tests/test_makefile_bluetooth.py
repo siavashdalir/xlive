@@ -8,9 +8,10 @@ MAKEFILE = (ROOT / "Makefile").read_text(encoding="utf-8")
 
 
 def bluetooth_target():
-    declaration = "\nensure-bluetooth:\n"
-    declaration_start = MAKEFILE.index(declaration)
-    body_start = declaration_start + len(declaration)
+    declaration = re.search(r"(?m)^ensure-bluetooth:[^\n]*\n", MAKEFILE)
+    if declaration is None:
+        raise ValueError("Makefile target not found: ensure-bluetooth")
+    body_start = declaration.end()
     following = re.search(r"(?m)^[A-Za-z0-9_.-]+:", MAKEFILE[body_start:])
     end = body_start + following.start() if following else len(MAKEFILE)
     return MAKEFILE[body_start:end]
