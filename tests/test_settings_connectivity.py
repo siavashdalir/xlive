@@ -88,6 +88,8 @@ class ConnectivitySettingsTests(unittest.TestCase):
         self.assertIn("session SecretAgent", CONNECTIVITY)
 
     def test_vpn_secret_agent_supports_l2tp_password_and_ipsec_psk_prompts(self):
+        self.assertIn("dbus_uint32_t capabilities = 1u", NETWORK_MANAGER)
+        self.assertIn("NM_SECRET_AGENT_CAPABILITY_VPN_HINTS", NETWORK_MANAGER)
         self.assertIn("pending->missing_secrets", NETWORK_MANAGER)
         self.assertIn("prompt_pending_secret(pending)", NETWORK_MANAGER)
         self.assertIn("send_secret_reply(pending->call, pending->setting_name, pending->collected_secrets)", NETWORK_MANAGER)
