@@ -879,6 +879,9 @@ private:
                                 for (auto& p : vpn_profiles_) if (p.uuid == uuid) p.active = true;
                             }
                         }
+                        if (standalone_active_)
+                            vpn_profiles_.insert(vpn_profiles_.begin(),
+                                {"Standalone L2TP/IPsec", "xlight-standalone", "direct", true});
                         status_ = !final_status.empty() ? final_status :
                             (vpn_profiles_.empty()
                                 ? "No saved VPN profiles. Choose a protocol above to create or import one."
@@ -1003,6 +1006,10 @@ private:
             });
     }
     void vpn_down(const std::string& uuid) {
+        if (uuid == "xlight-standalone") {
+            vpn_standalone_toggle();
+            return;
+        }
         const std::string nm = nmcli_path();
         if (nm.empty()) return;
         busy_ = true; status_ = "Disconnecting VPN..."; redraw();
@@ -1012,6 +1019,89 @@ private:
                 refresh_vpn(status_);
             });
     }
+    static std::string json_escape(const std::string& value) {
+        std::string out;
+        for (unsigned char ch : value) {
+            switch (ch) {
+                case '"': out += "\\\""; break;
+                case '\\': out += "\\\\"; break;
+                case '\b': out += "\\b"; break;
+                case '\f': out += "\\f"; break;
+                case '\n': out += "\\n"; break;
+                case '\r': out += "\\r"; break;
+                case '\t': out += "\\t"; break;
+                default:
+                    if (ch < 0x20) return {};
+                    out.push_back(static_cast<char>(ch));
+            }
+        }
+        return out;
+    }
+
+    void vpn_standalone_toggle() {
+        if (busy_) return;
+        if (access("/usr/bin/pkexec", X_OK) != 0 ||
+            access("/usr/local/libexec/xlight-vpn-helper", X_OK) != 0) {
+            status_ = "Standalone VPN support is not installed. Re-run sudo make install.";
+            redraw();
+            return;
+        }
+        std::string payload;
+        if (standalone_active_) {
+            payload = "{\"operation\":\"stop\"}";
+            status_ = "Disconnecting standalone L2TP/IPsec...";
+        } else {
+            const std::string gateway = sysutil::trim(vpn_gateway_.text());
+            const std::string username = vpn_user_.text();
+            const std::string password = vpn_password_.text();
+            const std::string psk = vpn_psk_.text();
+            if (!safe_profile_text(gateway, 253) || !safe_profile_text(username, 128) ||
+                !safe_profile_text(password, 1024) || !safe_profile_text(psk, 1024)) {
+                status_ = "Enter the VPN gateway, username, password and IPsec pre-shared key.";
+                redraw();
+                return;
+            }
+            const std::string j_gateway = json_escape(gateway);
+            const std::string j_user = json_escape(username);
+            const std::string j_password = json_escape(password);
+            const std::string j_psk = json_escape(psk);
+            if (j_gateway.empty() || j_user.empty() || j_password.empty() || j_psk.empty()) {
+                status_ = "VPN credentials contain unsupported control characters.";
+                redraw();
+                return;
+            }
+            payload = "{\"operation\":\"start\",\"gateway\":\"" + j_gateway +
+                      "\",\"username\":\"" + j_user + "\",\"password\":\"" +
+                      j_password + "\",\"psk\":\"" + j_psk + "\"}";
+            status_ = "Authorizing and starting standalone L2TP/IPsec...";
+        }
+        busy_ = true;
+        log_vpn(status_);
+        redraw();
+        wm().async.run("/usr/bin/pkexec /usr/local/libexec/xlight-vpn-helper", payload,
+            [this](const std::string& output) {
+                busy_ = false;
+                const std::string detail = sysutil::trim(output);
+                if (detail.find("Standalone L2TP/IPsec connected.") != std::string::npos) {
+                    standalone_active_ = true;
+                    status_ = "Standalone L2TP/IPsec connected.";
+                } else if (detail.find("Standalone L2TP/IPsec disconnected.") != std::string::npos ||
+                           detail.find("No standalone Xlight VPN session is active.") != std::string::npos) {
+                    standalone_active_ = false;
+                    status_ = "Standalone L2TP/IPsec disconnected.";
+                } else {
+                    status_ = detail.empty() ? "Standalone VPN operation failed or was cancelled." : detail;
+                }
+                vpn_password_.clear(false);
+                vpn_psk_.clear(false);
+                log_vpn(status_);
+                refresh_vpn(status_);
+            });
+        std::fill(payload.begin(), payload.end(), '\0');
+        vpn_password_.clear(false);
+        vpn_psk_.clear(false);
+    }
+
     void delete_vpn(const std::string& uuid) {
         const std::string nm = nmcli_path();
         if (nm.empty()) return;
