@@ -978,9 +978,13 @@ private:
                     if (device.empty() || device == "lo" ||
                         state.find("connected") == std::string::npos)
                         continue;
-                    // Tunnel and loopback devices are not suitable underlay links.
-                    if (type == "loopback" || type == "tun" || type == "vpn" ||
-                        type == "dummy" || type == "wireguard")
+                    // Tunnel, loopback, and Wi-Fi Direct P2P devices are not
+                    // ordinary underlay links. NetworkManager may report the
+                    // latter as connected even though they have no active
+                    // connection usable as a VPN source (p2p-dev-wlp*).
+                    if (device.rfind("p2p-dev-", 0) == 0 ||
+                        type == "loopback" || type == "tun" || type == "vpn" ||
+                        type == "dummy" || type == "wireguard" || type == "wifi-p2p")
                         continue;
                     devices.push_back(std::move(device));
                 }
