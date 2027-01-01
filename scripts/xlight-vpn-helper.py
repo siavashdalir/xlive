@@ -273,6 +273,35 @@ def _vici_success(command, response):
     return response
 
 
+def cleanup_vici_state(state):
+    errors = []
+    if state.get("ike_started"):
+        try:
+            response = vici_request("terminate",
+                {"ike": state["connection_name"], "timeout": "5000"}, timeout=8)
+            if response.get("success") != "yes" and response.get("matches") != "0":
+                raise RuntimeError(response.get("errmsg", "IKE SA termination failed."))
+        except Exception as exc:
+            errors.append("terminate: " + str(exc))
+    if state.get("shared_loaded"):
+        try:
+            loaded = vici_request("get-shared", {}, timeout=5).get("keys", [])
+            if state["shared_id"] in loaded:
+                _vici_success("unload-shared", vici_request("unload-shared",
+                    {"id": state["shared_id"]}, timeout=5))
+        except Exception as exc:
+            errors.append("unload-shared: " + str(exc))
+    if state.get("connection_loaded"):
+        try:
+            loaded = vici_request("get-conns", {}, timeout=5).get("conns", [])
+            if state["connection_name"] in loaded:
+                _vici_success("unload-conn", vici_request("unload-conn",
+                    {"name": state["connection_name"]}, timeout=5))
+        except Exception as exc:
+            errors.append("unload-conn: " + str(exc))
+    return errors
+
+
 def ensure_daemon():
     unit = service_name()
     active = run(["/usr/bin/systemctl", "is-active", "--quiet", unit], check=False)
@@ -434,25 +463,7 @@ def stop_locked():
                     os.kill(pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
-    cleanup_errors = []
-    if state.get("ike_started"):
-        try:
-            _vici_success("terminate", vici_request("terminate",
-                {"ike": state["connection_name"], "timeout": "5000"}, timeout=8))
-        except Exception as exc:
-            cleanup_errors.append("terminate: " + str(exc))
-    if state.get("shared_loaded"):
-        try:
-            _vici_success("unload-shared", vici_request("unload-shared",
-                {"id": state["shared_id"]}, timeout=5))
-        except Exception as exc:
-            cleanup_errors.append("unload-shared: " + str(exc))
-    if state.get("connection_loaded"):
-        try:
-            _vici_success("unload-conn", vici_request("unload-conn",
-                {"name": state["connection_name"]}, timeout=5))
-        except Exception as exc:
-            cleanup_errors.append("unload-conn: " + str(exc))
+    cleanup_errors = cleanup_vici_state(state)
     if state.get("route"):
         restore_gateway(state["route"])
     if cleanup_errors:
@@ -495,16 +506,16 @@ def start_locked(payload):
         pin_gateway(route)
         write_config(payload)
         atomic_private(RUNDIR + "/state.json", json.dumps(state))
-        _vici_success("load-conn", vici_request("load-conn", connection_config(payload), timeout=15))
         state["connection_loaded"] = True
         atomic_private(RUNDIR + "/state.json", json.dumps(state))
-        _vici_success("load-shared", vici_request("load-shared", shared_key_message(payload, shared_id), timeout=15))
+        _vici_success("load-conn", vici_request("load-conn", connection_config(payload), timeout=15))
         state["shared_loaded"] = True
+        atomic_private(RUNDIR + "/state.json", json.dumps(state))
+        _vici_success("load-shared", vici_request("load-shared", shared_key_message(payload, shared_id), timeout=15))
+        state["ike_started"] = True
         atomic_private(RUNDIR + "/state.json", json.dumps(state))
         _vici_success("initiate", vici_request("initiate",
             {"ike": "xlight-l2tp", "child": "l2tp", "timeout": "45000"}, timeout=50))
-        state["ike_started"] = True
-        atomic_private(RUNDIR + "/state.json", json.dumps(state))
         control = RUNDIR + "/l2tp-control"
         try:
             os.unlink(control)
@@ -554,19 +565,7 @@ def start_locked(payload):
                 proc.wait(timeout=3)
             except subprocess.TimeoutExpired:
                 proc.kill()
-        cleanup_errors = []
-        cleanup_commands = []
-        if state.get("ike_started"):
-            cleanup_commands.append(("terminate", {"ike": "xlight-l2tp", "timeout": "5000"}))
-        if state.get("shared_loaded"):
-            cleanup_commands.append(("unload-shared", {"id": shared_id}))
-        if state.get("connection_loaded"):
-            cleanup_commands.append(("unload-conn", {"name": "xlight-l2tp"}))
-        for command, args in cleanup_commands:
-            try:
-                _vici_success(command, vici_request(command, args, timeout=8))
-            except Exception as cleanup_exc:
-                cleanup_errors.append(command + ": " + str(cleanup_exc))
+        cleanup_errors = cleanup_vici_state(state)
         restore_gateway(route)
         for name in ("ppp-options", "xl2tpd.conf", "xl2tpd.pid", "l2tp-control"):
             try:
