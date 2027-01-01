@@ -266,8 +266,13 @@ private:
         if (setting != "802-11-wireless-security" && setting != "802-1x" && setting != "vpn") {
             send_error(message, "org.freedesktop.NetworkManager.SecretAgent.Error.NoSecrets", "Xlight does not support this NetworkManager secret type."); return;
         }
-        const std::string secret_name = setting == "vpn" && !hints.empty() ? hints.front() :
-                                        (setting == "802-1x" ? "password" : "psk");
+        // VPN plugins may request different named secrets (for example,
+        // "password" and "ipsec-psk"). Preserve the exact NetworkManager hint;
+        // when a plugin supplies no hint, password is the useful default for
+        // common user-authenticated VPNs. Wi-Fi PSKs remain named "psk".
+        const std::string secret_name = setting == "vpn"
+            ? (hints.empty() || hints.front().empty() ? "password" : hints.front())
+            : (setting == "802-1x" ? "password" : "psk");
         const std::string key = secret_key(path, setting + ":" + secret_name);
         auto saved = session_secrets_.find(key);
         if (!request_new && saved != session_secrets_.end()) {
