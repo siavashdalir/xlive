@@ -88,8 +88,9 @@ class ConnectivitySettingsTests(unittest.TestCase):
         self.assertIn("session SecretAgent", CONNECTIVITY)
 
     def test_vpn_secret_agent_supports_l2tp_password_and_ipsec_psk_prompts(self):
-        self.assertIn('hints.front()', NETWORK_MANAGER)
-        self.assertIn('? "password" : hints.front()', NETWORK_MANAGER)
+        self.assertIn("pending->missing_secrets", NETWORK_MANAGER)
+        self.assertIn("prompt_pending_secret(pending)", NETWORK_MANAGER)
+        self.assertIn("send_secret_reply(pending->call, pending->setting_name, pending->collected_secrets)", NETWORK_MANAGER)
         self.assertIn('"VPN IPsec pre-shared key"', POPUP_NETWORK)
         self.assertIn('"VPN password"', POPUP_NETWORK)
         self.assertIn('setting == "vpn"', NETWORK_MANAGER)
