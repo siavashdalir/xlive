@@ -20,20 +20,18 @@ def bluetooth_target():
 class BluetoothBootstrapTests(unittest.TestCase):
     def test_detects_both_bluez_client_and_daemon(self):
         target = bluetooth_target()
-        self.assertIn("command -v bluetoothctl", target)
-        self.assertIn('bluetoothd_bin="$(command -v bluetoothd 2>/dev/null || true)"', target)
+        self.assertIn('command -v bluetoothctl', target)
+        self.assertIn('bluetoothd_bin="$$(command -v bluetoothd 2>/dev/null || true)"', target)
         for candidate in ("/usr/libexec/bluetooth/bluetoothd", "/usr/lib/bluetooth/bluetoothd",
                           "/usr/sbin/bluetoothd", "/sbin/bluetoothd"):
             with self.subTest(candidate=candidate):
                 self.assertIn(candidate, target)
-        self.assertIn('if [ -z "$bluetoothd_bin" ]; then', target)
-        self.assertIn('if [ -x "$candidate" ]; then bluetoothd_bin="$candidate";', target)
-        self.assertIn('[ -n "$bluetoothd_bin" ] && [ -x "$bluetoothd_bin" ]', target)
-        self.assertNotRegex(target, r'(?<!\\$)\\$\\(command\\b|(?<!\\$)\\$(?:bluetoothd_bin|candidate)\\b')
+        self.assertIn('if [ -z "$$bluetoothd_bin" ]; then', target)
+        self.assertIn('if [ -x "$$candidate" ]; then bluetoothd_bin="$$candidate";', target)
+        self.assertIn('[ -n "$$bluetoothd_bin" ] && [ -x "$$bluetoothd_bin" ]', target)
         self.assertIn("|| missing=1", target)
         self.assertNotIn("|| $missing=1", target)
         self.assertIn("bluetoothd was also checked in standard library and sbin locations", target)
-
     def test_uses_supported_distribution_package_names(self):
         target = bluetooth_target()
         self.assertIn("apt-get install -y bluez", target)
@@ -89,6 +87,8 @@ class BluetoothBootstrapTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("bluetoothctl", result.stdout)
         self.assertIn("bluetoothd", result.stdout)
+        self.assertIn('bluetoothd_bin="$(command -v bluetoothd 2>/dev/null || true)"', result.stdout)
+        self.assertIn('[ -n "$bluetoothd_bin" ] && [ -x "$bluetoothd_bin" ]', result.stdout)
         shell_check = subprocess.run(["sh", "-n"], input=result.stdout, text=True, check=False)
         self.assertEqual(shell_check.returncode, 0, result.stdout)
 
